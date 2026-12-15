@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.display;
 
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -109,6 +110,7 @@ public final class VirtualDisplayController {
     private ScheduledFuture<?> pipHideFuture;
     private ScheduledFuture<?> idleFuture;
     private PowerManager.WakeLock cpuWakeLock;
+    private PowerManager.WakeLock screenDimWakeLock;
     private Context appContext;
     private int inFlightActions;
     private long lastActionEndUptimeMs;
@@ -247,18 +249,33 @@ public final class VirtualDisplayController {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void renewCpuWakeLock() {
         Context ctx = appContext;
         if (ctx == null) return;
         synchronized (wakeLockSync) {
             try {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                if (pm == null) return;
                 if (cpuWakeLock == null) {
-                    PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
-                    if (pm == null) return;
                     cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidPod:VDisplayCpu");
                     cpuWakeLock.setReferenceCounted(false);
                 }
                 cpuWakeLock.acquire(CPU_WAKE_LOCK_TIMEOUT_MS);
+
+                KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+                boolean locked = km != null && km.isKeyguardLocked();
+                if (!pm.isInteractive() || locked) {
+                    if (screenDimWakeLock == null) {
+                        screenDimWakeLock = pm.newWakeLock(
+                                PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                                "DroidPod:VDisplayDim");
+                        screenDimWakeLock.setReferenceCounted(false);
+                    }
+                    screenDimWakeLock.acquire(CPU_WAKE_LOCK_TIMEOUT_MS);
+                } else if (screenDimWakeLock != null && screenDimWakeLock.isHeld()) {
+                    screenDimWakeLock.release();
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -266,6 +283,12 @@ public final class VirtualDisplayController {
 
     private void releaseCpuWakeLock() {
         synchronized (wakeLockSync) {
+            if (screenDimWakeLock != null) {
+                try {
+                    if (screenDimWakeLock.isHeld()) screenDimWakeLock.release();
+                } catch (Throwable ignored) {
+                }
+            }
             if (cpuWakeLock != null) {
                 try {
                     if (cpuWakeLock.isHeld()) cpuWakeLock.release();

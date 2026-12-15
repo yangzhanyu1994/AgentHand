@@ -259,14 +259,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 trustedDisplays.add(id);
             }
             if (!isMainScreenOn()) {
-                if (wakeOwnDisplay(id)) {
-                    synchronized (awakeTasks) {
-                        wokenAt.put(id, SystemClock.uptimeMillis());
-                    }
-                }
-                pokeDisplay(id);
+                ensureVirtualDisplayAwake(id);
             }
             startKeepAwake(id);
+        } else if (!isMainScreenOn()) {
+            ensureVirtualDisplayAwake(id);
         }
         return id;
     }
@@ -930,7 +927,36 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
 
     private boolean isMainScreenOn() {
         Display d = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-        return d == null || d.getState() != Display.STATE_OFF;
+        return d != null && d.getState() == Display.STATE_ON;
+    }
+
+    private boolean ensureVirtualDisplayAwake(int displayId) {
+        if (isMainScreenOn()) {
+            synchronized (awakeTasks) {
+                wokenAt.clear();
+            }
+            pokeDisplay(displayId);
+            return true;
+        }
+        if (wakeOwnDisplay(displayId)) {
+            synchronized (awakeTasks) {
+                if (awakeTasks.containsKey(displayId)) {
+                    wokenAt.putIfAbsent(displayId, SystemClock.uptimeMillis());
+                } else {
+                    wokenAt.put(displayId, SystemClock.uptimeMillis());
+                }
+            }
+            pokeDisplay(displayId);
+            return true;
+        }
+        if (wakeMainScreen()) {
+            long end = SystemClock.uptimeMillis() + 700L;
+            while (!isMainScreenOn() && SystemClock.uptimeMillis() < end) {
+                SystemClock.sleep(40L);
+            }
+            pokeDisplay(displayId);
+        }
+        return isMainScreenOn();
     }
 
     private boolean pokeDisplay(int displayId) {
@@ -998,14 +1024,19 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
 
     private void beforeUse(int displayId) {
         if (displayId <= Display.DEFAULT_DISPLAY) return;
-        synchronized (awakeTasks) {
-            if (!awakeTasks.containsKey(displayId)) return;
-        }
         if (isMainScreenOn()) {
             synchronized (awakeTasks) {
                 wokenAt.clear();
             }
             return;
+        }
+        ensurePowerMethods();
+        if (wakeWithDisplayMethod == null) {
+            ensureVirtualDisplayAwake(displayId);
+            return;
+        }
+        synchronized (awakeTasks) {
+            if (!awakeTasks.containsKey(displayId)) return;
         }
         Long t;
         synchronized (awakeTasks) {

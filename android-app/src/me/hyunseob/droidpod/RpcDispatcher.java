@@ -177,7 +177,7 @@ final class RpcDispatcher {
         if (ax != null) {
             ax.hideOverlay();
             ax.screenHold.cancel();
-            if (ax.isScreenOn()) {
+            if (ax.isScreenOn() && !ax.isLocked()) {
                 ax.showPipOverlay();
             }
             if (mutating) ax.beginVirtualStep();

@@ -168,13 +168,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
             screenOnReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
-                    if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())
+                    String act = intent.getAction();
+                    if ((Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act))
+                            && isScreenOn() && !isLocked()
                             && VirtualDisplayController.get().isActive()) {
                         showPipOverlay();
                     }
                 }
             };
             IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(screenOnReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
@@ -757,6 +760,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         // The notification shade and the keyguard hide every app window; the
         // app underneath is still the one in the foreground.
+        if (isVirtualMode()) {
+            return VirtualDisplayController.get().getActivePackage();
+        }
         return !lastAppPackage.isEmpty() ? lastAppPackage : lastPackage;
     }
 
@@ -2189,7 +2195,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         VirtualDisplayController vd = VirtualDisplayController.get();
         Bitmap soft = vd.latestFrameBitmap();
         if (soft == null) {
-            long end = now() + 600L;
+            long end = now() + 1500L;
             while (soft == null && now() < end) {
                 sleep(30);
                 soft = vd.latestFrameBitmap();
