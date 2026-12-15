@@ -17,6 +17,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <!-- No backups: the app's data is credentials (node key, token hashes,
          pairing code, webhook secret). allowBackup covers Android 11 and
@@ -89,9 +90,14 @@
         </service>
 
         <!-- 接收 Shizuku 服务端与 Root/ADB Shell 助手交接的 Binder（仅 uid 0/2000 与系统可访问）。 -->
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
+
         <provider
             android:name=".shell.ShellHandoffProvider"
             android:authorities="me.hyunseob.droidpod.shizuku"
+            android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />

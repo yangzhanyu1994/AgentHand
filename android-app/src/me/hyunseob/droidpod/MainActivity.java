@@ -2034,6 +2034,7 @@ public class MainActivity extends Activity {
         BridgeService.refreshPowerAndDataState(this);
         BridgeService.refreshAlertNotification(this);
         ShellManager.get().setStateListener(() -> runOnUiThread(this::updateShellUi));
+        ShellManager.get().refreshOnResume(this);
         handler.post(refresher);
     }
 

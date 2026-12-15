@@ -112,6 +112,16 @@ public final class ShellManager {
         this.stateListener = listener;
     }
 
+    /** 页面回到前台时复检 Shizuku 授权并在已授权时立即自动绑定 UserService。 */
+    public void refreshOnResume(Context ctx) {
+        if (ctx == null) return;
+        appContext = ctx.getApplicationContext();
+        if (!isReady() && shizuku.isRunning() && shizuku.isPermissionGranted()) {
+            bindShizuku(appContext);
+        }
+        notifyChanged();
+    }
+
     public boolean isReady() {
         ShellBridge b = bridge;
         return b != null && b.asBinder().pingBinder();
