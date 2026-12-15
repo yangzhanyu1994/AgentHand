@@ -418,6 +418,7 @@
     <string name="pip_mute">Mute</string>
     <string name="pip_unmute">Unmute</string>
     <string name="pip_hide">Hide</string>
+    <string name="pip_close">Close</string>
     <string name="pip_pause">Pause</string>
     <string name="settings_vdisplay_title">Background virtual display</string>
     <string name="settings_vdisplay_desc">Run agent apps on a hidden virtual screen with a draggable PiP preview so your main screen stays uninterrupted.</string>

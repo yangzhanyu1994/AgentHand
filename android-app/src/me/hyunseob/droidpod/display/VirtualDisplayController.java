@@ -28,6 +28,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import me.hyunseob.droidpod.shell.ShellBridge;
 import me.hyunseob.droidpod.shell.ShellManager;
+import me.hyunseob.droidpod.shell.ShellPolicy;
 
 /**
  * 管理后台虚拟屏及其 {@link ImageReader} 帧管线：
@@ -46,8 +47,8 @@ public final class VirtualDisplayController {
     private static final int INTERACTIVE_SHORT_SIDE = 720;
     private static final long NORMAL_INTERVAL_MS = 100L;
     private static final long INTERACTIVE_INTERVAL_MS = 33L;
-    private static final long PIP_HIDE_IDLE_MS = 25_000L;
-    private static final long IDLE_TIMEOUT_MS = 35_000L;
+    private static final long RELEASE_GRACE_AFTER_HIDE_MS = 10_000L;
+    private static final long MAX_TRACKED_GAP_MS = 60_000L;
 
     public interface FrameListener {
         void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight);
@@ -104,6 +105,10 @@ public final class VirtualDisplayController {
     private ScheduledFuture<?> pipHideFuture;
     private ScheduledFuture<?> idleFuture;
     private int inFlightActions;
+    private long lastActionEndUptimeMs;
+    private final long[] recentGaps = new long[3];
+    private int recentGapIdx;
+    private int recentGapCount;
 
     private final Set<String> mutedPackages = new HashSet<>();
     private final Set<String> userUnmutedPackages = new HashSet<>();
@@ -225,9 +230,18 @@ public final class VirtualDisplayController {
 
     public void beginAction() {
         synchronized (idleTimerLock) {
+            if (inFlightActions == 0 && lastActionEndUptimeMs > 0L) {
+                long gap = SystemClock.uptimeMillis() - lastActionEndUptimeMs;
+                if (gap > 0L && gap <= MAX_TRACKED_GAP_MS) {
+                    recentGaps[recentGapIdx] = gap;
+                    recentGapIdx = (recentGapIdx + 1) % recentGaps.length;
+                    if (recentGapCount < recentGaps.length) recentGapCount++;
+                }
+            }
             inFlightActions++;
             cancelIdleTimersLocked();
         }
+        scheduleFrame();
     }
 
     public void endAction() {
@@ -235,9 +249,26 @@ public final class VirtualDisplayController {
             if (inFlightActions > 0) {
                 inFlightActions--;
             }
-            if (inFlightActions == 0 && isActive()) {
-                scheduleIdleReleaseLocked();
+            if (inFlightActions == 0) {
+                lastActionEndUptimeMs = SystemClock.uptimeMillis();
+                if (isActive()) {
+                    scheduleIdleReleaseLocked();
+                }
             }
+        }
+    }
+
+    private long maxRecentGapLocked() {
+        long max = 0L;
+        for (int i = 0; i < recentGapCount; i++) {
+            if (recentGaps[i] > max) max = recentGaps[i];
+        }
+        return max;
+    }
+
+    private boolean isActionInFlight() {
+        synchronized (idleTimerLock) {
+            return inFlightActions > 0;
         }
     }
 
@@ -278,20 +309,22 @@ public final class VirtualDisplayController {
             return;
         }
         cancelIdleTimersLocked();
+        long hideMs = ShellPolicy.adaptivePipHideMs(maxRecentGapLocked());
+        long releaseMs = hideMs + RELEASE_GRACE_AFTER_HIDE_MS;
         pipHideFuture = idleExec.schedule(() -> {
             if (isIdleEligible()) {
-                Log.i(TAG, "Auto-hiding idle PiP overlay");
+                Log.i(TAG, "Auto-hiding idle PiP overlay (hideMs=" + hideMs + ")");
                 ShellManager.get().restoreAnimationsAsync();
                 FrameListener l = frameListener;
                 if (l != null) l.onPipIdleHide();
             }
-        }, PIP_HIDE_IDLE_MS, TimeUnit.MILLISECONDS);
+        }, hideMs, TimeUnit.MILLISECONDS);
         idleFuture = idleExec.schedule(() -> {
             if (isIdleEligible()) {
-                Log.i(TAG, "Releasing idle virtual display");
+                Log.i(TAG, "Releasing idle virtual display (releaseMs=" + releaseMs + ")");
                 release();
             }
-        }, IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }, releaseMs, TimeUnit.MILLISECONDS);
     }
 
     public void setInteractiveQuality(boolean enabled) {
@@ -394,6 +427,9 @@ public final class VirtualDisplayController {
             activePackage = "";
             synchronized (idleTimerLock) {
                 inFlightActions = 0;
+                lastActionEndUptimeMs = 0L;
+                recentGapIdx = 0;
+                recentGapCount = 0;
                 cancelIdleTimersLocked();
             }
             cleanupLocalLocked();
@@ -469,7 +505,9 @@ public final class VirtualDisplayController {
         synchronized (frameLock) {
             if (framePending) return;
             framePending = true;
-            long interval = interactiveQuality ? INTERACTIVE_INTERVAL_MS : NORMAL_INTERVAL_MS;
+            long interval = (interactiveQuality || isActionInFlight())
+                    ? INTERACTIVE_INTERVAL_MS
+                    : NORMAL_INTERVAL_MS;
             long wait = lastProcessedAt + interval - SystemClock.uptimeMillis();
             if (wait > 0) h.postDelayed(processRunnable, wait);
             else h.post(processRunnable);

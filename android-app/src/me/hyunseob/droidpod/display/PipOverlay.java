@@ -49,6 +49,7 @@ public final class PipOverlay {
         public String mute = "Mute";
         public String unmute = "Unmute";
         public String hide = "Hide";
+        public String close = "Close";
         public String pause = "Pause";
     }
 
@@ -337,7 +338,7 @@ public final class PipOverlay {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         row2Lp.topMargin = dp(4);
         muteBtn = makeChipButton(labels.mute, v -> toggleMute());
-        hideBtn = makeChipButton(labels.hide, v -> setClosed(true));
+        hideBtn = makeChipButton(labels.close, v -> touchExec.execute(() -> VirtualDisplayController.get().release()));
         pauseBtn = makeChipButton(labels.pause, v -> {
             if (hostActions != null) hostActions.onPauseAgent();
         });

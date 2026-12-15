@@ -410,6 +410,7 @@
     <string name="pip_mute">静音</string>
     <string name="pip_unmute">有声</string>
     <string name="pip_hide">隐藏</string>
+    <string name="pip_close">关闭</string>
     <string name="pip_pause">暂停</string>
     <string name="settings_vdisplay_title">后台虚拟屏与极速模式</string>
     <string name="settings_vdisplay_desc">在后台虚拟屏中运行 Agent 操作并以画中画浮窗预览，不抢占当前前台应用。</string>

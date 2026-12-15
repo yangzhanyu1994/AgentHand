@@ -415,6 +415,7 @@
     <string name="pip_mute">Silenciar</string>
     <string name="pip_unmute">Activar sonido</string>
     <string name="pip_hide">Ocultar</string>
+    <string name="pip_close">Cerrar</string>
     <string name="pip_pause">Pausar</string>
     <string name="settings_vdisplay_title">Pantalla virtual en segundo plano</string>
     <string name="settings_vdisplay_desc">Ejecuta las apps del agente en una pantalla virtual oculta con ventana PiP sin interrumpir tu pantalla principal.</string>

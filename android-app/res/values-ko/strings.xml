@@ -407,6 +407,7 @@
     <string name="pip_mute">음소거</string>
     <string name="pip_unmute">음소거 해제</string>
     <string name="pip_hide">숨기기</string>
+    <string name="pip_close">닫기</string>
     <string name="pip_pause">일시정지</string>
     <string name="settings_vdisplay_title">백그라운드 가상 디스플레이</string>
     <string name="settings_vdisplay_desc">메인 화면을 방해하지 않고 숨겨진 가상 화면과 PIP 미리보기 창에서 앱을 조작합니다.</string>

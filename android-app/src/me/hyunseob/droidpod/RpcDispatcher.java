@@ -607,7 +607,7 @@ final class RpcDispatcher {
             if (!ok) pullBackMainArrivals(bridge, displayId, watchSince);
             boolean launched = ok || ax.waitForForeground(targetPkg, 1200);
             out.put("launched", launched);
-            ax.finishAction(out, before, SystemClock.uptimeMillis(), p, launched ? 450L : 950L);
+            ax.finishAction(out, before, SystemClock.uptimeMillis(), p, launched ? 300L : 600L);
         }
         return out;
     }
@@ -694,7 +694,7 @@ final class RpcDispatcher {
                 pullBackMainArrivals(bridge, displayId, watchSince);
                 String fg = ax.foregroundPackage();
                 if (!fg.isEmpty()) vd.muteForAgentIfAllowed(fg);
-                ax.finishAction(out, before, SystemClock.uptimeMillis(), p, changed ? 450L : 950L);
+                ax.finishAction(out, before, SystemClock.uptimeMillis(), p, changed ? 300L : 600L);
             }
             return out;
         }

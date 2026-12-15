@@ -30,6 +30,21 @@ public final class ShellPolicy {
     public static final int SDK_TIRAMISU = 33;
     public static final int SDK_UPSIDE_DOWN_CAKE = 34;
 
+    // PiP 浮窗空闲自适应隐藏边界（毫秒）
+    public static final long PIP_HIDE_MIN_MS = 6_000L;
+    public static final long PIP_HIDE_DEFAULT_MS = 12_000L;
+    public static final long PIP_HIDE_MAX_MS = 22_000L;
+
+    /**
+     * 根据会话内相邻两步最大思考间隔动态计算浮窗空闲隐藏时间：
+     * 快模型自动收敛到 6 秒，慢模型动态放宽至 1.5x + 2.5 秒（封顶 22 秒）。
+     */
+    public static long adaptivePipHideMs(long recentMaxGapMs) {
+        if (recentMaxGapMs <= 0L) return PIP_HIDE_DEFAULT_MS;
+        long target = Math.round(recentMaxGapMs * 1.5) + 2_500L;
+        return Math.max(PIP_HIDE_MIN_MS, Math.min(PIP_HIDE_MAX_MS, target));
+    }
+
     /**
      * 计算创建后台虚拟屏所需的标志位。
      * 当设备 ROM 不允许 shell 使用 ADD_TRUSTED_DISPLAY 时，传入 {@code trusted = false} 自动降级。

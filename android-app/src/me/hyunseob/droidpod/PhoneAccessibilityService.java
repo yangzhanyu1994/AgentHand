@@ -71,7 +71,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final int SETTLE_QUIET_MS = 280;
     private static final int SETTLE_MAX_MS = 1400;
     private static final int LAYOUT_SAMPLE_NODES = 80;
-    private static final int QUICK_SAMPLE_NODES = 20;
+    private static final int QUICK_SAMPLE_NODES = 8;
     private static final int FINISH_TOTAL_BUDGET_MS = 2200;
     /** A performAction() that fails only after this long may still have been delivered. */
     private static final int SLOW_ACTION_MS = 2000;
@@ -124,6 +124,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         labels.mute = getString(R.string.pip_mute);
         labels.unmute = getString(R.string.pip_unmute);
         labels.hide = getString(R.string.pip_hide);
+        labels.close = getString(R.string.pip_close);
         labels.pause = getString(R.string.pip_pause);
         pipOverlay = new PipOverlay(this, labels, () -> BridgeService.setPaused(this, true));
         VirtualDisplayController.get().setFrameListener(new VirtualDisplayController.FrameListener() {
@@ -690,18 +691,31 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return null;
     }
 
+    private static String cachedWindowPackage(AccessibilityWindowInfo w, Map<Integer, String> pkgCache) {
+        if (pkgCache == null) return windowPackage(w);
+        int id = w.getId();
+        if (pkgCache.containsKey(id)) return pkgCache.get(id);
+        String pkg = windowPackage(w);
+        pkgCache.put(id, pkg);
+        return pkg;
+    }
+
     /**
      * The app the user is in: the active (else focused, else topmost) application
      * window. Raw event packages are useless for this, because system UI and the
      * keyboard emit events all the time.
      */
     private String foregroundPackage(List<AccessibilityWindowInfo> ws) {
+        return foregroundPackage(ws, null);
+    }
+
+    private String foregroundPackage(List<AccessibilityWindowInfo> ws, Map<Integer, String> pkgCache) {
         for (int pass = 0; pass < 3; pass++) {
             for (AccessibilityWindowInfo w : ws) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 if (pass == 0 && !w.isActive()) continue;
                 if (pass == 1 && !w.isFocused()) continue;
-                String pkg = windowPackage(w);
+                String pkg = cachedWindowPackage(w, pkgCache);
                 if (pkg != null) {
                     lastAppPackage = pkg;
                     return pkg;
@@ -736,9 +750,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** @param guard leave out the title of a protected app's window, which the app chooses freely */
     private static JSONObject windowJson(AccessibilityWindowInfo w, boolean guard) throws Exception {
+        return windowJson(w, guard, null);
+    }
+
+    private static JSONObject windowJson(AccessibilityWindowInfo w, boolean guard, Map<Integer, String> pkgCache)
+            throws Exception {
         JSONObject o = new JSONObject();
         o.put("type", windowTypeName(w.getType()));
-        String pkg = windowPackage(w);
+        String pkg = cachedWindowPackage(w, pkgCache);
         if (pkg != null) o.put("package", pkg);
         String title = str(w.getTitle());
         if (!title.isEmpty() && !(guard && SensitiveApps.isSensitive(pkg))) o.put("title", clip(title, 60));
@@ -750,12 +769,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private JSONArray windowsJson(List<AccessibilityWindowInfo> ws, int max) {
+        return windowsJson(ws, max, null);
+    }
+
+    private JSONArray windowsJson(List<AccessibilityWindowInfo> ws, int max, Map<Integer, String> pkgCache) {
         boolean guard = Prefs.sensitiveGuardEnabled(this);
         JSONArray arr = new JSONArray();
         for (AccessibilityWindowInfo w : ws) {
             if (arr.length() >= max) break;
             try {
-                arr.put(windowJson(w, guard));
+                arr.put(windowJson(w, guard, pkgCache));
             } catch (Exception ignored) {
             }
         }
@@ -831,16 +854,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private String sensitiveOnScreen(List<AccessibilityWindowInfo> ws) {
+        return sensitiveOnScreen(ws, null);
+    }
+
+    private String sensitiveOnScreen(List<AccessibilityWindowInfo> ws, Map<Integer, String> pkgCache) {
         boolean on = Prefs.sensitiveGuardEnabled(this);
         // Every path that reads the screen comes through here first, so this
         // is where the per-node checks below learn the current setting.
         guardOn = on;
         hiddenTexts = on ? NotificationBridgeService.protectedTexts() : Collections.<String>emptySet();
         if (!on) return null;
-        String fg = foregroundPackage(ws);
+        String fg = foregroundPackage(ws, pkgCache);
         if (SensitiveApps.isSensitive(fg)) return fg;
         for (AccessibilityWindowInfo w : ws) {
-            String pkg = windowPackage(w);
+            String pkg = cachedWindowPackage(w, pkgCache);
             if (SensitiveApps.isSensitive(pkg)) return pkg;
         }
         return null;
@@ -1025,8 +1052,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private Snapshot snapshot(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root) {
+        return snapshot(ws, root, null);
+    }
+
+    private Snapshot snapshot(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root,
+            Map<Integer, String> pkgCache) {
         Snapshot s = new Snapshot();
-        s.fgPkg = foregroundPackage(ws);
+        s.fgPkg = foregroundPackage(ws, pkgCache);
         if (root != null) {
             s.windowId = root.getWindowId();
             s.rootPkg = str(root.getPackageName());
@@ -1249,9 +1281,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         int limit = Math.max(10, Math.min(p.optInt("max_nodes", 120), 300));
 
         List<AccessibilityWindowInfo> ws = windowsSafe();
+        Map<Integer, String> pkgCache = new HashMap<>(ws.size());
         AccessibilityNodeInfo root = getActiveRoot();
         Capture cap = new Capture();
-        cap.snap = snapshot(ws, root);
+        cap.snap = snapshot(ws, root, pkgCache);
         if (isVirtualMode()) {
             VirtualDisplayController.get().setActivePackage(cap.snap.fgPkg);
             PipOverlay pip = pipOverlay;
@@ -1268,12 +1301,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         screen.put("screen_on", isVirtualMode() || isScreenOn());
         screen.put("is_locked", !isVirtualMode() && isLocked());
         screen.put("ime_visible", imeBounds(ws) != null);
-        screen.put("windows", windowsJson(ws, 5));
+        screen.put("windows", windowsJson(ws, 5, pkgCache));
 
         // Every tree a client ever receives is built here, so this one check
         // also covers the screen an allowed input led into (a tap on a
         // launcher icon, a link, the back button).
-        String blocked = sensitiveOnScreen(ws);
+        String blocked = sensitiveOnScreen(ws, pkgCache);
         if (isVirtualMode() && pipOverlay != null) {
             pipOverlay.setNeedsAttention(blocked != null);
         }
@@ -1419,7 +1452,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             final String beforeSig = stepBeforeTreeSig;
             stepBeforeLuma = null;
             stepBeforeTreeSig = null;
-            long remaining = Math.max(250L, (actionAt + FINISH_TOTAL_BUDGET_MS) - now());
+            long remaining = Math.max(180L, (actionAt + FINISH_TOTAL_BUDGET_MS) - now());
             long capMs = Math.min(Math.min(ChangeWait.CAP_MS, maxCapMs), remaining);
             final long[] lastTreeEvent = { -1L };
             final long[] lastTreeCheckAt = { 0L };
@@ -1434,7 +1467,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         if (lastTreeDiff[0]) return true;
                         long ev = lastVirtualUiEventAt;
                         long t = now();
-                        if (ev == lastTreeEvent[0] && t - lastTreeCheckAt[0] < 110L) {
+                        if (ev == lastTreeEvent[0] && t - lastTreeCheckAt[0] < 60L) {
                             return false;
                         }
                         lastTreeEvent[0] = ev;
@@ -2358,7 +2391,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (e != null && e != previous && e.pkg != null && !e.pkg.isEmpty()
                     && e.pkg.contentEquals(target.getPackageName())) return e;
             if (now() >= end) return null;
-            sleep(50);
+            sleep(25);
         }
     }
 
@@ -2517,7 +2550,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         while (true) {
             if (n.refresh() && n.isFocused()) return true;
             if (now() >= end) return false;
-            sleep(40);
+            sleep(20);
         }
     }
 
@@ -2713,7 +2746,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     matches = normalize(value).equals(expected);
                 }
                 if (matches || now() >= end) break;
-                sleep(50);
+                sleep(isVirtualMode() ? 20L : 50L);
             }
             if (gone) {
                 matches = false;
@@ -3945,7 +3978,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 break;
             }
             if (now() >= end) break;
-            sleep(Math.min(250, Math.max(1, end - now())));
+            long step = isVirtualMode() ? 60L : 250L;
+            sleep(Math.min(step, Math.max(1, end - now())));
         }
 
         JSONObject out = new JSONObject();
@@ -3978,15 +4012,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("is_locked", false);
                 return out;
             }
-            if ("back".equals(a) || "home".equals(a)) {
+            if ("home".equals(a)) {
+                hidePipOverlay();
+                VirtualDisplayController.get().release();
+                out.put("outcome", BridgeException.SENT);
+                out.put("action", a);
+                out.put("virtual_display_closed", true);
+                return out;
+            }
+            if ("back".equals(a)) {
                 ShellBridge b = ShellManager.get().bridge();
-                int keyCode = "back".equals(a) ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_HOME;
                 Snapshot before = snapshot();
                 long at = now();
                 boolean sent = false;
                 if (b != null) {
                     try {
-                        sent = b.injectKey(did, keyCode);
+                        sent = b.injectKey(did, KeyEvent.KEYCODE_BACK);
                     } catch (Throwable ignored) {
                     }
                 }

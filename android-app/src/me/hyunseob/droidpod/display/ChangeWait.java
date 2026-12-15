@@ -4,21 +4,21 @@ package me.hyunseob.droidpod.display;
  * 动作后界面稳定与变化快判状态机（对标 Mika ChangeWait，纯 Java 无 Android 依赖）。
  *
  * 相比传统的「串行 settle + 100ms 循环查树」：
- * - 控件树与画面帧均变化、前后两帧停稳且事件安静 >= SETTLED_QUIET_MS (100ms) 时立即返回；
- * - 若事件安静 >= QUIET_MS (200ms) 且控件树变化，直接返回（兼容视频/动态页面）；
+ * - 控件树与画面帧均变化、前后两帧停稳且事件安静 >= SETTLED_QUIET_MS (60ms) 时立即返回；
+ * - 若事件安静 >= QUIET_MS (120ms) 且控件树变化，直接返回（兼容视频/动态页面）；
  * - 若只有自绘画面变化（如游戏/WebGL），等帧停稳且安静后返回；
- * - 若到 PROBE_MS (350ms) 仍双无变化且界面安静，自动触发一次备用动作（如无障碍假点击后补坐标点击）并续期窗口。
+ * - 若到 PROBE_MS (250ms) 仍双无变化且界面安静，自动触发一次备用动作（如无障碍假点击后补坐标点击）并续期窗口。
  */
 public final class ChangeWait {
 
     private ChangeWait() {
     }
 
-    public static final long POLL_MS = 35L;
-    public static final long QUIET_MS = 200L;
-    public static final long SETTLED_QUIET_MS = 100L;
-    public static final long PROBE_MS = 350L;
-    public static final long CAP_MS = 950L;
+    public static final long POLL_MS = 25L;
+    public static final long QUIET_MS = 120L;
+    public static final long SETTLED_QUIET_MS = 60L;
+    public static final long PROBE_MS = 250L;
+    public static final long CAP_MS = 600L;
     private static final long MIN_SLEEP_MS = 10L;
 
     public interface Clock {

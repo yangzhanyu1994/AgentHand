@@ -91,6 +91,9 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private final Field taskBaseActivityField;
     private final Field taskIsVisibleField;
     private final Field taskUserIdField;
+    private final Method startActivityAsUserMethod;
+    private final Method getTasksWithDisplayMethod;
+    private final Method getTasksThreeArgsMethod;
 
     private final Map<Integer, VirtualDisplay> displays = new HashMap<>();
     private final Object launchLock = new Object();
@@ -168,6 +171,22 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             } catch (NoSuchFieldException ignored) {
             }
             this.taskUserIdField = usr;
+            Method startM = null;
+            Method tasksWithDisp = null;
+            Method tasksThree = null;
+            for (Method m : this.taskManager.getClass().getMethods()) {
+                String name = m.getName();
+                int argc = m.getParameterTypes().length;
+                if ("startActivityAsUser".equals(name) && argc == 12) {
+                    startM = m;
+                } else if ("getTasks".equals(name)) {
+                    if (argc == 4) tasksWithDisp = m;
+                    else if (argc == 3) tasksThree = m;
+                }
+            }
+            this.startActivityAsUserMethod = startM;
+            this.getTasksWithDisplayMethod = tasksWithDisp;
+            this.getTasksThreeArgsMethod = tasksThree;
         } catch (Throwable t) {
             throw new IllegalStateException("Cannot bind ActivityTaskManager", t);
         }
@@ -360,21 +379,18 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
 
     @SuppressLint("PrivateApi")
     private boolean startActivityDirect(Intent intent, String resolvedType, Bundle options) {
+        if (startActivityAsUserMethod == null) return false;
         try {
-            for (Method m : taskManager.getClass().getMethods()) {
-                if ("startActivityAsUser".equals(m.getName()) && m.getParameterTypes().length == 12) {
-                    int result = (Integer) m.invoke(
-                            taskManager, null, ShellContext.SHELL_PACKAGE, null,
-                            intent, resolvedType, null, null,
-                            0, 0, null, options, USER_CURRENT);
-                    if (result < 0) Log.w(TAG, "startActivityAsUser -> " + result);
-                    return result >= 0;
-                }
-            }
+            int result = (Integer) startActivityAsUserMethod.invoke(
+                    taskManager, null, ShellContext.SHELL_PACKAGE, null,
+                    intent, resolvedType, null, null,
+                    0, 0, null, options, USER_CURRENT);
+            if (result < 0) Log.w(TAG, "startActivityAsUser -> " + result);
+            return result >= 0;
         } catch (Throwable t) {
             Log.w(TAG, "startActivityAsUser failed", t);
+            return false;
         }
-        return false;
     }
 
     @Override
@@ -487,18 +503,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
 
     @SuppressWarnings("unchecked")
     private List<Object> tasksOn(int displayId) throws Exception {
-        Method withDisplay = null;
-        Method threeArgs = null;
-        for (Method m : taskManager.getClass().getMethods()) {
-            if (!"getTasks".equals(m.getName())) continue;
-            if (m.getParameterTypes().length == 4) withDisplay = m;
-            else if (m.getParameterTypes().length == 3) threeArgs = m;
-        }
         List<?> raw;
-        if (withDisplay != null) {
-            raw = (List<?>) withDisplay.invoke(taskManager, MAX_TASKS, false, false, displayId);
-        } else if (threeArgs != null) {
-            raw = (List<?>) threeArgs.invoke(taskManager, MAX_TASKS, false, false);
+        if (getTasksWithDisplayMethod != null) {
+            raw = (List<?>) getTasksWithDisplayMethod.invoke(taskManager, MAX_TASKS, false, false, displayId);
+        } else if (getTasksThreeArgsMethod != null) {
+            raw = (List<?>) getTasksThreeArgsMethod.invoke(taskManager, MAX_TASKS, false, false);
         } else {
             return Collections.emptyList();
         }
