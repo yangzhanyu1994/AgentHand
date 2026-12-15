@@ -177,7 +177,9 @@ final class RpcDispatcher {
         if (ax != null) {
             ax.hideOverlay();
             ax.screenHold.cancel();
-            ax.showPipOverlay();
+            if (ax.isScreenOn()) {
+                ax.showPipOverlay();
+            }
             if (mutating) ax.beginVirtualStep();
         }
         return true;
@@ -355,8 +357,16 @@ final class RpcDispatcher {
             out.put("power_save_mode", st.powerSaveMode);
             out.put("background_data_restricted", st.backgroundDataRestricted);
             out.put("post_notifications_granted", postNotifsGranted);
-            out.put("screen_on", pm != null && pm.isInteractive());
-            out.put("is_locked", km != null && km.isKeyguardLocked());
+            boolean mainScreenOn = pm != null && pm.isInteractive();
+            boolean mainIsLocked = km != null && km.isKeyguardLocked();
+            boolean vReady = Build.VERSION.SDK_INT >= 30
+                    && Prefs.virtualDisplayEnabled(ctx)
+                    && ShellManager.get().isReady();
+            boolean vActive = VirtualDisplayController.get().isActive();
+            out.put("screen_on", vReady || vActive || mainScreenOn);
+            out.put("is_locked", !(vReady || vActive) && mainIsLocked);
+            out.put("main_screen_on", mainScreenOn);
+            out.put("main_is_locked", mainIsLocked);
             if (ax != null) {
                 ax.fillStatus(out);
             } else {
@@ -369,10 +379,12 @@ final class RpcDispatcher {
                     ? ax.sensitiveOnScreen() != null
                     : guard && SensitiveApps.isSensitive(PhoneAccessibilityService.lastPackage));
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
-            if (ShellManager.get().isReady() || VirtualDisplayController.get().isActive()) {
-                boolean vActive = VirtualDisplayController.get().isActive();
-                out.put("execution_mode", vActive ? "virtual_display" : "main_screen");
+            if (vReady || vActive) {
+                out.put("execution_mode", "virtual_display");
+                out.put("virtual_display_ready", vReady);
+                out.put("can_operate_while_locked", true);
                 out.put("virtual_display_id", vActive ? VirtualDisplayController.get().getDisplayId() : -1);
+                if (vActive) out.put("virtual_display_trusted", VirtualDisplayController.get().isDisplayTrusted());
                 out.put("shell_helper", ShellManager.get().getMode().wireName);
                 out.put("fast_mode", Prefs.fastModeEnabled(ctx));
             }

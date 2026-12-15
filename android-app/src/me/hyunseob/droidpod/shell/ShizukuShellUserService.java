@@ -151,4 +151,14 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public void releaseAll() {
         delegate.releaseAll();
     }
+
+    @Override
+    public boolean wakeMainScreen() {
+        return delegate.wakeMainScreen();
+    }
+
+    @Override
+    public boolean isDisplayTrusted(int displayId) {
+        return delegate.isDisplayTrusted(displayId);
+    }
 }

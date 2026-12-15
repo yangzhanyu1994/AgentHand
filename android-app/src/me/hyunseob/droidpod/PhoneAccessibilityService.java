@@ -12,8 +12,10 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.accessibilityservice.InputMethod;
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -102,6 +104,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
     private volatile PipOverlay pipOverlay;
+    private BroadcastReceiver screenOnReceiver;
     private volatile Set<Integer> virtualWindowIds = Collections.emptySet();
     private volatile int[] stepBeforeLuma;
     private volatile String stepBeforeTreeSig;
@@ -157,6 +160,29 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!BridgeState.get().serviceRunning) {
             BridgeService.ensureStarted(this);
         }
+        registerScreenOnReceiver();
+    }
+
+    private void registerScreenOnReceiver() {
+        try {
+            screenOnReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())
+                            && VirtualDisplayController.get().isActive()) {
+                        showPipOverlay();
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenOnReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenOnReceiver, filter);
+            }
+        } catch (Throwable ignored) {
+            screenOnReceiver = null;
+        }
     }
 
     @Override
@@ -196,6 +222,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public void onDestroy() {
         currentEditor = null;
         if (instance == this) instance = null;
+        if (screenOnReceiver != null) {
+            try {
+                unregisterReceiver(screenOnReceiver);
+            } catch (Throwable ignored) {
+            }
+            screenOnReceiver = null;
+        }
         screenHold.cancel();
         VirtualDisplayController.get().setFrameListener(null);
         super.onDestroy();
@@ -4083,6 +4116,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         if (pm == null) return false;
         if (pm.isInteractive()) return true;
+        ShellBridge b = ShellManager.get().bridge();
+        if (b != null) {
+            try {
+                if (b.wakeMainScreen()) {
+                    long end = now() + 1200;
+                    while (!pm.isInteractive() && now() < end) sleep(40);
+                    if (pm.isInteractive()) return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             PowerManager.WakeLock wl = pm.newWakeLock(
                     PowerManager.FULL_WAKE_LOCK

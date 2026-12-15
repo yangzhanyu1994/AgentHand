@@ -12,6 +12,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -49,6 +50,7 @@ public final class VirtualDisplayController {
     private static final long INTERACTIVE_INTERVAL_MS = 33L;
     private static final long RELEASE_GRACE_AFTER_HIDE_MS = 10_000L;
     private static final long MAX_TRACKED_GAP_MS = 60_000L;
+    private static final long CPU_WAKE_LOCK_TIMEOUT_MS = 60_000L;
 
     public interface FrameListener {
         void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight);
@@ -67,6 +69,7 @@ public final class VirtualDisplayController {
     private final Object lifecycleLock = new Object();
     private final Object frameLock = new Object();
     private final Object idleTimerLock = new Object();
+    private final Object wakeLockSync = new Object();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final ExecutorService bgExec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "droidpod-vdisplay-bg");
@@ -100,10 +103,13 @@ public final class VirtualDisplayController {
     private volatile boolean interactiveQuality;
     private volatile boolean manualTakeover;
     private volatile boolean pipExpanded;
+    private volatile boolean displayTrusted;
     private volatile String activePackage = "";
     private volatile FrameListener frameListener;
     private ScheduledFuture<?> pipHideFuture;
     private ScheduledFuture<?> idleFuture;
+    private PowerManager.WakeLock cpuWakeLock;
+    private Context appContext;
     private int inFlightActions;
     private long lastActionEndUptimeMs;
     private final long[] recentGaps = new long[3];
@@ -137,6 +143,10 @@ public final class VirtualDisplayController {
 
     public int getDisplayId() {
         return displayId;
+    }
+
+    public boolean isDisplayTrusted() {
+        return displayTrusted;
     }
 
     public String getActivePackage() {
@@ -191,13 +201,15 @@ public final class VirtualDisplayController {
     public boolean ensureDisplay(Context ctx) {
         ShellBridge bridge = ShellManager.get().bridge();
         if (bridge == null) return false;
+        this.appContext = ctx.getApplicationContext();
 
         synchronized (lifecycleLock) {
             touchActivityLocked();
             if (displayId > Display.DEFAULT_DISPLAY) {
+                renewCpuWakeLock();
                 return true;
             }
-            displayManager = (DisplayManager) ctx.getApplicationContext().getSystemService(Context.DISPLAY_SERVICE);
+            displayManager = (DisplayManager) appContext.getSystemService(Context.DISPLAY_SERVICE);
             int[] sizeAndDpi = computeTargetSpec(ctx);
             bufferWidth = sizeAndDpi[0];
             bufferHeight = sizeAndDpi[1];
@@ -221,10 +233,45 @@ public final class VirtualDisplayController {
                 return false;
             }
             displayId = createdId;
+            try {
+                displayTrusted = bridge.isDisplayTrusted(createdId);
+            } catch (Throwable ignored) {
+                displayTrusted = false;
+            }
+            renewCpuWakeLock();
             reader.setOnImageAvailableListener(r -> scheduleFrame(), readerHandler);
             scheduleFrame();
-            Log.i(TAG, "Created virtual display id=" + createdId + " " + bufferWidth + "x" + bufferHeight + "@" + bufferDpi);
+            Log.i(TAG, "Created virtual display id=" + createdId + " " + bufferWidth + "x" + bufferHeight
+                    + "@" + bufferDpi + " trusted=" + displayTrusted);
             return true;
+        }
+    }
+
+    private void renewCpuWakeLock() {
+        Context ctx = appContext;
+        if (ctx == null) return;
+        synchronized (wakeLockSync) {
+            try {
+                if (cpuWakeLock == null) {
+                    PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                    if (pm == null) return;
+                    cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidPod:VDisplayCpu");
+                    cpuWakeLock.setReferenceCounted(false);
+                }
+                cpuWakeLock.acquire(CPU_WAKE_LOCK_TIMEOUT_MS);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void releaseCpuWakeLock() {
+        synchronized (wakeLockSync) {
+            if (cpuWakeLock != null) {
+                try {
+                    if (cpuWakeLock.isHeld()) cpuWakeLock.release();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
@@ -241,6 +288,7 @@ public final class VirtualDisplayController {
             inFlightActions++;
             cancelIdleTimersLocked();
         }
+        if (isActive()) renewCpuWakeLock();
         scheduleFrame();
     }
 
@@ -256,6 +304,7 @@ public final class VirtualDisplayController {
                 }
             }
         }
+        if (isActive()) renewCpuWakeLock();
     }
 
     private long maxRecentGapLocked() {
@@ -423,6 +472,7 @@ public final class VirtualDisplayController {
             displayId = -1;
             manualTakeover = false;
             pipExpanded = false;
+            displayTrusted = false;
             interactiveQuality = false;
             activePackage = "";
             synchronized (idleTimerLock) {
@@ -434,6 +484,7 @@ public final class VirtualDisplayController {
             }
             cleanupLocalLocked();
         }
+        releaseCpuWakeLock();
 
         ShellBridge b = ShellManager.get().bridge();
         if (b != null) {

@@ -96,6 +96,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private final Method getTasksThreeArgsMethod;
 
     private final Map<Integer, VirtualDisplay> displays = new HashMap<>();
+    private final Set<Integer> trustedDisplays = new HashSet<>();
     private final Object launchLock = new Object();
     private final Object clipLock = new Object();
     private final Object muteLock = new Object();
@@ -119,6 +120,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private Object powerService;
     private Method userActivityMethod;
     private Method wakeWithDisplayMethod;
+    private Method wakeUpMethod;
     private boolean powerProbed;
 
     private Object inputManager;
@@ -250,8 +252,20 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         setFullscreenWindowingMode(id);
         setImePolicy(id);
         Integer groupId = displayGroup(id);
-        if ((flags & ShellPolicy.FLAG_OWN_DISPLAY_GROUP) != 0
-                && (groupId == null || groupId != DEFAULT_DISPLAY_GROUP)) {
+        boolean ownGroup = (flags & ShellPolicy.FLAG_OWN_DISPLAY_GROUP) != 0
+                && (groupId == null || groupId != DEFAULT_DISPLAY_GROUP);
+        if (ownGroup) {
+            synchronized (displays) {
+                trustedDisplays.add(id);
+            }
+            if (!isMainScreenOn()) {
+                if (wakeOwnDisplay(id)) {
+                    synchronized (awakeTasks) {
+                        wokenAt.put(id, SystemClock.uptimeMillis());
+                    }
+                }
+                pokeDisplay(id);
+            }
             startKeepAwake(id);
         }
         return id;
@@ -262,6 +276,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         stopKeepAwake(displayId);
         VirtualDisplay vd;
         synchronized (displays) {
+            trustedDisplays.remove(displayId);
             vd = displays.remove(displayId);
         }
         if (vd != null) {
@@ -880,11 +895,37 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                         && p[0] == long.class && p[1] == int.class && p[2] == String.class
                         && p[3] == String.class && p[4] == int.class) {
                     wakeWithDisplayMethod = m;
+                } else if ("wakeUp".equals(m.getName()) && p.length == 4
+                        && p[0] == long.class && p[1] == int.class
+                        && p[2] == String.class && p[3] == String.class) {
+                    wakeUpMethod = m;
                 }
             }
         } catch (Throwable t) {
             Log.w(TAG, "IPowerManager probe failed", t);
         }
+    }
+
+    @Override
+    public boolean isDisplayTrusted(int displayId) {
+        synchronized (displays) {
+            return trustedDisplays.contains(displayId);
+        }
+    }
+
+    @Override
+    public boolean wakeMainScreen() {
+        if (isMainScreenOn()) return true;
+        ensurePowerMethods();
+        if (powerService != null && wakeUpMethod != null) {
+            try {
+                wakeUpMethod.invoke(powerService, SystemClock.uptimeMillis(),
+                        WAKE_REASON_APPLICATION, "droidpod:wake", context.getOpPackageName());
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return exec("input", "keyevent", "224") == 0;
     }
 
     private boolean isMainScreenOn() {
@@ -979,6 +1020,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         }
         long left = t + WAKE_SETTLE_MS - SystemClock.uptimeMillis();
         if (left > 0) SystemClock.sleep(left);
+        pokeDisplay(displayId);
     }
 
     @SuppressLint("PrivateApi")
