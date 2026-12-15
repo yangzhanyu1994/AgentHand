@@ -21,6 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import me.hyunseob.droidpod.display.VirtualDisplayController;
+import me.hyunseob.droidpod.shell.ShellBridge;
+import me.hyunseob.droidpod.shell.ShellManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -93,7 +96,8 @@ final class RpcDispatcher {
             return BridgeException.guarded("paused", "DroidPod is paused on the phone.").toJson(true);
         }
         if (!mutating) {
-            boolean overlayStarted = startOverlay(ax, callerName, action);
+            boolean usingVirtual = prepareVirtualForAction(action, false, ax);
+            boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
             JSONObject result;
             try {
                 result = dispatchInner(action, p, deadline);
@@ -117,19 +121,25 @@ final class RpcDispatcher {
         boolean provisional = false;
         try {
             busyWith = action;
-            // Node ids from before this input are no longer added to by a find.
-            PhoneAccessibilityService service = PhoneAccessibilityService.instance;
-            if (service != null) service.noteInput();
-            overlayStarted = startOverlay(ax, callerName, action);
-            if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
-            try {
-                result = dispatchInner(action, p, deadline);
-            } catch (BridgeException e) {
-                result = failure(e, p, true);
-            } catch (Throwable t) {
-                // An unexpected failure mid-action says nothing about delivery.
-                Log.e(TAG, "RPC " + action + " failed", t);
-                result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
+            if (VirtualDisplayController.get().isManualTakeover() && OVERLAY_ACTIONS.contains(action)) {
+                result = BridgeException.notSent("manual_takeover",
+                        "User is manually controlling the virtual display right now.").toJson(true);
+            } else {
+                // Node ids from before this input are no longer added to by a find.
+                PhoneAccessibilityService service = PhoneAccessibilityService.instance;
+                if (service != null) service.noteInput();
+                boolean usingVirtual = prepareVirtualForAction(action, true, ax);
+                overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
+                if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
+                try {
+                    result = dispatchInner(action, p, deadline);
+                } catch (BridgeException e) {
+                    result = failure(e, p, true);
+                } catch (Throwable t) {
+                    // An unexpected failure mid-action says nothing about delivery.
+                    Log.e(TAG, "RPC " + action + " failed", t);
+                    result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
+                }
             }
         } finally {
             if (hold != null && overlayStarted) {
@@ -148,6 +158,25 @@ final class RpcDispatcher {
         if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
         journalEnd(entry, result);
         return result;
+    }
+
+    private boolean prepareVirtualForAction(String action, boolean mutating, PhoneAccessibilityService ax) {
+        if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return false;
+        if (!Prefs.virtualDisplayEnabled(ctx) || !ShellManager.get().isReady()) return false;
+        if ("global_action".equals(action) && !mutating) return false;
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (!vd.ensureDisplay(ctx)) return false;
+        vd.touchActivity();
+        if (Prefs.fastModeEnabled(ctx)) {
+            ShellManager.get().holdAnimations();
+        }
+        if (ax != null) {
+            ax.hideOverlay();
+            ax.screenHold.cancel();
+            ax.showPipOverlay();
+            if (mutating) ax.beginVirtualStep();
+        }
+        return true;
     }
 
     /**
@@ -336,6 +365,13 @@ final class RpcDispatcher {
                     ? ax.sensitiveOnScreen() != null
                     : guard && SensitiveApps.isSensitive(PhoneAccessibilityService.lastPackage));
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
+            if (ShellManager.get().isReady() || VirtualDisplayController.get().isActive()) {
+                boolean vActive = VirtualDisplayController.get().isActive();
+                out.put("execution_mode", vActive ? "virtual_display" : "main_screen");
+                out.put("virtual_display_id", vActive ? VirtualDisplayController.get().getDisplayId() : -1);
+                out.put("shell_helper", ShellManager.get().getMode().wireName);
+                out.put("fast_mode", Prefs.fastModeEnabled(ctx));
+            }
 
             JSONArray issues = collectStatusIssues(
                     accessibilityEnabled, notifListenerEnabled, batteryOptIgnored, postNotifsGranted);
@@ -507,9 +543,14 @@ final class RpcDispatcher {
         if (launch == null) {
             throw BridgeException.notSent("app_not_found", "No launchable app matches \"" + appQuery + "\".");
         }
-        requireUsableScreen();
 
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (vd.isActive()) {
+            return openAppOnVirtualDisplay(p, targetPkg, ax, vd);
+        }
+
+        requireUsableScreen();
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
@@ -527,6 +568,54 @@ final class RpcDispatcher {
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
         }
         return out;
+    }
+
+    private JSONObject openAppOnVirtualDisplay(JSONObject p, String targetPkg,
+                                               PhoneAccessibilityService ax, VirtualDisplayController vd) throws Exception {
+        ShellBridge bridge = ShellManager.get().bridge();
+        int displayId = vd.getDisplayId();
+        if (bridge == null || displayId <= 0) {
+            throw BridgeException.notSent("launch_failed", "Virtual display shell helper is unavailable.");
+        }
+        PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
+        long watchSince = SystemClock.uptimeMillis();
+        bridge.watchMainScreen(2500);
+        int code = bridge.startApp(displayId, targetPkg);
+        if (code == ShellBridge.START_IN_USE_ON_MAIN) {
+            throw BridgeException.notSent("app_in_use_on_main",
+                    targetPkg + " is currently open on your main screen.");
+        }
+        if (code == ShellBridge.START_NOT_FOUND) {
+            throw BridgeException.notSent("app_not_found", "No launchable app matches \"" + targetPkg + "\".");
+        }
+        if (code != ShellBridge.START_OK) {
+            throw BridgeException.notSent("launch_failed", "Shell helper could not start " + targetPkg + ".");
+        }
+        vd.setActivePackage(targetPkg);
+        vd.muteForAgentIfAllowed(targetPkg);
+        pullBackMainArrivals(bridge, displayId, watchSince);
+
+        JSONObject out = new JSONObject();
+        out.put("outcome", BridgeException.SENT);
+        out.put("package", targetPkg);
+        if (ax != null) {
+            boolean ok = ax.waitForForeground(targetPkg, 3500);
+            if (!ok) pullBackMainArrivals(bridge, displayId, watchSince);
+            out.put("launched", ok || ax.waitForForeground(targetPkg, 1200));
+            ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+        }
+        return out;
+    }
+
+    private static void pullBackMainArrivals(ShellBridge bridge, int displayId, long sinceUptimeMs) {
+        try {
+            int[] arrivals = bridge.mainArrivals(sinceUptimeMs);
+            if (arrivals == null) return;
+            for (int taskId : arrivals) {
+                if (taskId > 0) bridge.moveTask(taskId, displayId);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private JSONObject openUrl(JSONObject p) throws Exception {
@@ -570,9 +659,43 @@ final class RpcDispatcher {
                 throw BridgeException.blockedApp(handler.activityInfo.packageName);
             }
         }
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (vd.isActive()) {
+            ShellBridge bridge = ShellManager.get().bridge();
+            int displayId = vd.getDisplayId();
+            if (bridge == null || displayId <= 0) {
+                throw BridgeException.notSent("launch_failed", "Virtual display shell helper is unavailable.");
+            }
+            PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
+            long watchSince = SystemClock.uptimeMillis();
+            bridge.watchMainScreen(2500);
+            int code = bridge.startView(displayId, uri.toString(), null);
+            if (code == ShellBridge.START_IN_USE_ON_MAIN) {
+                throw BridgeException.notSent("app_in_use_on_main",
+                        "The handler app is currently open on your main screen.");
+            }
+            if (code == ShellBridge.START_UNRESOLVED) {
+                throw BridgeException.notSent("no_handler", "No app on the phone opens " + scheme + ": links.");
+            }
+            if (code != ShellBridge.START_OK) {
+                throw BridgeException.notSent("launch_failed", "Shell helper could not open URL.");
+            }
+            pullBackMainArrivals(bridge, displayId, watchSince);
+            JSONObject out = new JSONObject();
+            out.put("outcome", BridgeException.SENT);
+            if (ax != null) {
+                ax.waitForChange(before, 2500);
+                pullBackMainArrivals(bridge, displayId, watchSince);
+                String fg = ax.foregroundPackage();
+                if (!fg.isEmpty()) vd.muteForAgentIfAllowed(fg);
+                ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+            }
+            return out;
+        }
+
         requireUsableScreen();
 
-        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
         try {
             ctx.startActivity(view);

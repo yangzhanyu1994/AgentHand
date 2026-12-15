@@ -59,6 +59,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import me.hyunseob.droidpod.shell.ShellManager;
 
 public class MainActivity extends Activity {
     // Palette tokens shared with tsfunnel/authorize.go (Canon utility standard).
@@ -190,6 +191,11 @@ public class MainActivity extends Activity {
     private LinearLayout scriptsListBox;
     private TextView scriptsEmpty;
     private String lastScriptsSignature = "";
+    private TextView vdisplayBadge;
+    private Switch vdisplaySwitch;
+    private Switch fastModeSwitch;
+    private Button shizukuActionButton;
+    private Button rootActionButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -753,6 +759,9 @@ public class MainActivity extends Activity {
         displayCard.addView(settingRow(keepTitle, keepDesc, keepScreen));
         container.addView(displayCard, topMargin(14));
 
+        // 1.5) Background Virtual Display & Speed Card
+        container.addView(buildVirtualDisplayCard(), topMargin(14));
+
         // 2) Notification Webhook Card
         LinearLayout hookCard = card();
         LinearLayout hookHeader = new LinearLayout(this);
@@ -1022,6 +1031,7 @@ public class MainActivity extends Activity {
         setText(checksSummaryText, ui.checksSummary);
         checksSummaryText.setTextColor(textOf(ui.checksTone));
         settingsRestrictedBox.setVisibility(ui.needRestricted ? View.VISIBLE : View.GONE);
+        updateShellUi();
 
         bindStep(settingsSteps[0], ui.notifOk ? DONE : TODO, !ui.notifOk,
                 getString(R.string.setup_step_notifications_title),
@@ -2023,13 +2033,108 @@ public class MainActivity extends Activity {
         if (!BridgeState.get().serviceRunning) BridgeService.ensureStarted(this);
         BridgeService.refreshPowerAndDataState(this);
         BridgeService.refreshAlertNotification(this);
+        ShellManager.get().setStateListener(() -> runOnUiThread(this::updateShellUi));
         handler.post(refresher);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        ShellManager.get().setStateListener(null);
         handler.removeCallbacks(refresher);
+    }
+
+    private LinearLayout buildVirtualDisplayCard() {
+        LinearLayout vdCard = card();
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(text(getString(R.string.settings_vdisplay_title), 16, TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        vdisplayBadge = text("", 12, TEXT_DIM, true);
+        header.addView(vdisplayBadge, wrap());
+        vdCard.addView(header);
+
+        TextView desc = text(getString(R.string.settings_vdisplay_desc), 12, TEXT_DIM, false);
+        desc.setLineSpacing(dp(2), 1f);
+        vdCard.addView(desc, topMargin(4));
+
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        vdisplaySwitch = new Switch(this);
+        vdisplaySwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        vdisplaySwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        vdisplaySwitch.setMinHeight(dp(48));
+        vdisplaySwitch.setChecked(Prefs.virtualDisplayEnabled(this));
+        vdisplaySwitch.setOnCheckedChangeListener((v, on) -> Prefs.setVirtualDisplayEnabled(this, on));
+        TextView vdDesc = text(getString(R.string.settings_vdisplay_enable_desc), 12, TEXT_DIM, false);
+        vdDesc.setLineSpacing(dp(2), 1f);
+        vdCard.addView(settingRow(getString(R.string.settings_vdisplay_enable_title), vdDesc, vdisplaySwitch), topMargin(14));
+
+        fastModeSwitch = new Switch(this);
+        fastModeSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        fastModeSwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        fastModeSwitch.setMinHeight(dp(48));
+        fastModeSwitch.setChecked(Prefs.fastModeEnabled(this));
+        fastModeSwitch.setOnCheckedChangeListener((v, on) -> Prefs.setFastModeEnabled(this, on));
+        TextView fastDesc = text(getString(R.string.settings_fast_mode_desc), 12, TEXT_DIM, false);
+        fastDesc.setLineSpacing(dp(2), 1f);
+        vdCard.addView(settingRow(getString(R.string.settings_fast_mode_title), fastDesc, fastModeSwitch), topMargin(12));
+
+        shizukuActionButton = button(getString(R.string.settings_shell_shizuku_connect), false);
+        shizukuActionButton.setOnClickListener(v -> ShellManager.get().connectShizukuOrRequest(this));
+        Button adbCopyButton = button(getString(R.string.settings_shell_adb_copy), false);
+        adbCopyButton.setOnClickListener(v -> copyAdbHelperCommand());
+        vdCard.addView(buttonRow(shizukuActionButton, adbCopyButton), topMargin(14));
+
+        rootActionButton = button(getString(R.string.settings_shell_root_start), false);
+        rootActionButton.setOnClickListener(v -> ShellManager.get().startWithRootAsync(this));
+        vdCard.addView(rootActionButton, topMargin(8));
+        return vdCard;
+    }
+
+    private void updateShellUi() {
+        if (vdisplayBadge == null) return;
+        ShellManager mgr = ShellManager.get();
+        boolean ready = mgr.isReady();
+        if (ready) {
+            setText(vdisplayBadge, getString(R.string.settings_vdisplay_badge_ready, mgr.getMode().wireName));
+            vdisplayBadge.setTextColor(GREEN_TEXT);
+        } else {
+            setText(vdisplayBadge, getString(R.string.settings_vdisplay_badge_off));
+            vdisplayBadge.setTextColor(TEXT_DIM);
+        }
+        boolean vdOn = Prefs.virtualDisplayEnabled(this);
+        if (vdisplaySwitch != null && vdisplaySwitch.isChecked() != vdOn) {
+            vdisplaySwitch.setChecked(vdOn);
+        }
+        boolean fastOn = Prefs.fastModeEnabled(this);
+        if (fastModeSwitch != null && fastModeSwitch.isChecked() != fastOn) {
+            fastModeSwitch.setChecked(fastOn);
+        }
+        if (shizukuActionButton != null) {
+            boolean shizukuReady = ready && mgr.getMode() == ShellManager.Mode.SHIZUKU;
+            if (shizukuReady) {
+                shizukuActionButton.setText(getString(R.string.settings_shell_shizuku_connected));
+                setEnabled(shizukuActionButton, false);
+            } else if (!mgr.isShizukuRunning()) {
+                shizukuActionButton.setText(getString(R.string.settings_shell_shizuku_open));
+                setEnabled(shizukuActionButton, mgr.isShizukuInstalled(this));
+            } else {
+                shizukuActionButton.setText(getString(R.string.settings_shell_shizuku_connect));
+                setEnabled(shizukuActionButton, true);
+            }
+        }
+        if (rootActionButton != null) {
+            rootActionButton.setVisibility(ShellManager.isSuAvailable() && !ready ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void copyAdbHelperCommand() {
+        String cmd = ShellManager.get().adbLaunchCommand(this);
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("DroidPod ADB Helper", cmd));
+            Toast.makeText(this, getString(R.string.toast_adb_command_copied), Toast.LENGTH_SHORT).show();
+        }
     }
 
     // ---- View helpers -----------------------------------------------------

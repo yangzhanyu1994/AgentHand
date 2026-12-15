@@ -1,0 +1,92 @@
+package me.hyunseob.droidpod;
+
+import java.util.HashMap;
+import java.util.Map;
+import me.hyunseob.droidpod.shell.ShellPolicy;
+
+final class ShellPolicyTest {
+    static void run() {
+        // 1. displayFlags 按 API 级别与可信模式校验
+        int api32 = ShellPolicy.displayFlags(32, true);
+        Check.that((api32 & ShellPolicy.FLAG_TRUSTED) == 0, "API 32 has no FLAG_TRUSTED");
+
+        int api33Trusted = ShellPolicy.displayFlags(33, true);
+        Check.that((api33Trusted & ShellPolicy.FLAG_TRUSTED) != 0, "API 33 sets FLAG_TRUSTED");
+        Check.that((api33Trusted & ShellPolicy.FLAG_OWN_DISPLAY_GROUP) != 0, "API 33 sets OWN_DISPLAY_GROUP");
+        Check.that((api33Trusted & ShellPolicy.FLAG_STEAL_TOP_FOCUS_DISABLED) == 0,
+                "API 33 does not set API 34 focus flags");
+
+        int api34Trusted = ShellPolicy.displayFlags(34, true);
+        Check.that((api34Trusted & ShellPolicy.FLAG_OWN_FOCUS) != 0, "API 34 sets OWN_FOCUS");
+        Check.that((api34Trusted & ShellPolicy.FLAG_STEAL_TOP_FOCUS_DISABLED) != 0,
+                "API 34 sets STEAL_TOP_FOCUS_DISABLED");
+
+        int api35Untrusted = ShellPolicy.displayFlags(35, false);
+        Check.that((api35Untrusted & ShellPolicy.FLAG_TRUSTED) == 0, "untrusted strips FLAG_TRUSTED");
+        Check.that((api35Untrusted & ShellPolicy.FLAG_OWN_DISPLAY_GROUP) == 0, "untrusted strips OWN_DISPLAY_GROUP");
+        Check.that((api35Untrusted & ShellPolicy.FLAG_TOUCH_FEEDBACK_DISABLED) != 0,
+                "untrusted keeps TOUCH_FEEDBACK_DISABLED");
+
+        Check.that(ShellPolicy.shouldRetryWithoutTrust(new SecurityException("denied")),
+                "SecurityException triggers untrusted retry");
+        Check.that(!ShellPolicy.shouldRetryWithoutTrust(new IllegalStateException("other")),
+                "other exceptions do not retry");
+
+        // 2. AnimationHold 保存/压制/还原与用户修改保护
+        Map<String, String> settings = new HashMap<>();
+        settings.put("window_animation_scale", "1.0");
+        settings.put("transition_animation_scale", "0.5");
+        settings.put("animator_duration_scale", null); // 原先未设置
+
+        Map<String, String> backup = new HashMap<>();
+        boolean[] hasBackup = {false};
+
+        ShellPolicy.AnimationHold hold = new ShellPolicy.AnimationHold(
+                new ShellPolicy.GlobalSettingPort() {
+                    @Override
+                    public String read(String key) {
+                        return settings.get(key);
+                    }
+
+                    @Override
+                    public boolean write(String key, String value) {
+                        if (value == null) settings.remove(key);
+                        else settings.put(key, value);
+                        return true;
+                    }
+                },
+                new ShellPolicy.BackupStore() {
+                    @Override
+                    public Map<String, String> load() {
+                        return hasBackup[0] ? new HashMap<>(backup) : null;
+                    }
+
+                    @Override
+                    public void save(Map<String, String> values) {
+                        backup.clear();
+                        backup.putAll(values);
+                        hasBackup[0] = true;
+                    }
+
+                    @Override
+                    public void clear() {
+                        backup.clear();
+                        hasBackup[0] = false;
+                    }
+                });
+
+        Check.that(hold.hold(), "hold succeeds");
+        Check.eq("0", settings.get("window_animation_scale"), "window animation turned off");
+        Check.eq("0", settings.get("transition_animation_scale"), "transition animation turned off");
+        Check.eq("0", settings.get("animator_duration_scale"), "animator duration turned off");
+        Check.that(hold.isHolding(), "backup recorded");
+
+        // 模拟用户在任务期间主动把 transition 改回 1.5
+        settings.put("transition_animation_scale", "1.5");
+        Check.that(hold.restore(), "restore succeeds");
+        Check.eq("1.0", settings.get("window_animation_scale"), "window animation restored");
+        Check.eq("1.5", settings.get("transition_animation_scale"), "user change is preserved");
+        Check.that(!settings.containsKey("animator_duration_scale"), "originally unset key deleted on restore");
+        Check.that(!hold.isHolding(), "backup cleared after restore");
+    }
+}

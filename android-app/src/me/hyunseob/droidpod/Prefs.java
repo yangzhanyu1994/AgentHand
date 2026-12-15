@@ -27,6 +27,10 @@ final class Prefs {
     public static final String KEY_SENSITIVE_GUARD = "sensitive_guard";
     /** On-screen edge glow, status label and agent cursor while an agent controls the phone, on by default. */
     public static final String KEY_SHOW_OVERLAY = "show_overlay";
+    /** Run agent apps on an isolated background virtual display with PiP preview when a shell helper is active. */
+    public static final String KEY_VIRTUAL_DISPLAY = "virtual_display_enabled";
+    /** Skip cursor glide blocking and compress settle/animation delays for faster execution. */
+    public static final String KEY_FAST_MODE = "fast_mode_enabled";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
     /** How the MCP endpoint is served: {@link #MODE_FUNNEL} (default) or {@link #MODE_TAILNET}. */
     public static final String KEY_NETWORK_MODE = "network_mode";
@@ -152,6 +156,30 @@ final class Prefs {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SHOW_OVERLAY, enabled).apply();
         Log.i(TAG, "show_overlay=" + enabled);
         if (!enabled) PhoneAccessibilityService.hideOverlayNow();
+    }
+
+    public static boolean virtualDisplayEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_VIRTUAL_DISPLAY, true);
+    }
+
+    public static void setVirtualDisplayEnabled(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_VIRTUAL_DISPLAY, enabled).apply();
+        Log.i(TAG, "virtual_display=" + enabled);
+        if (!enabled) {
+            me.hyunseob.droidpod.display.VirtualDisplayController.get().release();
+        }
+    }
+
+    public static boolean fastModeEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FAST_MODE, true);
+    }
+
+    public static void setFastModeEnabled(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_FAST_MODE, enabled).apply();
+        Log.i(TAG, "fast_mode=" + enabled);
+        if (!enabled) {
+            me.hyunseob.droidpod.shell.ShellManager.get().restoreAnimations();
+        }
     }
 
     static boolean keepScreenOn(Context ctx) {

@@ -29,12 +29,15 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
+import android.util.SparseArray;
 import android.view.Display;
+import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.EditorInfo;
+import java.lang.reflect.Method;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -52,6 +55,11 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import me.hyunseob.droidpod.display.ChangeWait;
+import me.hyunseob.droidpod.display.PipOverlay;
+import me.hyunseob.droidpod.display.VirtualDisplayController;
+import me.hyunseob.droidpod.shell.ShellBridge;
+import me.hyunseob.droidpod.shell.ShellManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -89,8 +97,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
             | AccessibilityEvent.TYPE_VIEW_SELECTED;
 
     private volatile long lastUiEventAt;
+    private volatile long lastVirtualUiEventAt;
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
+    private volatile PipOverlay pipOverlay;
+    private volatile Set<Integer> virtualWindowIds = Collections.emptySet();
+    private volatile int[] stepBeforeLuma;
+    private volatile String stepBeforeTreeSig;
+    private static volatile Method eventGetDisplayIdMethod;
+    private static volatile boolean eventDisplayIdProbed;
     final ControlScreenHold screenHold = new ControlScreenHold(this);
 
     // ---------------------------------------------------------------- lifecycle
@@ -100,6 +115,33 @@ public class PhoneAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         instance = this;
         overlay = new AgentOverlay(this);
+        PipOverlay.Labels labels = new PipOverlay.Labels();
+        labels.pillText = getString(R.string.pip_pill_label);
+        labels.takeover = getString(R.string.pip_takeover);
+        labels.handBack = getString(R.string.pip_hand_back);
+        labels.back = getString(R.string.pip_back);
+        labels.mute = getString(R.string.pip_mute);
+        labels.unmute = getString(R.string.pip_unmute);
+        labels.hide = getString(R.string.pip_hide);
+        labels.pause = getString(R.string.pip_pause);
+        pipOverlay = new PipOverlay(this, labels, () -> BridgeService.setPaused(this, true));
+        VirtualDisplayController.get().setFrameListener(new VirtualDisplayController.FrameListener() {
+            @Override
+            public void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight) {
+                PipOverlay pip = pipOverlay;
+                if (pip != null) {
+                    pip.updateFrame(preview, logicalWidth, logicalHeight);
+                } else if (preview != null && !preview.isRecycled()) {
+                    preview.recycle();
+                }
+            }
+
+            @Override
+            public void onDisplayReleased() {
+                PipOverlay pip = pipOverlay;
+                if (pip != null) pip.hide();
+            }
+        });
         // Loads the pairing code so it is redacted from the first tree on.
         Prefs.getPairingCode(this);
         // The system rebinds this service after boot, app updates and process
@@ -113,12 +155,27 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
         int type = event.getEventType();
-        if ((type & UI_EVENT_MASK) != 0) lastUiEventAt = SystemClock.uptimeMillis();
+        int eventDisplay = resolveEventDisplayId(event);
+        int vDisplayId = targetDisplayId();
+        boolean isVirtualEvent = vDisplayId > Display.DEFAULT_DISPLAY && eventDisplay == vDisplayId;
+        if ((type & UI_EVENT_MASK) != 0) {
+            long nowMs = SystemClock.uptimeMillis();
+            if (isVirtualEvent) {
+                lastVirtualUiEventAt = nowMs;
+            } else if (eventDisplay <= Display.DEFAULT_DISPLAY) {
+                lastUiEventAt = nowMs;
+            }
+        }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            String pkg = event.getPackageName() == null ? null : event.getPackageName().toString();
-            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null) lastPackage = pkg;
-            // A protected secondary window can appear without changing the foreground package.
-            screenHold.checkWindow(pkg);
+            if (vDisplayId > Display.DEFAULT_DISPLAY) {
+                refreshVirtualWindowIds(vDisplayId);
+            }
+            if (!isVirtualEvent) {
+                String pkg = event.getPackageName() == null ? null : event.getPackageName().toString();
+                if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null) lastPackage = pkg;
+                // A protected secondary window can appear without changing the foreground package.
+                screenHold.checkWindow(pkg);
+            }
         }
     }
 
@@ -132,11 +189,92 @@ public class PhoneAccessibilityService extends AccessibilityService {
         currentEditor = null;
         if (instance == this) instance = null;
         screenHold.cancel();
+        VirtualDisplayController.get().setFrameListener(null);
         super.onDestroy();
         if (overlay != null) {
             overlay.destroy();
             overlay = null;
         }
+        if (pipOverlay != null) {
+            pipOverlay.destroy();
+            pipOverlay = null;
+        }
+    }
+
+    private int targetDisplayId() {
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        return vd.isActive() ? vd.getDisplayId() : Display.DEFAULT_DISPLAY;
+    }
+
+    private boolean isVirtualMode() {
+        return Build.VERSION.SDK_INT >= 30 && targetDisplayId() > Display.DEFAULT_DISPLAY;
+    }
+
+    private int resolveEventDisplayId(AccessibilityEvent event) {
+        if (!eventDisplayIdProbed) {
+            eventDisplayIdProbed = true;
+            try {
+                eventGetDisplayIdMethod = AccessibilityEvent.class.getMethod("getDisplayId");
+            } catch (Throwable ignored) {
+            }
+        }
+        if (eventGetDisplayIdMethod != null) {
+            try {
+                Object val = eventGetDisplayIdMethod.invoke(event);
+                if (val instanceof Integer) return (Integer) val;
+            } catch (Throwable ignored) {
+            }
+        }
+        int vId = targetDisplayId();
+        if (vId > Display.DEFAULT_DISPLAY) {
+            int wid = event.getWindowId();
+            if (wid >= 0 && virtualWindowIds.contains(wid)) return vId;
+        }
+        return Display.DEFAULT_DISPLAY;
+    }
+
+    private void refreshVirtualWindowIds(int vDisplayId) {
+        if (Build.VERSION.SDK_INT < 30 || vDisplayId <= Display.DEFAULT_DISPLAY) {
+            virtualWindowIds = Collections.emptySet();
+            return;
+        }
+        try {
+            SparseArray<List<AccessibilityWindowInfo>> all = getWindowsOnAllDisplays();
+            List<AccessibilityWindowInfo> ws = all == null ? null : all.get(vDisplayId);
+            if (ws == null || ws.isEmpty()) {
+                virtualWindowIds = Collections.emptySet();
+                return;
+            }
+            Set<Integer> ids = new HashSet<>(ws.size());
+            for (AccessibilityWindowInfo w : ws) {
+                if (!isOwnOverlay(w)) ids.add(w.getId());
+            }
+            virtualWindowIds = ids;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public void showPipOverlay() {
+        PipOverlay pip = pipOverlay;
+        if (pip != null) {
+            pip.show();
+            pip.refreshControls();
+        }
+    }
+
+    public void hidePipOverlay() {
+        PipOverlay pip = pipOverlay;
+        if (pip != null) pip.hide();
+    }
+
+    public void beginVirtualStep() {
+        if (!isVirtualMode()) {
+            stepBeforeLuma = null;
+            stepBeforeTreeSig = null;
+            return;
+        }
+        stepBeforeLuma = VirtualDisplayController.get().latestLumaGrid();
+        stepBeforeTreeSig = quickTreeSignature();
     }
 
     // ---------------------------------------------------------------- overlay
@@ -181,6 +319,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * allowed this input are run again before it goes out.
      */
     private void aimCursor(int x, int y) throws BridgeException {
+        if (isVirtualMode() || Prefs.fastModeEnabled(this)) return;
         AgentOverlay ov = overlay;
         if (ov == null || !Prefs.showOverlayEnabled(this)) return;
         if (ov.glideTo(x, y) > 0) recheckScreen();
@@ -188,6 +327,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** aimCursor for a whole node: its centre, or wherever in it the cursor already rests. */
     private void aimCursorAt(AccessibilityNodeInfo node, boolean keepIfInside) throws BridgeException {
+        if (isVirtualMode() || Prefs.fastModeEnabled(this)) return;
         AgentOverlay ov = overlay;
         if (ov == null || node == null || !Prefs.showOverlayEnabled(this)) return;
         Rect r = visibleBounds(node);
@@ -299,12 +439,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    private long activeUiEventAt() {
+        return isVirtualMode() ? lastVirtualUiEventAt : lastUiEventAt;
+    }
+
     /** Waits for a quiet stretch of accessibility events after an input, bounded by maxMs. */
     private void settle(long actionAt, int quietMs, int maxMs) {
         long end = actionAt + maxMs;
         while (true) {
             long t = now();
-            long last = Math.max(lastUiEventAt, actionAt);
+            long last = Math.max(activeUiEventAt(), actionAt);
             if (t - last >= quietMs || t >= end) return;
             sleep(Math.min(50, quietMs - (t - last)));
         }
@@ -369,8 +513,43 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return sb.toString();
     }
 
+    /** 轻量节点布局指纹，避免反复清缓存，仅用于判断树是否发生结构/文本变动。 */
+    private String quickTreeSignature() {
+        String winSig = windowsSignature();
+        if (winSig == null) return null;
+        StringBuilder sb = new StringBuilder(winSig);
+        AccessibilityNodeInfo root = getActiveRoot();
+        if (root != null) {
+            Rect b = new Rect();
+            int hash = 17;
+            int visited = 0;
+            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            q.add(root);
+            while (!q.isEmpty() && visited < LAYOUT_SAMPLE_NODES) {
+                AccessibilityNodeInfo n = q.poll();
+                visited++;
+                n.getBoundsInScreen(b);
+                hash = 31 * hash + b.left;
+                hash = 31 * hash + b.top;
+                hash = 31 * hash + b.right;
+                hash = 31 * hash + b.bottom;
+                CharSequence txt = n.getText();
+                if (txt != null) hash = 31 * hash + txt.toString().hashCode();
+                int cc = n.getChildCount();
+                hash = 31 * hash + cc;
+                for (int i = 0; i < cc && visited + q.size() < LAYOUT_SAMPLE_NODES; i++) {
+                    AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null && c.isVisibleToUser()) q.add(c);
+                }
+            }
+            sb.append("r:").append(root.getWindowId()).append(':').append(visited).append(':').append(hash);
+        }
+        return sb.toString();
+    }
+
     /** Waits until two consecutive looks at windows and active layout agree, i.e. transitions have finished. */
     private void waitLayoutStable(long maxMs) {
+        long stepMs = Prefs.fastModeEnabled(this) ? 50L : 100L;
         long end = now() + maxMs;
         String prev = null;
         while (true) {
@@ -379,7 +558,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (sig != null && sig.equals(prev)) return;
             if (now() >= end) return;
             prev = sig;
-            sleep(100);
+            sleep(stepMs);
         }
     }
 
@@ -394,6 +573,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private int[] screenSize() {
+        if (isVirtualMode()) {
+            VirtualDisplayController vd = VirtualDisplayController.get();
+            int lw = vd.getLogicalWidth();
+            int lh = vd.getLogicalHeight();
+            if (lw > 0 && lh > 0) return new int[]{lw, lh};
+        }
         DisplayMetrics dm = new DisplayMetrics();
         try {
             DisplayManager dmgr = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
@@ -414,6 +599,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * swipes pass allowInsecureKeyguard.
      */
     private void guardInput(boolean allowInsecureKeyguard) throws BridgeException {
+        if (isVirtualMode()) return;
         if (!isScreenOn()) {
             throw BridgeException.notSent("screen_off", "The screen is off.");
         }
@@ -428,13 +614,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private static boolean isOwnOverlay(AccessibilityWindowInfo w) {
         if (w.getType() != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false;
-        if (AgentOverlay.WINDOW_TITLE.equals(str(w.getTitle()))) return true;
+        String title = str(w.getTitle());
+        if (AgentOverlay.WINDOW_TITLE.equals(title) || PipOverlay.WINDOW_TITLE.equals(title)) return true;
         return BridgeService.PACKAGE.equals(windowPackage(w));
     }
 
     private List<AccessibilityWindowInfo> windowsSafe() {
         try {
-            List<AccessibilityWindowInfo> ws = getWindows();
+            List<AccessibilityWindowInfo> ws;
+            if (isVirtualMode()) {
+                SparseArray<List<AccessibilityWindowInfo>> all = getWindowsOnAllDisplays();
+                ws = all == null ? null : all.get(targetDisplayId());
+            } else {
+                ws = getWindows();
+            }
             if (ws == null || ws.isEmpty()) return Collections.emptyList();
             List<AccessibilityWindowInfo> filtered = new ArrayList<>(ws.size());
             for (AccessibilityWindowInfo w : ws) {
@@ -447,8 +640,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo getActiveRoot() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root != null) return root;
+        if (!isVirtualMode()) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) return root;
+        }
         List<AccessibilityWindowInfo> windows = windowsSafe();
         // 1. Focused window (covers dialogs/popups)
         for (AccessibilityWindowInfo w : windows) {
@@ -1046,6 +1241,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = getActiveRoot();
         Capture cap = new Capture();
         cap.snap = snapshot(ws, root);
+        if (isVirtualMode()) {
+            VirtualDisplayController.get().setActivePackage(cap.snap.fgPkg);
+            PipOverlay pip = pipOverlay;
+            if (pip != null) pip.refreshControls();
+        }
 
         JSONObject screen = new JSONObject();
         cap.screen = screen;
@@ -1054,8 +1254,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (root != null && !cap.snap.rootPkg.isEmpty() && !cap.snap.rootPkg.equals(cap.snap.fgPkg)) {
             screen.put("tree_package", cap.snap.rootPkg);
         }
-        screen.put("screen_on", isScreenOn());
-        screen.put("is_locked", isLocked());
+        screen.put("screen_on", isVirtualMode() || isScreenOn());
+        screen.put("is_locked", !isVirtualMode() && isLocked());
         screen.put("ime_visible", imeBounds(ws) != null);
         screen.put("windows", windowsJson(ws, 5));
 
@@ -1063,6 +1263,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // also covers the screen an allowed input led into (a tap on a
         // launcher icon, a link, the back button).
         String blocked = sensitiveOnScreen(ws);
+        if (isVirtualMode() && pipOverlay != null) {
+            pipOverlay.setNeedsAttention(blocked != null);
+        }
         if (blocked != null) {
             current = new Generation(nextGen(), -1);
             screen.put("truncated", false);
@@ -1156,11 +1359,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
      */
     private void steadyScreen() {
         long t = now();
-        boolean busy = t - lastUiEventAt < 150;
+        long eventAt = activeUiEventAt();
+        boolean busy = t - eventAt < 150;
+        if (isVirtualMode()) {
+            if (busy) settle(t, 120, 450);
+            refreshCache();
+            return;
+        }
         if (busy) settle(t, 150, 700);
         String sig = windowsSignature();
         if (busy || sig == null) {
-            waitLayoutStable(900);
+            waitLayoutStable(Prefs.fastModeEnabled(this) ? 500 : 900);
             refreshCache();
         }
     }
@@ -1175,13 +1384,48 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * and app_changed are observations of what the input led to, not errors.
      */
     public void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p) throws Exception {
+        finishAction(out, before, actionAt, p, null);
+    }
+
+    private void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p,
+            ChangeWait.BoolSupplier clickFallback) throws Exception {
         boolean tree = p.optBoolean("return_tree", true);
         // A click may be followed by a guarded screenshot RPC instead of a tree.
         if (!tree && !Boolean.TRUE.equals(p.opt("return_screenshot"))) return;
-        settle(actionAt, SETTLE_QUIET_MS, SETTLE_MAX_MS);
-        long stableBudget = Math.min(1200, Math.max(400, (actionAt + FINISH_TOTAL_BUDGET_MS) - now()));
-        waitLayoutStable(stableBudget);
-        refreshCache();
+
+        if (isVirtualMode()) {
+            final int[] beforeLuma = stepBeforeLuma;
+            final String beforeSig = stepBeforeTreeSig;
+            stepBeforeLuma = null;
+            stepBeforeTreeSig = null;
+            long remaining = Math.max(400L, (actionAt + FINISH_TOTAL_BUDGET_MS) - now());
+            long capMs = Math.min(ChangeWait.CAP_MS, remaining);
+            ChangeWait.awaitStableChange(
+                    PhoneAccessibilityService::now,
+                    PhoneAccessibilityService::sleep,
+                    () -> VirtualDisplayController.get().latestLumaGrid(),
+                    () -> Math.max(0L, now() - Math.max(lastVirtualUiEventAt, actionAt)),
+                    () -> {
+                        if (beforeSig == null) return false;
+                        String cur = quickTreeSignature();
+                        return cur == null || !cur.equals(beforeSig);
+                    },
+                    beforeLuma,
+                    clickFallback,
+                    capMs);
+            refreshCache();
+        } else if (Prefs.fastModeEnabled(this)) {
+            settle(actionAt, 160, 900);
+            long stableBudget = Math.min(700, Math.max(250, (actionAt + FINISH_TOTAL_BUDGET_MS) - now()));
+            waitLayoutStable(stableBudget);
+            refreshCache();
+        } else {
+            settle(actionAt, SETTLE_QUIET_MS, SETTLE_MAX_MS);
+            long stableBudget = Math.min(1200, Math.max(400, (actionAt + FINISH_TOTAL_BUDGET_MS) - now()));
+            waitLayoutStable(stableBudget);
+            refreshCache();
+        }
+
         if (!tree) return;
         Capture cap = capture(p);
         if (before != null) {
@@ -1668,9 +1912,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private enum Gesture { COMPLETED, CANCELLED, REJECTED, TIMEOUT }
 
     private Gesture runGesture(Path path, long durationMs) {
-        GestureDescription gd = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs))
-                .build();
+        GestureDescription.Builder builder = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs));
+        if (Build.VERSION.SDK_INT >= 30 && isVirtualMode()) {
+            builder.setDisplayId(targetDisplayId());
+        }
+        GestureDescription gd = builder.build();
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<Gesture> result = new AtomicReference<>(Gesture.TIMEOUT);
         boolean dispatched = dispatchGesture(gd, new GestureResultCallback() {
@@ -1716,12 +1963,42 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long LONG_PRESS_MS = 700;
 
     private Gesture tap(int x, int y, boolean longPress) {
+        if (isVirtualMode() && !longPress) {
+            ShellBridge b = ShellManager.get().bridge();
+            int did = targetDisplayId();
+            if (b != null && did > Display.DEFAULT_DISPLAY) {
+                try {
+                    if (b.injectTap(did, x, y)) return Gesture.COMPLETED;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         Path p = new Path();
         p.moveTo(x, y);
         return runGesture(p, longPress ? LONG_PRESS_MS : TAP_MS);
     }
 
     private Gesture swipe(int x1, int y1, int x2, int y2, long durationMs) {
+        if (isVirtualMode()) {
+            ShellBridge b = ShellManager.get().bridge();
+            int did = targetDisplayId();
+            if (b != null && did > Display.DEFAULT_DISPLAY) {
+                try {
+                    int steps = Math.max(4, Math.min(20, (int) (durationMs / 25)));
+                    int[] xs = new int[steps + 1];
+                    int[] ys = new int[steps + 1];
+                    long[] times = new long[steps + 1];
+                    for (int i = 0; i <= steps; i++) {
+                        float frac = (float) i / steps;
+                        xs[i] = Math.round(x1 + (x2 - x1) * frac);
+                        ys[i] = Math.round(y1 + (y2 - y1) * frac);
+                        times[i] = Math.round(durationMs * frac);
+                    }
+                    if (b.injectStroke(did, xs, ys, times)) return Gesture.COMPLETED;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         Path p = new Path();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
@@ -1742,6 +2019,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public JSONObject takeScreenshotBase64(JSONObject p) throws Exception {
         if (Build.VERSION.SDK_INT < 30) {
             throw BridgeException.failed("unsupported", "takeScreenshot requires Android 11+ (API 30)");
+        }
+        if (isVirtualMode()) {
+            return takeVirtualScreenshotBase64(p);
         }
         int[] size = screenSize();
         Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
@@ -1803,6 +2083,34 @@ public class PhoneAccessibilityService extends AccessibilityService {
         guardPixels();
         lastScreenshot = shot;
         return outRef.get();
+    }
+
+    private JSONObject takeVirtualScreenshotBase64(JSONObject p) throws Exception {
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        Bitmap soft = vd.latestFrameBitmap();
+        if (soft == null) {
+            long end = now() + 600L;
+            while (soft == null && now() < end) {
+                sleep(30);
+                soft = vd.latestFrameBitmap();
+            }
+        }
+        if (soft == null) {
+            throw BridgeException.failed("screenshot_failed", "Virtual display has not produced a frame yet.");
+        }
+        try {
+            int[] size = screenSize();
+            Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
+            int quality = p.optInt("quality", 75);
+            shot.checkSize(soft.getWidth(), soft.getHeight());
+            JSONObject out = shot.encode(soft, quality);
+            recheckScreen();
+            guardPixels();
+            lastScreenshot = shot;
+            return out;
+        } finally {
+            soft.recycle();
+        }
     }
 
     // ---------------------------------------------------------------- click
@@ -1881,7 +2189,29 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("outcome", BridgeException.SENT);
                 out.put("method", "accessibility_action");
                 if (!actionable.equals(target)) out.put("promoted_to_parent", true);
-                finishAction(out, before, at, p);
+                ChangeWait.BoolSupplier clickFallback = null;
+                if (isVirtualMode() && !longClick) {
+                    Rect fbRect = new Rect();
+                    target.getBoundsInScreen(fbRect);
+                    int[] sz = screenSize();
+                    if (fbRect.intersect(0, 0, sz[0], sz[1]) && fbRect.width() >= 4 && fbRect.height() >= 4) {
+                        final int fx = fbRect.centerX();
+                        final int fy = fbRect.centerY();
+                        final int did = targetDisplayId();
+                        clickFallback = () -> {
+                            ShellBridge b = ShellManager.get().bridge();
+                            if (b == null || did <= Display.DEFAULT_DISPLAY) return false;
+                            try {
+                                boolean sent = b.injectTap(did, fx, fy);
+                                if (sent) out.put("method", "accessibility_action_tap_fallback");
+                                return sent;
+                            } catch (Throwable ignored) {
+                                return false;
+                            }
+                        };
+                    }
+                }
+                finishAction(out, before, at, p, clickFallback);
                 return out;
             }
             if (took > SLOW_ACTION_MS) {
@@ -2286,6 +2616,36 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             () -> checkEditor(editor, windowId, target, deadline, false));
                     ok = true;
                     method = "ime_commit";
+                }
+            }
+            if (!ok && isVirtualMode() && !password) {
+                ShellBridge b = ShellManager.get().bridge();
+                int did = targetDisplayId();
+                if (b != null && did > Display.DEFAULT_DISPLAY) {
+                    String targetPkg = str(target.getPackageName());
+                    if (!append) {
+                        try {
+                            int taskId = b.topTaskId(did);
+                            if (b.injectAsciiText(did, taskId, targetPkg, finalText) == ShellBridge.TEXT_DISPATCHED) {
+                                ok = true;
+                                method = "shell_ascii";
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (!ok) {
+                        try {
+                            if (b.setClipText(finalText) == ShellBridge.CLIP_SET) {
+                                boolean pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+                                b.restoreClip();
+                                if (pasted) {
+                                    ok = true;
+                                    method = "shell_paste";
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
             }
             if (!ok) {
@@ -3570,6 +3930,37 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public JSONObject performGlobal(JSONObject p) throws Exception {
         String a = p.optString("action", "").toLowerCase(Locale.ROOT);
         JSONObject out = new JSONObject();
+        if (isVirtualMode()) {
+            int did = targetDisplayId();
+            if ("wake".equals(a)) {
+                out.put("outcome", BridgeException.SENT);
+                out.put("screen_on", true);
+                out.put("already_on", true);
+                out.put("is_locked", false);
+                return out;
+            }
+            if ("back".equals(a) || "home".equals(a)) {
+                ShellBridge b = ShellManager.get().bridge();
+                int keyCode = "back".equals(a) ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_HOME;
+                Snapshot before = snapshot();
+                long at = now();
+                boolean sent = false;
+                if (b != null) {
+                    try {
+                        sent = b.injectKey(did, keyCode);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!sent) {
+                    throw BridgeException.notSent("global_action_failed", "The virtual display refused the " + a + " action.");
+                }
+                out.put("outcome", BridgeException.SENT);
+                out.put("action", a);
+                finishAction(out, before, at, p);
+                return out;
+            }
+            throw BridgeException.notSent("unsupported", "Virtual display mode supports back, home, and wake.");
+        }
         if ("wake".equals(a)) {
             boolean wasOn = isScreenOn();
             boolean on = wasOn || wakeScreen(this);

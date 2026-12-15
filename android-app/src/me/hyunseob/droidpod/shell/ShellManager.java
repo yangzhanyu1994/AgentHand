@@ -1,0 +1,412 @@
+package me.hyunseob.droidpod.shell;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.IBinder;
+import android.os.Process;
+import android.provider.Settings;
+import android.util.Log;
+import java.io.File;
+import java.security.SecureRandom;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
+
+/**
+ * 统一管理 DroidPod 常驻 Shell 助手（Shizuku / Root / ADB）与任务期动画压制。
+ * 所有网络与界面层只通过该类感知助手是否就绪，不关心底层是通过哪条通道拉起的。
+ */
+public final class ShellManager {
+
+    private static final String TAG = "DroidPodShellMgr";
+    private static final String PREFS_NAME = "droidpod_prefs";
+    private static final String KEY_NONCE = "shell_adb_nonce";
+    private static final String KEY_ANIM_BACKUP = "animation_scale_backup";
+    private static final String KEY_AUTO_ROOT = "shell_auto_root";
+
+    public enum Mode {
+        NONE("none"),
+        SHIZUKU("shizuku"),
+        ROOT("root"),
+        ADB("adb");
+
+        public final String wireName;
+
+        Mode(String wireName) {
+            this.wireName = wireName;
+        }
+    }
+
+    public interface StateListener {
+        void onShellStateChanged();
+    }
+
+    private static final ShellManager INSTANCE = new ShellManager();
+
+    public static ShellManager get() {
+        return INSTANCE;
+    }
+
+    private final ShizukuClient shizuku = new ShizukuClient();
+    private final ExecutorService bgExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "droidpod-shell-mgr");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private volatile Context appContext;
+    private volatile ShellBridge bridge;
+    private volatile Mode activeMode = Mode.NONE;
+    private volatile StateListener stateListener;
+    private volatile boolean shizukuBindRequested;
+    private volatile String lastError = "";
+    private ShellPolicy.AnimationHold animationHold;
+
+    private ShellManager() {
+        shizuku.setListener(new ShizukuClient.Listener() {
+            @Override
+            public void onShizukuStateChanged() {
+                Context ctx = appContext;
+                if (ctx != null && shizuku.isRunning() && shizuku.isPermissionGranted() && !isReady()) {
+                    bindShizuku(ctx);
+                }
+                notifyChanged();
+            }
+
+            @Override
+            public void onUserServiceConnected(IBinder serviceBinder) {
+                attachBridge(serviceBinder, Mode.SHIZUKU);
+            }
+
+            @Override
+            public void onUserServiceDied() {
+                if (activeMode == Mode.SHIZUKU) {
+                    clearBridge();
+                }
+            }
+        });
+    }
+
+    public synchronized void init(Context ctx) {
+        if (ctx == null) return;
+        appContext = ctx.getApplicationContext();
+        if (animationHold == null) {
+            animationHold = new ShellPolicy.AnimationHold(
+                    new AndroidGlobalSettings(appContext),
+                    new PrefsAnimStore(appContext));
+        }
+        // 若上次异常退出遗留了动画压制且当前未在执行任务，先尝试还原
+        if (animationHold.isHolding() && isReady()) {
+            bgExec.execute(() -> animationHold.restore());
+        }
+        if (shizuku.isRunning() && shizuku.isPermissionGranted() && !isReady()) {
+            bindShizuku(appContext);
+        } else if (!isReady() && isAutoRootEnabled(appContext)) {
+            startWithRootAsync(appContext);
+        }
+    }
+
+    public void setStateListener(StateListener listener) {
+        this.stateListener = listener;
+    }
+
+    public boolean isReady() {
+        ShellBridge b = bridge;
+        return b != null && b.asBinder().pingBinder();
+    }
+
+    public ShellBridge bridge() {
+        ShellBridge b = bridge;
+        return (b != null && b.asBinder().pingBinder()) ? b : null;
+    }
+
+    public Mode getMode() {
+        return isReady() ? activeMode : Mode.NONE;
+    }
+
+    public String getLastError() {
+        return lastError;
+    }
+
+    public boolean isShizukuInstalled(Context ctx) {
+        return shizuku.isInstalled(ctx);
+    }
+
+    public boolean isShizukuRunning() {
+        return shizuku.isRunning();
+    }
+
+    public boolean isShizukuPermissionGranted() {
+        return shizuku.isPermissionGranted();
+    }
+
+    public static boolean isSuAvailable() {
+        String[] paths = {"/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su"};
+        for (String p : paths) {
+            if (new File(p).exists()) return true;
+        }
+        return false;
+    }
+
+    public static boolean isAutoRootEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_ROOT, false);
+    }
+
+    public static void setAutoRootEnabled(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO_ROOT, enabled).apply();
+    }
+
+    public void connectShizukuOrRequest(Context ctx) {
+        appContext = ctx.getApplicationContext();
+        if (!shizuku.isRunning()) {
+            shizuku.openShizukuApp(ctx);
+            return;
+        }
+        if (!shizuku.isPermissionGranted()) {
+            shizuku.requestPermission(2001);
+            return;
+        }
+        bindShizuku(ctx);
+    }
+
+    private void bindShizuku(Context ctx) {
+        if (shizukuBindRequested && isReady()) return;
+        shizukuBindRequested = true;
+        bgExec.execute(() -> {
+            boolean ok = shizuku.bindUserService(ctx);
+            if (!ok) {
+                shizukuBindRequested = false;
+                lastError = "shizuku_bind_failed";
+                notifyChanged();
+            }
+        });
+    }
+
+    public void startWithRootAsync(Context ctx) {
+        appContext = ctx.getApplicationContext();
+        bgExec.execute(() -> {
+            lastError = "";
+            String apk = ctx.getApplicationInfo().sourceDir;
+            String pkg = ctx.getPackageName();
+            int uid = Process.myUid();
+            String nonce = getOrCreateNonce(ctx);
+            String cmd = "CLASSPATH=" + shellQuote(apk)
+                    + " nohup app_process / " + ShellHelperMain.class.getName()
+                    + " " + shellQuote(pkg) + " " + uid + " " + shellQuote(nonce)
+                    + " >/dev/null 2>&1 &";
+            try {
+                java.lang.Process p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+                int code = p.waitFor();
+                if (code != 0) {
+                    lastError = "su_exit_" + code;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Root launch failed", t);
+                lastError = "su_failed";
+            }
+            notifyChanged();
+        });
+    }
+
+    public String adbLaunchCommand(Context ctx) {
+        String apk = ctx.getApplicationInfo().sourceDir;
+        String pkg = ctx.getPackageName();
+        int uid = Process.myUid();
+        String nonce = getOrCreateNonce(ctx);
+        return "adb shell \"CLASSPATH=" + apk
+                + " nohup app_process / " + ShellHelperMain.class.getName()
+                + " " + pkg + " " + uid + " " + nonce
+                + " >/dev/null 2>&1 &\"";
+    }
+
+    public static String getOrCreateNonce(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        synchronized (ShellManager.class) {
+            String n = sp.getString(KEY_NONCE, "");
+            if (n.length() >= 24) return n;
+            byte[] buf = new byte[16];
+            new SecureRandom().nextBytes(buf);
+            StringBuilder sb = new StringBuilder(32);
+            for (byte b : buf) sb.append(String.format("%02x", b & 0xff));
+            n = sb.toString();
+            sp.edit().putString(KEY_NONCE, n).apply();
+            return n;
+        }
+    }
+
+    void onShizukuServerBinder(Context ctx, IBinder binder) {
+        appContext = ctx.getApplicationContext();
+        shizuku.onBinderReceived(binder, appContext);
+    }
+
+    boolean onHelperHandoff(Context ctx, String nonce, IBinder binder, int callerUid) {
+        appContext = ctx.getApplicationContext();
+        String expected = getOrCreateNonce(appContext);
+        if (nonce == null || !constantTimeEquals(expected, nonce)) {
+            Log.w(TAG, "Rejected shell helper handoff: bad nonce");
+            return false;
+        }
+        Mode m = callerUid == 0 ? Mode.ROOT : Mode.ADB;
+        attachBridge(binder, m);
+        return true;
+    }
+
+    private synchronized void attachBridge(IBinder binder, Mode mode) {
+        if (binder == null || !binder.pingBinder()) return;
+        ShellBridge candidate = ShellBridge.asInterface(binder);
+        try {
+            int remoteUid = candidate.ping();
+            Log.i(TAG, "Shell helper attached: mode=" + mode.wireName + " remoteUid=" + remoteUid);
+        } catch (Throwable t) {
+            Log.w(TAG, "Shell helper ping failed", t);
+            return;
+        }
+        try {
+            binder.linkToDeath(() -> {
+                Log.w(TAG, "Shell helper binder died (" + mode.wireName + ")");
+                clearBridge();
+            }, 0);
+        } catch (Throwable ignored) {
+        }
+        this.bridge = candidate;
+        this.activeMode = mode;
+        this.lastError = "";
+        notifyChanged();
+        if (animationHold != null && animationHold.isHolding()) {
+            bgExec.execute(() -> animationHold.restore());
+        }
+    }
+
+    private synchronized void clearBridge() {
+        this.bridge = null;
+        this.activeMode = Mode.NONE;
+        this.shizukuBindRequested = false;
+        notifyChanged();
+    }
+
+    public void holdAnimations() {
+        ShellPolicy.AnimationHold hold = animationHold;
+        if (hold != null) hold.hold();
+    }
+
+    public void restoreAnimations() {
+        ShellPolicy.AnimationHold hold = animationHold;
+        if (hold != null) hold.restore();
+    }
+
+    public void releaseAllAndShutdown() {
+        restoreAnimations();
+        ShellBridge b = bridge();
+        if (b != null) {
+            try {
+                b.releaseAll();
+            } catch (Throwable ignored) {
+            }
+        }
+        Context ctx = appContext;
+        if (ctx != null && activeMode == Mode.SHIZUKU) {
+            try {
+                shizuku.unbindUserService(ctx, false);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void notifyChanged() {
+        StateListener l = stateListener;
+        if (l != null) l.onShellStateChanged();
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        if (a.length() != b.length()) return false;
+        int diff = 0;
+        for (int i = 0; i < a.length(); i++) {
+            diff |= a.charAt(i) ^ b.charAt(i);
+        }
+        return diff == 0;
+    }
+
+    private static String shellQuote(String s) {
+        return "'" + s.replace("'", "'\"'\"'") + "'";
+    }
+
+    private final class AndroidGlobalSettings implements ShellPolicy.GlobalSettingPort {
+        private final Context ctx;
+
+        AndroidGlobalSettings(Context ctx) {
+            this.ctx = ctx;
+        }
+
+        @Override
+        public String read(String key) {
+            try {
+                String v = Settings.Global.getString(ctx.getContentResolver(), key);
+                if (v != null) return v;
+            } catch (Throwable ignored) {
+            }
+            ShellBridge b = bridge();
+            if (b == null) return null;
+            try {
+                return b.getGlobalSetting(key);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        @Override
+        public boolean write(String key, String value) {
+            ShellBridge b = bridge();
+            if (b == null) return false;
+            try {
+                return b.setGlobalSetting(key, value);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+    }
+
+    private static final class PrefsAnimStore implements ShellPolicy.BackupStore {
+        private final SharedPreferences sp;
+
+        PrefsAnimStore(Context ctx) {
+            this.sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        }
+
+        @Override
+        public Map<String, String> load() {
+            String raw = sp.getString(KEY_ANIM_BACKUP, "");
+            if (raw.isEmpty()) return null;
+            try {
+                JSONObject obj = new JSONObject(raw);
+                Map<String, String> map = new LinkedHashMap<>();
+                for (String key : ShellPolicy.AnimationHold.KEYS) {
+                    if (obj.has(key)) {
+                        map.put(key, obj.isNull(key) ? null : obj.optString(key, null));
+                    }
+                }
+                return map.isEmpty() ? null : map;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        @Override
+        public void save(Map<String, String> values) {
+            try {
+                JSONObject obj = new JSONObject();
+                for (Map.Entry<String, String> e : values.entrySet()) {
+                    obj.put(e.getKey(), e.getValue() == null ? JSONObject.NULL : e.getValue());
+                }
+                sp.edit().putString(KEY_ANIM_BACKUP, obj.toString()).commit();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @Override
+        public void clear() {
+            sp.edit().remove(KEY_ANIM_BACKUP).commit();
+        }
+    }
+}

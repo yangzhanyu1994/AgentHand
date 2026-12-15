@@ -33,6 +33,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import me.hyunseob.droidpod.display.VirtualDisplayController;
+import me.hyunseob.droidpod.shell.ShellManager;
 import org.json.JSONObject;
 
 public class BridgeService extends Service {
@@ -206,6 +208,10 @@ public class BridgeService extends Service {
         if (paused) {
             PhoneAccessibilityService.releaseScreenHold();
             PhoneAccessibilityService.hideOverlayNow();
+            PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+            if (ax != null) ax.hidePipOverlay();
+            VirtualDisplayController.get().release();
+            ShellManager.get().restoreAnimations();
         }
         BridgeService svc = instance;
         if (svc != null) svc.postStatus();
@@ -265,6 +271,7 @@ public class BridgeService extends Service {
         refreshPowerAndDataState(this);
         checkRecentBackgroundKill();
         if (Prefs.isPaused(this)) postStatus();
+        ShellManager.get().init(this);
         supervisor.registerNetworkCallback();
         registerPowerReceivers();
         startLocalRpcServer();
@@ -588,6 +595,8 @@ public class BridgeService extends Service {
             bs.funnelReady = false;
         });
         PhoneAccessibilityService.releaseScreenHold();
+        VirtualDisplayController.get().release();
+        ShellManager.get().releaseAllAndShutdown();
         supervisor.unregisterNetworkCallback();
         if (powerReceiver != null) {
             try {

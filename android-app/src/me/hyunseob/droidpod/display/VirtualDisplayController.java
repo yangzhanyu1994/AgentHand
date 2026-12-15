@@ -1,0 +1,536 @@
+package me.hyunseob.droidpod.display;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import android.view.Display;
+import android.view.Surface;
+import android.view.WindowManager;
+import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import me.hyunseob.droidpod.shell.ShellBridge;
+import me.hyunseob.droidpod.shell.ShellManager;
+
+/**
+ * 管理后台虚拟屏及其 {@link ImageReader} 帧管线：
+ * - 懒创建虚拟屏（短边缩放至 720px 以兼顾渲染与截屏编码速度）；
+ * - 普通状态下限速 <=10fps 生成缩略帧推给 {@link PipOverlay}；
+ * - 手动接管时升至 <=30fps / 720px；
+ * - 截屏 RPC 直接读取最新内存帧（<20ms，无系统 1 秒限频）；
+ * - 空闲超时自动销毁并恢复系统动画与音频静音。
+ */
+public final class VirtualDisplayController {
+
+    private static final String TAG = "DroidPodVDisplay";
+    private static final int TARGET_SHORT_SIDE = 720;
+    private static final int MIN_SHORT_SIDE = 480;
+    private static final int PREVIEW_SHORT_SIDE = 360;
+    private static final int INTERACTIVE_SHORT_SIDE = 720;
+    private static final long NORMAL_INTERVAL_MS = 100L;
+    private static final long INTERACTIVE_INTERVAL_MS = 33L;
+    private static final long IDLE_TIMEOUT_MS = 120_000L;
+
+    public interface FrameListener {
+        void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight);
+
+        void onDisplayReleased();
+    }
+
+    private static final VirtualDisplayController INSTANCE = new VirtualDisplayController();
+
+    public static VirtualDisplayController get() {
+        return INSTANCE;
+    }
+
+    private final Object lifecycleLock = new Object();
+    private final Object frameLock = new Object();
+    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final ScheduledExecutorService idleExec = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "droidpod-vdisplay-idle");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private DisplayManager displayManager;
+    private HandlerThread readerThread;
+    private Handler readerHandler;
+    private ImageReader reader;
+
+    private volatile int displayId = -1;
+    private int bufferWidth;
+    private int bufferHeight;
+    private int bufferDpi;
+
+    private Bitmap fullFrame;
+    private boolean hasFrame;
+    private int frameRotation = Surface.ROTATION_0;
+    private long frameTimestampNanos;
+    private int[] latestLuma;
+    private long lastProcessedAt;
+    private boolean framePending;
+
+    private volatile boolean interactiveQuality;
+    private volatile boolean manualTakeover;
+    private volatile String activePackage = "";
+    private volatile FrameListener frameListener;
+    private ScheduledFuture<?> idleFuture;
+
+    private final Set<String> mutedPackages = new HashSet<>();
+    private final Set<String> userUnmutedPackages = new HashSet<>();
+
+    private final Runnable processRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (frameLock) {
+                framePending = false;
+                lastProcessedAt = SystemClock.uptimeMillis();
+            }
+            processLatestImage();
+        }
+    };
+
+    private VirtualDisplayController() {
+    }
+
+    public void setFrameListener(FrameListener listener) {
+        this.frameListener = listener;
+    }
+
+    public boolean isActive() {
+        return displayId > Display.DEFAULT_DISPLAY;
+    }
+
+    public int getDisplayId() {
+        return displayId;
+    }
+
+    public String getActivePackage() {
+        return activePackage;
+    }
+
+    public void setActivePackage(String pkg) {
+        this.activePackage = pkg == null ? "" : pkg;
+    }
+
+    public boolean isManualTakeover() {
+        return manualTakeover;
+    }
+
+    public void setManualTakeover(boolean takeover) {
+        this.manualTakeover = takeover;
+        setInteractiveQuality(takeover);
+        if (!takeover) {
+            scheduleIdleRelease();
+        }
+    }
+
+    public int getLogicalWidth() {
+        int rot = currentRotation();
+        return (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270) ? bufferHeight : bufferWidth;
+    }
+
+    public int getLogicalHeight() {
+        int rot = currentRotation();
+        return (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270) ? bufferWidth : bufferHeight;
+    }
+
+    private int currentRotation() {
+        int id = displayId;
+        DisplayManager dm = displayManager;
+        if (id <= 0 || dm == null) return Surface.ROTATION_0;
+        Display d = dm.getDisplay(id);
+        return d != null ? d.getRotation() : Surface.ROTATION_0;
+    }
+
+    public boolean ensureDisplay(Context ctx) {
+        ShellBridge bridge = ShellManager.get().bridge();
+        if (bridge == null) return false;
+
+        synchronized (lifecycleLock) {
+            touchActivityLocked();
+            if (displayId > Display.DEFAULT_DISPLAY) {
+                return true;
+            }
+            displayManager = (DisplayManager) ctx.getApplicationContext().getSystemService(Context.DISPLAY_SERVICE);
+            int[] sizeAndDpi = computeTargetSpec(ctx);
+            bufferWidth = sizeAndDpi[0];
+            bufferHeight = sizeAndDpi[1];
+            bufferDpi = sizeAndDpi[2];
+
+            readerThread = new HandlerThread("droidpod-vdisplay");
+            readerThread.start();
+            readerHandler = new Handler(readerThread.getLooper());
+            reader = ImageReader.newInstance(bufferWidth, bufferHeight, PixelFormat.RGBA_8888, 2);
+
+            int createdId;
+            try {
+                createdId = bridge.createDisplay(reader.getSurface(), bufferWidth, bufferHeight, bufferDpi);
+            } catch (Throwable t) {
+                Log.w(TAG, "createDisplay RPC failed", t);
+                cleanupLocalLocked();
+                return false;
+            }
+            if (createdId <= Display.DEFAULT_DISPLAY) {
+                cleanupLocalLocked();
+                return false;
+            }
+            displayId = createdId;
+            reader.setOnImageAvailableListener(r -> scheduleFrame(), readerHandler);
+            scheduleFrame();
+            Log.i(TAG, "Created virtual display id=" + createdId + " " + bufferWidth + "x" + bufferHeight + "@" + bufferDpi);
+            return true;
+        }
+    }
+
+    public void touchActivity() {
+        synchronized (lifecycleLock) {
+            if (displayId > Display.DEFAULT_DISPLAY) {
+                touchActivityLocked();
+            }
+        }
+    }
+
+    private void touchActivityLocked() {
+        scheduleIdleRelease();
+    }
+
+    private void scheduleIdleRelease() {
+        if (idleFuture != null) {
+            idleFuture.cancel(false);
+        }
+        idleFuture = idleExec.schedule(() -> {
+            if (!manualTakeover && isActive()) {
+                Log.i(TAG, "Releasing idle virtual display");
+                release();
+            }
+        }, IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
+    public void setInteractiveQuality(boolean enabled) {
+        if (this.interactiveQuality == enabled) return;
+        this.interactiveQuality = enabled;
+        Handler h = readerHandler;
+        if (h == null || !isActive()) return;
+        h.post(() -> {
+            Bitmap preview = null;
+            int lw = 0;
+            int lh = 0;
+            synchronized (frameLock) {
+                if (hasFrame && fullFrame != null && !fullFrame.isRecycled()) {
+                    int[] wh = logicalSizeFor(frameRotation);
+                    lw = wh[0];
+                    lh = wh[1];
+                    int limit = previewWidthLimit(lw, lh);
+                    preview = renderUpright(fullFrame, frameRotation, limit);
+                }
+            }
+            if (preview != null) {
+                dispatchPreview(preview, lw, lh);
+            }
+        });
+    }
+
+    public boolean isPackageMuted(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        synchronized (mutedPackages) {
+            return mutedPackages.contains(pkg);
+        }
+    }
+
+    public void muteForAgentIfAllowed(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        synchronized (mutedPackages) {
+            if (userUnmutedPackages.contains(pkg) || mutedPackages.contains(pkg)) return;
+        }
+        ShellBridge b = ShellManager.get().bridge();
+        if (b == null) return;
+        try {
+            if (b.setAudioMuted(pkg, true)) {
+                synchronized (mutedPackages) {
+                    mutedPackages.add(pkg);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public boolean toggleMutePackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        ShellBridge b = ShellManager.get().bridge();
+        if (b == null) return false;
+        boolean currentlyMuted = isPackageMuted(pkg);
+        boolean nextMute = !currentlyMuted;
+        try {
+            if (b.setAudioMuted(pkg, nextMute)) {
+                synchronized (mutedPackages) {
+                    if (nextMute) {
+                        mutedPackages.add(pkg);
+                        userUnmutedPackages.remove(pkg);
+                    } else {
+                        mutedPackages.remove(pkg);
+                        userUnmutedPackages.add(pkg);
+                    }
+                }
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    public void release() {
+        int idToRelease;
+        synchronized (lifecycleLock) {
+            idToRelease = displayId;
+            displayId = -1;
+            manualTakeover = false;
+            interactiveQuality = false;
+            activePackage = "";
+            if (idleFuture != null) {
+                idleFuture.cancel(false);
+                idleFuture = null;
+            }
+            cleanupLocalLocked();
+        }
+
+        ShellBridge b = ShellManager.get().bridge();
+        if (b != null) {
+            Set<String> toRestore;
+            synchronized (mutedPackages) {
+                toRestore = new HashSet<>(mutedPackages);
+                mutedPackages.clear();
+                userUnmutedPackages.clear();
+            }
+            for (String pkg : toRestore) {
+                try {
+                    b.setAudioMuted(pkg, false);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (idToRelease > Display.DEFAULT_DISPLAY) {
+                try {
+                    b.releaseDisplay(idToRelease);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        ShellManager.get().restoreAnimations();
+        FrameListener l = frameListener;
+        if (l != null) l.onDisplayReleased();
+    }
+
+    private void cleanupLocalLocked() {
+        Handler h = readerHandler;
+        ImageReader r = reader;
+        HandlerThread t = readerThread;
+        readerHandler = null;
+        reader = null;
+        readerThread = null;
+        if (h != null) {
+            h.removeCallbacksAndMessages(null);
+            h.post(() -> {
+                if (r != null) {
+                    try {
+                        r.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                synchronized (frameLock) {
+                    if (fullFrame != null) {
+                        fullFrame.recycle();
+                        fullFrame = null;
+                    }
+                    hasFrame = false;
+                    latestLuma = null;
+                }
+            });
+        } else {
+            if (r != null) {
+                try {
+                    r.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (t != null) {
+            t.quitSafely();
+        }
+    }
+
+    private void scheduleFrame() {
+        Handler h = readerHandler;
+        if (h == null || displayId <= 0) return;
+        synchronized (frameLock) {
+            if (framePending) return;
+            framePending = true;
+            long interval = interactiveQuality ? INTERACTIVE_INTERVAL_MS : NORMAL_INTERVAL_MS;
+            long wait = lastProcessedAt + interval - SystemClock.uptimeMillis();
+            if (wait > 0) h.postDelayed(processRunnable, wait);
+            else h.post(processRunnable);
+        }
+    }
+
+    private void processLatestImage() {
+        ImageReader r = reader;
+        if (r == null || displayId <= 0) return;
+        Image image;
+        try {
+            image = r.acquireLatestImage();
+        } catch (Throwable t) {
+            return;
+        }
+        if (image == null) return;
+
+        Bitmap preview = null;
+        int lw = 0;
+        int lh = 0;
+        try {
+            Image.Plane plane = image.getPlanes()[0];
+            int pixelStride = plane.getPixelStride();
+            int rowStride = plane.getRowStride();
+            int strideWidth = pixelStride > 0 ? rowStride / pixelStride : bufferWidth;
+            int rot = currentRotation();
+
+            synchronized (frameLock) {
+                if (fullFrame == null || fullFrame.getWidth() != strideWidth || fullFrame.getHeight() != bufferHeight) {
+                    if (fullFrame != null) fullFrame.recycle();
+                    fullFrame = Bitmap.createBitmap(strideWidth, bufferHeight, Bitmap.Config.ARGB_8888);
+                }
+                ByteBuffer buf = plane.getBuffer();
+                buf.rewind();
+                fullFrame.copyPixelsFromBuffer(buf);
+                hasFrame = true;
+                frameRotation = rot;
+                frameTimestampNanos = image.getTimestamp();
+
+                int[] wh = logicalSizeFor(rot);
+                lw = wh[0];
+                lh = wh[1];
+                int limit = previewWidthLimit(lw, lh);
+                preview = renderUpright(fullFrame, rot, limit);
+                if (preview != null) {
+                    final Bitmap pRef = preview;
+                    latestLuma = FrameMath.lumaGrid(pRef.getWidth(), pRef.getHeight(), pRef::getPixel);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "processLatestImage failed", t);
+        } finally {
+            image.close();
+        }
+
+        if (preview != null) {
+            dispatchPreview(preview, lw, lh);
+        }
+    }
+
+    private void dispatchPreview(Bitmap preview, int lw, int lh) {
+        FrameListener l = frameListener;
+        if (l != null) {
+            l.onPreviewFrame(preview, lw, lh);
+        } else {
+            preview.recycle();
+        }
+    }
+
+    /** 获取当前虚拟屏转正后的全分辨率位图（调用方使用后必须 recycle）。无帧时返回 null。 */
+    public Bitmap latestFrameBitmap() {
+        synchronized (frameLock) {
+            if (!hasFrame || fullFrame == null || fullFrame.isRecycled()) return null;
+            int[] wh = logicalSizeFor(frameRotation);
+            return renderUpright(fullFrame, frameRotation, wh[0]);
+        }
+    }
+
+    public int[] latestLumaGrid() {
+        synchronized (frameLock) {
+            return latestLuma;
+        }
+    }
+
+    public long lastFrameNanos() {
+        synchronized (frameLock) {
+            return frameTimestampNanos;
+        }
+    }
+
+    private int[] logicalSizeFor(int rotation) {
+        boolean sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
+        return sideways ? new int[]{bufferHeight, bufferWidth} : new int[]{bufferWidth, bufferHeight};
+    }
+
+    private int previewWidthLimit(int logicalW, int logicalH) {
+        int shortSide = interactiveQuality ? INTERACTIVE_SHORT_SIDE : PREVIEW_SHORT_SIDE;
+        if (logicalW > logicalH && logicalH > 0) {
+            return Math.max(1, (int) ((long) logicalW * shortSide / logicalH));
+        }
+        return shortSide;
+    }
+
+    private Bitmap renderUpright(Bitmap buffer, int rotation, int maxWidth) {
+        int[] wh = logicalSizeFor(rotation);
+        int lw = wh[0];
+        int lh = wh[1];
+        if (lw <= 0 || lh <= 0) return null;
+        int outW = Math.min(maxWidth, lw);
+        int outH = Math.max(1, (int) ((long) lh * outW / lw));
+        Bitmap result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(result);
+        canvas.scale((float) outW / lw, (float) outH / lh);
+        if (rotation == Surface.ROTATION_90) {
+            canvas.translate(0f, bufferWidth);
+            canvas.rotate(-90f);
+        } else if (rotation == Surface.ROTATION_180) {
+            canvas.translate(bufferWidth, bufferHeight);
+            canvas.rotate(180f);
+        } else if (rotation == Surface.ROTATION_270) {
+            canvas.translate(bufferHeight, 0f);
+            canvas.rotate(90f);
+        }
+        Rect content = new Rect(0, 0, bufferWidth, bufferHeight);
+        canvas.drawBitmap(buffer, content, content, paint);
+        return result;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int[] computeTargetSpec(Context ctx) {
+        DisplayMetrics dm = new DisplayMetrics();
+        WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+        if (wm != null && wm.getDefaultDisplay() != null) {
+            wm.getDefaultDisplay().getRealMetrics(dm);
+        } else {
+            dm = ctx.getResources().getDisplayMetrics();
+        }
+        int realW = Math.max(480, dm.widthPixels);
+        int realH = Math.max(800, dm.heightPixels);
+        int realDpi = Math.max(160, dm.densityDpi);
+
+        int shortSide = Math.min(realW, realH);
+        int longSide = Math.max(realW, realH);
+        int targetShort = Math.max(MIN_SHORT_SIDE, Math.min(TARGET_SHORT_SIDE, shortSide));
+        double scale = (double) targetShort / shortSide;
+        int targetLong = Math.max(targetShort, (int) Math.round(longSide * scale));
+
+        int w = (realW <= realH ? targetShort : targetLong) & ~1;
+        int h = (realW <= realH ? targetLong : targetShort) & ~1;
+        int dpi = Math.max(160, Math.min(480, (int) Math.round(realDpi * scale)));
+        return new int[]{w, h, dpi};
+    }
+}
