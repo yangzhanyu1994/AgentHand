@@ -106,9 +106,10 @@ final class RpcDispatcher {
             } catch (Throwable t) {
                 Log.e(TAG, "RPC " + action + " failed", t);
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
+            } finally {
+                if (usingVirtual) VirtualDisplayController.get().endAction();
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
-            if (usingVirtual) VirtualDisplayController.get().touchActivity();
             return result;
         }
 
@@ -156,9 +157,9 @@ final class RpcDispatcher {
             }
             busyWith = "";
             inputLock.unlock();
+            if (usingVirtual) VirtualDisplayController.get().endAction();
         }
         if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
-        if (usingVirtual) VirtualDisplayController.get().touchActivity();
         journalEnd(entry, result);
         return result;
     }
@@ -169,7 +170,7 @@ final class RpcDispatcher {
         if ("global_action".equals(action) && !mutating) return false;
         VirtualDisplayController vd = VirtualDisplayController.get();
         if (!vd.ensureDisplay(ctx)) return false;
-        vd.touchActivity();
+        vd.beginAction();
         if (Prefs.fastModeEnabled(ctx)) {
             ShellManager.get().holdAnimations();
         }

@@ -46,8 +46,8 @@ public final class VirtualDisplayController {
     private static final int INTERACTIVE_SHORT_SIDE = 720;
     private static final long NORMAL_INTERVAL_MS = 100L;
     private static final long INTERACTIVE_INTERVAL_MS = 33L;
-    private static final long PIP_HIDE_IDLE_MS = 8_000L;
-    private static final long IDLE_TIMEOUT_MS = 30_000L;
+    private static final long PIP_HIDE_IDLE_MS = 25_000L;
+    private static final long IDLE_TIMEOUT_MS = 35_000L;
 
     public interface FrameListener {
         void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight);
@@ -103,6 +103,7 @@ public final class VirtualDisplayController {
     private volatile FrameListener frameListener;
     private ScheduledFuture<?> pipHideFuture;
     private ScheduledFuture<?> idleFuture;
+    private int inFlightActions;
 
     private final Set<String> mutedPackages = new HashSet<>();
     private final Set<String> userUnmutedPackages = new HashSet<>();
@@ -149,14 +150,18 @@ public final class VirtualDisplayController {
         this.manualTakeover = takeover;
         setInteractiveQuality(takeover);
         if (!takeover && !pipExpanded && isActive()) {
-            scheduleIdleRelease();
+            synchronized (idleTimerLock) {
+                scheduleIdleReleaseLocked();
+            }
         }
     }
 
     public void setPipExpanded(boolean expanded) {
         this.pipExpanded = expanded;
         if (!expanded && !manualTakeover && isActive()) {
-            scheduleIdleRelease();
+            synchronized (idleTimerLock) {
+                scheduleIdleReleaseLocked();
+            }
         }
     }
 
@@ -196,7 +201,7 @@ public final class VirtualDisplayController {
             readerThread = new HandlerThread("droidpod-vdisplay");
             readerThread.start();
             readerHandler = new Handler(readerThread.getLooper());
-            reader = ImageReader.newInstance(bufferWidth, bufferHeight, PixelFormat.RGBA_8888, 2);
+            reader = ImageReader.newInstance(bufferWidth, bufferHeight, PixelFormat.RGBA_8888, 3);
 
             int createdId;
             try {
@@ -218,6 +223,24 @@ public final class VirtualDisplayController {
         }
     }
 
+    public void beginAction() {
+        synchronized (idleTimerLock) {
+            inFlightActions++;
+            cancelIdleTimersLocked();
+        }
+    }
+
+    public void endAction() {
+        synchronized (idleTimerLock) {
+            if (inFlightActions > 0) {
+                inFlightActions--;
+            }
+            if (inFlightActions == 0 && isActive()) {
+                scheduleIdleReleaseLocked();
+            }
+        }
+    }
+
     public void touchActivity() {
         synchronized (lifecycleLock) {
             if (displayId > Display.DEFAULT_DISPLAY) {
@@ -227,37 +250,57 @@ public final class VirtualDisplayController {
     }
 
     private void touchActivityLocked() {
-        scheduleIdleRelease();
+        synchronized (idleTimerLock) {
+            scheduleIdleReleaseLocked();
+        }
     }
 
-    private void scheduleIdleRelease() {
-        synchronized (idleTimerLock) {
-            if (pipHideFuture != null) {
-                pipHideFuture.cancel(false);
-            }
-            if (idleFuture != null) {
-                idleFuture.cancel(false);
-            }
-            pipHideFuture = idleExec.schedule(() -> {
-                if (!manualTakeover && !pipExpanded && isActive()) {
-                    Log.i(TAG, "Auto-hiding idle PiP overlay");
-                    ShellManager.get().restoreAnimationsAsync();
-                    FrameListener l = frameListener;
-                    if (l != null) l.onPipIdleHide();
-                }
-            }, PIP_HIDE_IDLE_MS, TimeUnit.MILLISECONDS);
-            idleFuture = idleExec.schedule(() -> {
-                if (!manualTakeover && !pipExpanded && isActive()) {
-                    Log.i(TAG, "Releasing idle virtual display");
-                    release();
-                }
-            }, IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    private void cancelIdleTimersLocked() {
+        if (pipHideFuture != null) {
+            pipHideFuture.cancel(false);
+            pipHideFuture = null;
         }
+        if (idleFuture != null) {
+            idleFuture.cancel(false);
+            idleFuture = null;
+        }
+    }
+
+    private boolean isIdleEligible() {
+        synchronized (idleTimerLock) {
+            return inFlightActions == 0 && !manualTakeover && !pipExpanded && isActive();
+        }
+    }
+
+    private void scheduleIdleReleaseLocked() {
+        if (inFlightActions > 0) {
+            cancelIdleTimersLocked();
+            return;
+        }
+        cancelIdleTimersLocked();
+        pipHideFuture = idleExec.schedule(() -> {
+            if (isIdleEligible()) {
+                Log.i(TAG, "Auto-hiding idle PiP overlay");
+                ShellManager.get().restoreAnimationsAsync();
+                FrameListener l = frameListener;
+                if (l != null) l.onPipIdleHide();
+            }
+        }, PIP_HIDE_IDLE_MS, TimeUnit.MILLISECONDS);
+        idleFuture = idleExec.schedule(() -> {
+            if (isIdleEligible()) {
+                Log.i(TAG, "Releasing idle virtual display");
+                release();
+            }
+        }, IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
     }
 
     public void setInteractiveQuality(boolean enabled) {
         if (this.interactiveQuality == enabled) return;
         this.interactiveQuality = enabled;
+        pushCachedPreview();
+    }
+
+    public void pushCachedPreview() {
         Handler h = readerHandler;
         if (h == null || !isActive()) return;
         h.post(() -> {
@@ -350,14 +393,8 @@ public final class VirtualDisplayController {
             interactiveQuality = false;
             activePackage = "";
             synchronized (idleTimerLock) {
-                if (pipHideFuture != null) {
-                    pipHideFuture.cancel(false);
-                    pipHideFuture = null;
-                }
-                if (idleFuture != null) {
-                    idleFuture.cancel(false);
-                    idleFuture = null;
-                }
+                inFlightActions = 0;
+                cancelIdleTimersLocked();
             }
             cleanupLocalLocked();
         }

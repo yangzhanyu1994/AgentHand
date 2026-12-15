@@ -190,6 +190,9 @@ public final class PipOverlay {
         mainHandler.post(() -> {
             if (shown) {
                 updateControlsState();
+                if (currentBitmap == null || currentBitmap.isRecycled()) {
+                    VirtualDisplayController.get().pushCachedPreview();
+                }
                 return;
             }
             syncInitialAspect();
@@ -204,6 +207,7 @@ public final class PipOverlay {
                 shown = true;
                 updateLayoutSizeAndSnap(false);
                 startBreathIfNeeded();
+                VirtualDisplayController.get().pushCachedPreview();
             } catch (Throwable ignored) {
                 shown = false;
             }
