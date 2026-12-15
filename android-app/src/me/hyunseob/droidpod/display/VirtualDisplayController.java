@@ -21,6 +21,7 @@ import android.view.WindowManager;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -45,10 +46,13 @@ public final class VirtualDisplayController {
     private static final int INTERACTIVE_SHORT_SIDE = 720;
     private static final long NORMAL_INTERVAL_MS = 100L;
     private static final long INTERACTIVE_INTERVAL_MS = 33L;
-    private static final long IDLE_TIMEOUT_MS = 120_000L;
+    private static final long PIP_HIDE_IDLE_MS = 8_000L;
+    private static final long IDLE_TIMEOUT_MS = 30_000L;
 
     public interface FrameListener {
         void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight);
+
+        void onPipIdleHide();
 
         void onDisplayReleased();
     }
@@ -61,7 +65,13 @@ public final class VirtualDisplayController {
 
     private final Object lifecycleLock = new Object();
     private final Object frameLock = new Object();
+    private final Object idleTimerLock = new Object();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final ExecutorService bgExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "droidpod-vdisplay-bg");
+        t.setDaemon(true);
+        return t;
+    });
     private final ScheduledExecutorService idleExec = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "droidpod-vdisplay-idle");
         t.setDaemon(true);
@@ -88,8 +98,10 @@ public final class VirtualDisplayController {
 
     private volatile boolean interactiveQuality;
     private volatile boolean manualTakeover;
+    private volatile boolean pipExpanded;
     private volatile String activePackage = "";
     private volatile FrameListener frameListener;
+    private ScheduledFuture<?> pipHideFuture;
     private ScheduledFuture<?> idleFuture;
 
     private final Set<String> mutedPackages = new HashSet<>();
@@ -136,7 +148,14 @@ public final class VirtualDisplayController {
     public void setManualTakeover(boolean takeover) {
         this.manualTakeover = takeover;
         setInteractiveQuality(takeover);
-        if (!takeover) {
+        if (!takeover && !pipExpanded && isActive()) {
+            scheduleIdleRelease();
+        }
+    }
+
+    public void setPipExpanded(boolean expanded) {
+        this.pipExpanded = expanded;
+        if (!expanded && !manualTakeover && isActive()) {
             scheduleIdleRelease();
         }
     }
@@ -212,15 +231,28 @@ public final class VirtualDisplayController {
     }
 
     private void scheduleIdleRelease() {
-        if (idleFuture != null) {
-            idleFuture.cancel(false);
-        }
-        idleFuture = idleExec.schedule(() -> {
-            if (!manualTakeover && isActive()) {
-                Log.i(TAG, "Releasing idle virtual display");
-                release();
+        synchronized (idleTimerLock) {
+            if (pipHideFuture != null) {
+                pipHideFuture.cancel(false);
             }
-        }, IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (idleFuture != null) {
+                idleFuture.cancel(false);
+            }
+            pipHideFuture = idleExec.schedule(() -> {
+                if (!manualTakeover && !pipExpanded && isActive()) {
+                    Log.i(TAG, "Auto-hiding idle PiP overlay");
+                    ShellManager.get().restoreAnimationsAsync();
+                    FrameListener l = frameListener;
+                    if (l != null) l.onPipIdleHide();
+                }
+            }, PIP_HIDE_IDLE_MS, TimeUnit.MILLISECONDS);
+            idleFuture = idleExec.schedule(() -> {
+                if (!manualTakeover && !pipExpanded && isActive()) {
+                    Log.i(TAG, "Releasing idle virtual display");
+                    release();
+                }
+            }, IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }
     }
 
     public void setInteractiveQuality(boolean enabled) {
@@ -259,16 +291,29 @@ public final class VirtualDisplayController {
         synchronized (mutedPackages) {
             if (userUnmutedPackages.contains(pkg) || mutedPackages.contains(pkg)) return;
         }
-        ShellBridge b = ShellManager.get().bridge();
-        if (b == null) return;
-        try {
-            if (b.setAudioMuted(pkg, true)) {
-                synchronized (mutedPackages) {
-                    mutedPackages.add(pkg);
-                }
+        bgExec.execute(() -> {
+            if (!isActive()) return;
+            synchronized (mutedPackages) {
+                if (userUnmutedPackages.contains(pkg) || mutedPackages.contains(pkg)) return;
             }
-        } catch (Throwable ignored) {
-        }
+            ShellBridge b = ShellManager.get().bridge();
+            if (b == null) return;
+            try {
+                if (b.setAudioMuted(pkg, true)) {
+                    synchronized (mutedPackages) {
+                        if (isActive()) {
+                            mutedPackages.add(pkg);
+                        } else {
+                            try {
+                                b.setAudioMuted(pkg, false);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     public boolean toggleMutePackage(String pkg) {
@@ -301,11 +346,18 @@ public final class VirtualDisplayController {
             idToRelease = displayId;
             displayId = -1;
             manualTakeover = false;
+            pipExpanded = false;
             interactiveQuality = false;
             activePackage = "";
-            if (idleFuture != null) {
-                idleFuture.cancel(false);
-                idleFuture = null;
+            synchronized (idleTimerLock) {
+                if (pipHideFuture != null) {
+                    pipHideFuture.cancel(false);
+                    pipHideFuture = null;
+                }
+                if (idleFuture != null) {
+                    idleFuture.cancel(false);
+                    idleFuture = null;
+                }
             }
             cleanupLocalLocked();
         }

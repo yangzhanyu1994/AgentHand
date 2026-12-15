@@ -108,6 +108,7 @@ final class RpcDispatcher {
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
+            if (usingVirtual) VirtualDisplayController.get().touchActivity();
             return result;
         }
 
@@ -118,6 +119,7 @@ final class RpcDispatcher {
         JournalEntry entry = journalBegin(action, p);
         JSONObject result = null;
         boolean overlayStarted = false;
+        boolean usingVirtual = false;
         boolean provisional = false;
         try {
             busyWith = action;
@@ -128,7 +130,7 @@ final class RpcDispatcher {
                 // Node ids from before this input are no longer added to by a find.
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
-                boolean usingVirtual = prepareVirtualForAction(action, true, ax);
+                usingVirtual = prepareVirtualForAction(action, true, ax);
                 overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                 if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
                 try {
@@ -156,6 +158,7 @@ final class RpcDispatcher {
             inputLock.unlock();
         }
         if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
+        if (usingVirtual) VirtualDisplayController.get().touchActivity();
         journalEnd(entry, result);
         return result;
     }
@@ -601,8 +604,9 @@ final class RpcDispatcher {
         if (ax != null) {
             boolean ok = ax.waitForForeground(targetPkg, 3500);
             if (!ok) pullBackMainArrivals(bridge, displayId, watchSince);
-            out.put("launched", ok || ax.waitForForeground(targetPkg, 1200));
-            ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+            boolean launched = ok || ax.waitForForeground(targetPkg, 1200);
+            out.put("launched", launched);
+            ax.finishAction(out, before, SystemClock.uptimeMillis(), p, launched ? 450L : 950L);
         }
         return out;
     }
@@ -685,11 +689,11 @@ final class RpcDispatcher {
             JSONObject out = new JSONObject();
             out.put("outcome", BridgeException.SENT);
             if (ax != null) {
-                ax.waitForChange(before, 2500);
+                boolean changed = ax.waitForChange(before, 2500);
                 pullBackMainArrivals(bridge, displayId, watchSince);
                 String fg = ax.foregroundPackage();
                 if (!fg.isEmpty()) vd.muteForAgentIfAllowed(fg);
-                ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+                ax.finishAction(out, before, SystemClock.uptimeMillis(), p, changed ? 450L : 950L);
             }
             return out;
         }

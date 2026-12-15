@@ -298,12 +298,20 @@ public final class ShellManager {
 
     public void holdAnimations() {
         ShellPolicy.AnimationHold hold = animationHold;
-        if (hold != null) hold.hold();
+        if (hold == null || hold.isHeldInSession()) return;
+        bgExec.execute(hold::hold);
     }
 
     public void restoreAnimations() {
         ShellPolicy.AnimationHold hold = animationHold;
         if (hold != null) hold.restore();
+    }
+
+    public void restoreAnimationsAsync() {
+        ShellPolicy.AnimationHold hold = animationHold;
+        if (hold == null) return;
+        if (!hold.isHolding() && !hold.isHeldInSession()) return;
+        bgExec.execute(hold::restore);
     }
 
     public void releaseAllAndShutdown() {

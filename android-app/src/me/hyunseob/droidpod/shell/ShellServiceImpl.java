@@ -18,6 +18,7 @@ import android.os.Bundle;
 import android.os.PersistableBundle;
 import android.os.Process;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 import android.view.InputDevice;
@@ -62,7 +63,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private static final String TAG = "DroidPodShell";
     private static final int USER_CURRENT = -2;
     private static final int MAX_TASKS = 100;
-    private static final long TAP_MS = 45L;
+    private static final long TAP_MS = 30L;
     private static final int STROKE_MAX_POINTS = 1024;
     private static final long STROKE_MAX_MS = 10_000L;
     private static final long CMD_TIMEOUT_S = 10L;
@@ -524,8 +525,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 return exec("input", "-d", String.valueOf(displayId), "tap",
                         String.valueOf(x), String.valueOf(y)) == 0;
             }
-            return inject(up, displayId, INJECT_MODE_WAIT_FOR_FINISH)
-                    || inject(up, displayId, INJECT_MODE_ASYNC);
+            return inject(up, displayId, INJECT_MODE_ASYNC);
         } finally {
             down.recycle();
             up.recycle();
@@ -573,8 +573,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         MotionEvent ev = MotionEvent.obtain(downTime, downTime + relMs, action, 1, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         try {
-            int mode = action == MotionEvent.ACTION_UP ? INJECT_MODE_WAIT_FOR_FINISH : INJECT_MODE_ASYNC;
-            return inject(ev, displayId, mode);
+            return inject(ev, displayId, INJECT_MODE_ASYNC);
         } finally {
             ev.recycle();
         }
@@ -683,9 +682,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         if (ev == null) return false;
         try {
-            int mode = (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL)
-                    ? INJECT_MODE_WAIT_FOR_FINISH : INJECT_MODE_ASYNC;
-            return inject(ev, displayId, mode);
+            return inject(ev, displayId, INJECT_MODE_ASYNC);
         } finally {
             ev.recycle();
         }
@@ -716,6 +713,10 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     @Override
     public String getGlobalSetting(String key) {
         if (!isValidSettingKey(key)) return null;
+        try {
+            return Settings.Global.getString(context.getContentResolver(), key);
+        } catch (Throwable ignored) {
+        }
         String[] res = sh("settings", "get", "global", key);
         if (!"0".equals(res[0])) return null;
         String v = res[1].trim();
@@ -729,6 +730,12 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             return exec("settings", "delete", "global", key) == 0;
         }
         if (!isValidSettingValue(value)) return false;
+        try {
+            if (Settings.Global.putString(context.getContentResolver(), key, value)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
         return exec("settings", "put", "global", key, value) == 0;
     }
 

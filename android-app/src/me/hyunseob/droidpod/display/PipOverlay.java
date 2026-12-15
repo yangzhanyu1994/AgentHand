@@ -4,7 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
@@ -21,6 +21,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -83,6 +84,7 @@ public final class PipOverlay {
     private FrameLayout rootView;
     private WindowManager.LayoutParams lp;
     private FrameView frameView;
+    private BorderOverlayView borderView;
     private LinearLayout controlsBar;
     private TextView closeBtn;
     private TextView takeoverBtn;
@@ -100,8 +102,9 @@ public final class PipOverlay {
     private boolean manualTakeover;
 
     private Bitmap currentBitmap;
-    private int logicalWidth = 720;
-    private int logicalHeight = 1560;
+    private int logicalWidth;
+    private int logicalHeight;
+    private boolean hasAppliedFrameSize;
     private PipPhysics.Corner corner = PipPhysics.Corner.BOTTOM_END;
 
     // 弹簧动画状态
@@ -166,6 +169,21 @@ public final class PipOverlay {
         this.hostActions = hostActions;
         this.density = service.getResources().getDisplayMetrics().density;
         this.touchSlop = ViewConfiguration.get(service).getScaledTouchSlop();
+        syncInitialAspect();
+    }
+
+    private void syncInitialAspect() {
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        int vw = vd.getLogicalWidth();
+        int vh = vd.getLogicalHeight();
+        if (vw > 0 && vh > 0) {
+            this.logicalWidth = vw;
+            this.logicalHeight = vh;
+            return;
+        }
+        int[] scr = screenMetrics();
+        this.logicalWidth = scr[0];
+        this.logicalHeight = scr[1];
     }
 
     public void show() {
@@ -174,6 +192,8 @@ public final class PipOverlay {
                 updateControlsState();
                 return;
             }
+            syncInitialAspect();
+            hasAppliedFrameSize = false;
             ensureViews();
             if (wm == null) return;
             try {
@@ -207,6 +227,8 @@ public final class PipOverlay {
             shown = false;
             expanded = false;
             closed = false;
+            hasAppliedFrameSize = false;
+            VirtualDisplayController.get().setPipExpanded(false);
             if (currentBitmap != null) {
                 currentBitmap.recycle();
                 currentBitmap = null;
@@ -231,11 +253,12 @@ public final class PipOverlay {
                 if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
                 return;
             }
-            boolean aspectChanged = lw > 0 && lh > 0
-                    && Math.abs(((float) lw / lh) - ((float) logicalWidth / Math.max(1, logicalHeight))) > 0.05f;
+            boolean sizeChanged = lw > 0 && lh > 0
+                    && (!hasAppliedFrameSize || lw != logicalWidth || lh != logicalHeight);
             if (lw > 0 && lh > 0) {
                 logicalWidth = lw;
                 logicalHeight = lh;
+                hasAppliedFrameSize = true;
             }
             Bitmap old = currentBitmap;
             currentBitmap = bitmap;
@@ -245,7 +268,7 @@ public final class PipOverlay {
             if (old != null && old != bitmap && !old.isRecycled()) {
                 old.recycle();
             }
-            if (aspectChanged && !closed) {
+            if (sizeChanged && !closed) {
                 updateLayoutSizeAndSnap(false);
             }
         });
@@ -264,6 +287,13 @@ public final class PipOverlay {
         if (rootView != null) return;
 
         rootView = new FrameLayout(service);
+        rootView.setPadding(0, 0, 0, 0);
+        rootView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(closed ? 20 : 14));
+            }
+        });
         rootView.setClipToOutline(true);
 
         frameView = new FrameView(service);
@@ -341,6 +371,10 @@ public final class PipOverlay {
         closedPill.setOnClickListener(v -> setClosed(false));
         rootView.addView(closedPill, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        borderView = new BorderOverlayView(service);
+        rootView.addView(borderView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         lp = new WindowManager.LayoutParams(
                 dp(COLLAPSED_WIDTH_DP),
@@ -471,6 +505,7 @@ public final class PipOverlay {
         if (!exp && manualTakeover) {
             setTakeoverInternal(false);
         }
+        VirtualDisplayController.get().setPipExpanded(exp && !closed);
         VirtualDisplayController.get().setInteractiveQuality(exp);
         updateControlsState();
         updateLayoutSizeAndSnap(true);
@@ -486,6 +521,7 @@ public final class PipOverlay {
             this.expanded = false;
             VirtualDisplayController.get().setInteractiveQuality(false);
         }
+        VirtualDisplayController.get().setPipExpanded(this.expanded && !isClosed);
         updateControlsState();
         updateLayoutSizeAndSnap(true);
     }
@@ -526,6 +562,10 @@ public final class PipOverlay {
         closeBtn.setVisibility(showPip && expanded ? View.VISIBLE : View.GONE);
         controlsBar.setVisibility(showPip && expanded ? View.VISIBLE : View.GONE);
         closedPill.setVisibility(closed ? View.VISIBLE : View.GONE);
+        if (borderView != null) {
+            borderView.setVisibility(showPip ? View.VISIBLE : View.GONE);
+        }
+        rootView.invalidateOutline();
 
         takeoverBtn.setText(manualTakeover ? labels.handBack : labels.takeover);
         setChipFill(takeoverBtn, manualTakeover ? COLOR_BTN_ACTIVE : COLOR_BTN);
@@ -541,16 +581,23 @@ public final class PipOverlay {
 
     private void updateBorderStyle() {
         if (rootView == null) return;
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(COLOR_GLASS);
-        bg.setCornerRadius(dp(closed ? 20 : 14));
         int strokeColor = needsAttention ? COLOR_AMBER : (VirtualDisplayController.get().isActive() ? COLOR_GREEN : COLOR_BORDER_IDLE);
         int alpha = needsAttention
                 ? Math.round((0.55f + 0.45f * (float) Math.sin(breathPhase)) * 255)
                 : 230;
         int strokeWithAlpha = (strokeColor & 0x00FFFFFF) | (alpha << 24);
-        bg.setStroke(dp(closed ? 1 : 2), strokeWithAlpha);
-        rootView.setBackground(bg);
+        if (closed) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(COLOR_GLASS);
+            bg.setCornerRadius(dp(20));
+            bg.setStroke(dp(1), strokeWithAlpha);
+            rootView.setBackground(bg);
+        } else {
+            rootView.setBackground(null);
+            if (borderView != null) {
+                borderView.update(dp(14), dp(2), strokeWithAlpha);
+            }
+        }
 
         if (closedDot != null && closedDot.getBackground() instanceof GradientDrawable) {
             ((GradientDrawable) closedDot.getBackground()).setColor(needsAttention ? COLOR_AMBER : COLOR_GREEN);
@@ -578,16 +625,29 @@ public final class PipOverlay {
             safeUpdateLayout();
             return;
         }
-        int targetW = dp(expanded ? EXPANDED_WIDTH_DP : COLLAPSED_WIDTH_DP);
         float aspect = (float) logicalHeight / Math.max(1, logicalWidth);
-        int maxH = Math.round(screenMetrics()[1] * 0.68f);
-        int targetH = Math.min(maxH, Math.max(dp(120), Math.round(targetW * aspect)));
+        int targetW;
+        int targetH;
         if (logicalWidth > logicalHeight) {
             targetW = dp(expanded ? 260 : 148);
-            targetH = Math.max(dp(80), Math.round(targetW * aspect));
+            int maxH = Math.round(screenMetrics()[1] * 0.55f);
+            targetH = Math.max(dp(72), Math.round(targetW * aspect));
+            if (targetH > maxH) {
+                targetH = maxH;
+                targetW = Math.max(dp(96), Math.round(targetH / aspect));
+            }
+        } else {
+            targetW = dp(expanded ? EXPANDED_WIDTH_DP : COLLAPSED_WIDTH_DP);
+            int maxH = Math.round(screenMetrics()[1] * 0.68f);
+            targetH = Math.max(dp(120), Math.round(targetW * aspect));
+            if (targetH > maxH) {
+                targetH = maxH;
+                targetW = Math.max(dp(72), Math.round(targetH / aspect));
+            }
         }
         lp.width = targetW;
         lp.height = targetH;
+        rootView.invalidateOutline();
         PipPhysics.Bounds b = currentBoundsWithSize(targetW, targetH);
         if (animate) {
             safeUpdateLayout();
@@ -707,22 +767,60 @@ public final class PipOverlay {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            canvas.drawColor(0xFF141619);
             Bitmap bmp = bitmap;
-            if (bmp == null || bmp.isRecycled()) return;
+            if (bmp == null || bmp.isRecycled()) {
+                canvas.drawColor(0xFF141619);
+                return;
+            }
             int vw = getWidth();
             int vh = getHeight();
             if (vw <= 0 || vh <= 0) return;
             float bw = bmp.getWidth();
             float bh = bmp.getHeight();
             if (bw <= 0 || bh <= 0) return;
-            float scale = Math.min(vw / bw, vh / bh);
+            // 窗口宽高比已与帧对齐，CENTER_CROP 抹平 <=1px 取整误差并保证全框铺满无黑边
+            float scale = Math.max(vw / bw, vh / bh);
             float dw = bw * scale;
             float dh = bh * scale;
             float left = (vw - dw) / 2f;
             float top = (vh - dh) / 2f;
             dst.set(left, top, left + dw, top + dh);
             canvas.drawBitmap(bmp, null, dst, paint);
+        }
+    }
+
+    /** 仅在浮窗最外沿绘制细光边框，不占用内容区也不拦截触摸事件。 */
+    private static final class BorderOverlayView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float radiusPx;
+        private float strokePx;
+
+        BorderOverlayView(Context ctx) {
+            super(ctx);
+            paint.setStyle(Paint.Style.STROKE);
+        }
+
+        void update(float radiusPx, float strokePx, int color) {
+            if (this.radiusPx == radiusPx && this.strokePx == strokePx && paint.getColor() == color) {
+                return;
+            }
+            this.radiusPx = radiusPx;
+            this.strokePx = strokePx;
+            paint.setStrokeWidth(strokePx);
+            paint.setColor(color);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (strokePx <= 0f) return;
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float inset = strokePx / 2f;
+            float r = Math.max(0f, radiusPx - inset);
+            canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, paint);
         }
     }
 }

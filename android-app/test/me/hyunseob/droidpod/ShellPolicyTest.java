@@ -40,6 +40,7 @@ final class ShellPolicyTest {
 
         Map<String, String> backup = new HashMap<>();
         boolean[] hasBackup = {false};
+        int[] writeCount = {0};
 
         ShellPolicy.AnimationHold hold = new ShellPolicy.AnimationHold(
                 new ShellPolicy.GlobalSettingPort() {
@@ -50,6 +51,7 @@ final class ShellPolicyTest {
 
                     @Override
                     public boolean write(String key, String value) {
+                        writeCount[0]++;
                         if (value == null) settings.remove(key);
                         else settings.put(key, value);
                         return true;
@@ -76,10 +78,17 @@ final class ShellPolicyTest {
                 });
 
         Check.that(hold.hold(), "hold succeeds");
+        Check.eq(3, writeCount[0], "first hold writes 3 keys");
         Check.eq("0", settings.get("window_animation_scale"), "window animation turned off");
         Check.eq("0", settings.get("transition_animation_scale"), "transition animation turned off");
         Check.eq("0", settings.get("animator_duration_scale"), "animator duration turned off");
         Check.that(hold.isHolding(), "backup recorded");
+        Check.that(hold.isHeldInSession(), "session flag recorded");
+
+        // 同一会话内重复调用 hold() 必须幂等零写入
+        Check.that(hold.hold(), "second hold succeeds");
+        Check.that(hold.hold(), "third hold succeeds");
+        Check.eq(3, writeCount[0], "repeated hold within session performs zero extra writes");
 
         // 模拟用户在任务期间主动把 transition 改回 1.5
         settings.put("transition_animation_scale", "1.5");
@@ -88,5 +97,11 @@ final class ShellPolicyTest {
         Check.eq("1.5", settings.get("transition_animation_scale"), "user change is preserved");
         Check.that(!settings.containsKey("animator_duration_scale"), "originally unset key deleted on restore");
         Check.that(!hold.isHolding(), "backup cleared after restore");
+        Check.that(!hold.isHeldInSession(), "session flag cleared after restore");
+
+        // 还原后再次 hold() 可以重新压制动画
+        int afterRestoreWrites = writeCount[0];
+        Check.that(hold.hold(), "re-hold after restore succeeds");
+        Check.that(writeCount[0] > afterRestoreWrites, "re-hold after restore writes settings again");
     }
 }

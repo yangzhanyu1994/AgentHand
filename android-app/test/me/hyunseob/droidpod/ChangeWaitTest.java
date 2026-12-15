@@ -4,7 +4,7 @@ import me.hyunseob.droidpod.display.ChangeWait;
 
 final class ChangeWaitTest {
     static void run() {
-        // 1. 树变 + 帧变 + 画面停稳：只需约 SETTLED_QUIET_MS (180ms) 即极速返回
+        // 1. 树变 + 帧变 + 画面停稳：只需约 SETTLED_QUIET_MS (100ms) 即极速返回
         {
             long[] clock = {1000L};
             int[] stableFrame = new int[64];
@@ -20,10 +20,10 @@ final class ChangeWaitTest {
                     stableFrame,
                     null);
             Check.that(changed, "tree+frame settled returns true");
-            Check.that(clock[0] - 1000L <= 250L, "tree+frame settled exits fast (~180ms), took " + (clock[0] - 1000L));
+            Check.that(clock[0] - 1000L <= 160L, "tree+frame settled exits fast (~100ms), took " + (clock[0] - 1000L));
         }
 
-        // 2. 仅树变（视频/直播画面持续抖动）：等到 QUIET_MS (350ms) 返回 true
+        // 2. 仅树变（视频/直播画面持续抖动）：等到 QUIET_MS (200ms) 返回 true
         {
             long[] clock = {2000L};
             int[] tick = {0};
@@ -42,10 +42,10 @@ final class ChangeWaitTest {
                     before,
                     null);
             Check.that(changed, "tree change alone returns true after quiet threshold");
-            Check.that(clock[0] - 2000L <= 420L, "tree change exits near QUIET_MS");
+            Check.that(clock[0] - 2000L <= 270L, "tree change exits near QUIET_MS");
         }
 
-        // 3. 假点击（双无变化）：到达 PROBE_MS (450ms) 时触发 fallback 补点并续期，随后界面变化成功返回
+        // 3. 假点击（双无变化）：到达 PROBE_MS (350ms) 时触发 fallback 补点并续期，随后界面变化成功返回
         {
             long[] clock = {3000L};
             boolean[] fallbackCalled = {false};

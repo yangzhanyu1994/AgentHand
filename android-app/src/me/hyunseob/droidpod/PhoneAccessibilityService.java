@@ -71,6 +71,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final int SETTLE_QUIET_MS = 280;
     private static final int SETTLE_MAX_MS = 1400;
     private static final int LAYOUT_SAMPLE_NODES = 80;
+    private static final int QUICK_SAMPLE_NODES = 20;
     private static final int FINISH_TOTAL_BUDGET_MS = 2200;
     /** A performAction() that fails only after this long may still have been delivered. */
     private static final int SLOW_ACTION_MS = 2000;
@@ -134,6 +135,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 } else if (preview != null && !preview.isRecycled()) {
                     preview.recycle();
                 }
+            }
+
+            @Override
+            public void onPipIdleHide() {
+                PipOverlay pip = pipOverlay;
+                if (pip != null) pip.hide();
             }
 
             @Override
@@ -354,12 +361,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** The cursor presses at a point for as long as the real contact lasts. */
     private void cursorPress(int x, int y, long holdMs) {
+        if (isVirtualMode()) return;
         AgentOverlay ov = overlay;
         if (ov != null && Prefs.showOverlayEnabled(this)) ov.press(x, y, holdMs);
     }
 
     /** A click or long click delivered as a node action: press at the node's centre. */
     private void cursorPressNode(AccessibilityNodeInfo node, boolean longClick) {
+        if (isVirtualMode()) return;
         AgentOverlay ov = overlay;
         if (ov == null || node == null || !Prefs.showOverlayEnabled(this)) return;
         Rect r = visibleBounds(node);
@@ -367,12 +376,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private void cursorDrag(int x1, int y1, int x2, int y2, long durationMs) {
+        if (isVirtualMode()) return;
         AgentOverlay ov = overlay;
         if (ov != null && Prefs.showOverlayEnabled(this)) ov.drag(x1, y1, x2, y2, durationMs);
     }
 
     /** A scroll delivered as a node action has no finger path; the cursor nudges the way it went. */
     private void cursorNudgeNode(AccessibilityNodeInfo node, String dir) {
+        if (isVirtualMode()) return;
         AgentOverlay ov = overlay;
         if (ov == null || node == null || !Prefs.showOverlayEnabled(this)) return;
         Rect r = visibleBounds(node);
@@ -525,7 +536,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             int visited = 0;
             ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
             q.add(root);
-            while (!q.isEmpty() && visited < LAYOUT_SAMPLE_NODES) {
+            while (!q.isEmpty() && visited < QUICK_SAMPLE_NODES) {
                 AccessibilityNodeInfo n = q.poll();
                 visited++;
                 n.getBoundsInScreen(b);
@@ -537,7 +548,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (txt != null) hash = 31 * hash + txt.toString().hashCode();
                 int cc = n.getChildCount();
                 hash = 31 * hash + cc;
-                for (int i = 0; i < cc && visited + q.size() < LAYOUT_SAMPLE_NODES; i++) {
+                for (int i = 0; i < cc && visited + q.size() < QUICK_SAMPLE_NODES; i++) {
                     AccessibilityNodeInfo c = n.getChild(i);
                     if (c != null && c.isVisibleToUser()) q.add(c);
                 }
@@ -1053,7 +1064,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         while (true) {
             if (pkg.equals(foregroundPackage())) return true;
             if (now() >= end) return false;
-            sleep(120);
+            sleep(35);
         }
     }
 
@@ -1064,7 +1075,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             Snapshot s = snapshot();
             if (!s.sameWindow(before) || !eq(s.fgPkg, before.fgPkg)) return true;
             if (now() >= end) return false;
-            sleep(120);
+            sleep(35);
         }
     }
 
@@ -1384,11 +1395,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * and app_changed are observations of what the input led to, not errors.
      */
     public void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p) throws Exception {
-        finishAction(out, before, actionAt, p, null);
+        finishAction(out, before, actionAt, p, ChangeWait.CAP_MS, null);
+    }
+
+    public void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p,
+            long maxCapMs) throws Exception {
+        finishAction(out, before, actionAt, p, maxCapMs, null);
     }
 
     private void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p,
             ChangeWait.BoolSupplier clickFallback) throws Exception {
+        finishAction(out, before, actionAt, p, ChangeWait.CAP_MS, clickFallback);
+    }
+
+    private void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p,
+            long maxCapMs, ChangeWait.BoolSupplier clickFallback) throws Exception {
         boolean tree = p.optBoolean("return_tree", true);
         // A click may be followed by a guarded screenshot RPC instead of a tree.
         if (!tree && !Boolean.TRUE.equals(p.opt("return_screenshot"))) return;
@@ -1398,8 +1419,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             final String beforeSig = stepBeforeTreeSig;
             stepBeforeLuma = null;
             stepBeforeTreeSig = null;
-            long remaining = Math.max(400L, (actionAt + FINISH_TOTAL_BUDGET_MS) - now());
-            long capMs = Math.min(ChangeWait.CAP_MS, remaining);
+            long remaining = Math.max(250L, (actionAt + FINISH_TOTAL_BUDGET_MS) - now());
+            long capMs = Math.min(Math.min(ChangeWait.CAP_MS, maxCapMs), remaining);
+            final long[] lastTreeEvent = { -1L };
+            final long[] lastTreeCheckAt = { 0L };
+            final boolean[] lastTreeDiff = { false };
             ChangeWait.awaitStableChange(
                     PhoneAccessibilityService::now,
                     PhoneAccessibilityService::sleep,
@@ -1407,8 +1431,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     () -> Math.max(0L, now() - Math.max(lastVirtualUiEventAt, actionAt)),
                     () -> {
                         if (beforeSig == null) return false;
+                        if (lastTreeDiff[0]) return true;
+                        long ev = lastVirtualUiEventAt;
+                        long t = now();
+                        if (ev == lastTreeEvent[0] && t - lastTreeCheckAt[0] < 110L) {
+                            return false;
+                        }
+                        lastTreeEvent[0] = ev;
+                        lastTreeCheckAt[0] = t;
+                        refreshCache();
                         String cur = quickTreeSignature();
-                        return cur == null || !cur.equals(beforeSig);
+                        lastTreeDiff[0] = cur == null || !cur.equals(beforeSig);
+                        return lastTreeDiff[0];
                     },
                     beforeLuma,
                     clickFallback,
@@ -2703,9 +2737,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 reason = password ? "value_unverified" : "value_mismatch";
             } else {
                 target.refresh();
-                ime = editorFor(target, previous, 500);
                 boolean imeEnter = Build.VERSION.SDK_INT >= 30
                         && hasAction(target, AccessibilityAction.ACTION_IME_ENTER.getId());
+                long editorWaitMs = (isVirtualMode() && imeEnter && !target.isMultiLine()) ? 0L : 500L;
+                ime = editorFor(target, previous, editorWaitMs);
                 // A multiline field (a chat box) turns "enter" into a newline;
                 // only a real editor action counts as submit.
                 boolean real = ime != null
@@ -2762,7 +2797,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 } else {
                     out.put("submit_method", method);
                     out.put("outcome", BridgeException.SENT);
-                    settle(at, SETTLE_QUIET_MS, SETTLE_MAX_MS);
+                    if (isVirtualMode()) settle(at, 100, 350);
+                    else settle(at, SETTLE_QUIET_MS, SETTLE_MAX_MS);
                     refreshCache();
                     Snapshot after = snapshot();
                     String effect;
@@ -3018,8 +3054,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         aimCursor(x1, y1);
         rejectIfCovered(x1, y1, windowId, false);
         rejectIfCovered(x2, y2, windowId, false);
-        cursorDrag(x1, y1, x2, y2, 350);
-        requireCompleted(swipe(x1, y1, x2, y2, 350));
+        int dur = isVirtualMode() ? 200 : 350;
+        cursorDrag(x1, y1, x2, y2, dur);
+        requireCompleted(swipe(x1, y1, x2, y2, dur));
         step.delivered = true;
         step.moved = null;
         step.method = "gesture_swipe";
@@ -3107,7 +3144,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (Boolean.FALSE.equals(step.moved)) reachedEnd = true;
                 break;
             }
-            settle(at, 200, 900);
+            if (isVirtualMode()) settle(at, 90, 350);
+            else settle(at, 200, 900);
             refreshCache();
             root = getActiveRoot();
             Scan after = scan(root, untilText, exact);
@@ -3696,7 +3734,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     stoppedBy = "end";
                     break;
                 }
-                settle(at, 200, 900);
+                if (isVirtualMode()) settle(at, 90, 350);
+                else settle(at, 200, 900);
                 refreshCache();
             }
         } catch (Selector.RegexTimeout e) {

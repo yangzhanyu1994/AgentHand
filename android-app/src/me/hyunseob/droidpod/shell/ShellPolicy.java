@@ -90,13 +90,19 @@ public final class ShellPolicy {
 
         private final GlobalSettingPort port;
         private final BackupStore store;
+        private boolean heldInSession;
 
         public AnimationHold(GlobalSettingPort port, BackupStore store) {
             this.port = port;
             this.store = store;
         }
 
+        public boolean isHeldInSession() {
+            return heldInSession;
+        }
+
         public synchronized boolean hold() {
+            if (heldInSession && store.load() != null) return true;
             if (store.load() == null) {
                 Map<String, String> original = new LinkedHashMap<>();
                 boolean allAlreadyOff = true;
@@ -105,17 +111,22 @@ public final class ShellPolicy {
                     if (!isOff(val)) allAlreadyOff = false;
                     original.put(key, val);
                 }
-                if (allAlreadyOff) return true;
+                if (allAlreadyOff) {
+                    heldInSession = true;
+                    return true;
+                }
                 store.save(original);
             }
             boolean allOk = true;
             for (String key : KEYS) {
                 if (!port.write(key, OFF)) allOk = false;
             }
+            if (allOk) heldInSession = true;
             return allOk;
         }
 
         public synchronized boolean restore() {
+            heldInSession = false;
             Map<String, String> saved = store.load();
             if (saved == null || saved.isEmpty()) return true;
             Map<String, String> left = new LinkedHashMap<>();
