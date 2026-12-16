@@ -135,7 +135,7 @@ var activityCodes = func() map[string]bool {
 		"screen_off", "screenshot_failed", "screenshot_timeout", "script_changed", "script_delete_failed",
 		"script_disabled", "script_not_approved", "script_not_found", "script_policy_blocked",
 		"script_save_failed", "set_text_failed", "stale_node", "stale_screenshot", "unknown_action", "unknown_tool",
-		"unsupported", "wait_timeout", "wake_failed", activityOtherCode,
+		"unsupported", "virtual_display_unavailable", "wait_timeout", "wake_failed", activityOtherCode,
 	} {
 		m[c] = true
 	}

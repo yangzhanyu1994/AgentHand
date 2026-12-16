@@ -47,6 +47,7 @@ var errorHints = map[string]string{
 	"paused":                         "AgentHand is paused on the phone. Ask the user to tap Resume in the AgentHand app.",
 	"manual_takeover":                "The user is manually controlling the virtual display. Wait until they hand control back.",
 	"app_in_use_on_main":             "The target app is currently open on the user's main screen. Ask the user or operate it only when not foregrounded on main.",
+	"virtual_display_unavailable":    "Nothing was sent. Background virtual display is enabled, but the shell helper (Shizuku/Root/ADB) is disconnected. Ask the user to open AgentHand and reconnect it, or disable Background Virtual Display in Settings.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a

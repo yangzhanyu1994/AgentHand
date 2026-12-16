@@ -22,6 +22,7 @@ public final class ShizukuClient {
 
     private static final String TAG = "DroidPodShizuku";
     public static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
+    private static final String SERVICE_TAG = "agenthand_shell";
 
     private static final String DESC_SERVICE = "moe.shizuku.server.IShizukuService";
     private static final String DESC_APP = "moe.shizuku.server.IShizukuApplication";
@@ -277,10 +278,10 @@ public final class ShizukuClient {
         args.putParcelable(ARG_COMPONENT, cmp);
         args.putBoolean(ARG_DEBUGGABLE, false);
         args.putInt(ARG_VERSION_CODE, appVersionCode);
-        args.putBoolean(ARG_DAEMON, true);
+        args.putBoolean(ARG_DAEMON, false);
         args.putBoolean(ARG_USE_32BIT, false);
         args.putString(ARG_PROCESS_NAME, "shizuku");
-        args.putString(ARG_TAG, "droidpod_shell");
+        args.putString(ARG_TAG, SERVICE_TAG);
 
         IBinder conn = new Binder() {
             private IBinder boundService;
@@ -348,7 +349,7 @@ public final class ShizukuClient {
         ComponentName cmp = new ComponentName(pkg, ShizukuShellUserService.class.getName());
         Bundle args = new Bundle();
         args.putParcelable(ARG_COMPONENT, cmp);
-        args.putString(ARG_TAG, "droidpod_shell");
+        args.putString(ARG_TAG, SERVICE_TAG);
         args.putBoolean(ARG_REMOVE, remove);
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();

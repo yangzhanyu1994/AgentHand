@@ -137,7 +137,15 @@ public interface ShellBridge extends IInterface {
                 releaseAll();
             } catch (Throwable ignored) {
             }
-            System.exit(0);
+            Thread t = new Thread(() -> {
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException ignored) {
+                }
+                System.exit(0);
+            }, "droidpod-shell-exit");
+            t.setDaemon(true);
+            t.start();
         }
 
         @Override

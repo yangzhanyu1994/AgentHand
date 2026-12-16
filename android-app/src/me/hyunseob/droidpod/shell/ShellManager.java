@@ -27,6 +27,7 @@ public final class ShellManager {
     private static final String KEY_NONCE = "shell_adb_nonce";
     private static final String KEY_ANIM_BACKUP = "animation_scale_backup";
     private static final String KEY_AUTO_ROOT = "shell_auto_root";
+    private static final String KEY_EVER_CONNECTED = "shell_ever_connected";
 
     public enum Mode {
         NONE("none"),
@@ -126,6 +127,14 @@ public final class ShellManager {
 
     public boolean wasEverConnected() {
         return everConnected;
+    }
+
+    /** 记录设备是否开启并曾经成功使用过虚拟屏助手，防止断连后静默抢占主屏。 */
+    public boolean hasEverBeenConfigured(Context ctx) {
+        if (everConnected) return true;
+        Context target = ctx != null ? ctx : appContext;
+        if (target == null) return false;
+        return target.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_EVER_CONNECTED, false);
     }
 
     /** 页面回到前台时复检 Shizuku 授权并在已授权时立即自动绑定 UserService。 */
@@ -352,6 +361,10 @@ public final class ShellManager {
         this.bridge = candidate;
         this.activeMode = mode;
         this.everConnected = true;
+        if (appContext != null) {
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_EVER_CONNECTED, true).apply();
+        }
         this.lastError = "";
         synchronized (readyWaitLock) {
             readyWaitLock.notifyAll();
@@ -410,7 +423,7 @@ public final class ShellManager {
         Context ctx = appContext;
         if (ctx != null && activeMode == Mode.SHIZUKU) {
             try {
-                shizuku.unbindUserService(ctx, true);
+                shizuku.unbindUserService(ctx, false);
             } catch (Throwable ignored) {
             }
         }

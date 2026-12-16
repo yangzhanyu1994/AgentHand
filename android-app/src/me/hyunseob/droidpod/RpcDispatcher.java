@@ -591,6 +591,7 @@ final class RpcDispatcher {
             return openAppOnVirtualDisplay(p, targetPkg, ax, vd);
         }
 
+        requireMainScreenFallbackAllowed();
         requireUsableScreen();
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -777,6 +778,7 @@ final class RpcDispatcher {
             return out;
         }
 
+        requireMainScreenFallbackAllowed();
         requireUsableScreen();
 
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
@@ -795,6 +797,16 @@ final class RpcDispatcher {
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
         }
         return out;
+    }
+
+    private void requireMainScreenFallbackAllowed() throws BridgeException {
+        if (Build.VERSION.SDK_INT >= 30
+                && Prefs.virtualDisplayEnabled(ctx)
+                && ShellManager.get().hasEverBeenConfigured(ctx)) {
+            throw BridgeException.notSent("virtual_display_unavailable",
+                    "Background virtual display is enabled, but the shell helper is not connected. "
+                            + "Open AgentHand to reconnect Shizuku, or turn off Background Virtual Display in Settings.");
+        }
     }
 
     private boolean postNotificationsGranted() {
