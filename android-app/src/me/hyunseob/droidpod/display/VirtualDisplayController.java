@@ -97,6 +97,7 @@ public final class VirtualDisplayController {
 
     private Bitmap fullFrame;
     private boolean hasFrame;
+    private boolean hasNonBlackFrame;
     private int frameRotation = Surface.ROTATION_0;
     private long frameTimestampNanos;
     private int[] latestLuma;
@@ -185,9 +186,19 @@ public final class VirtualDisplayController {
         }
     }
 
+    public boolean isPipExpanded() {
+        return pipExpanded;
+    }
+
     public boolean hasFrame() {
         synchronized (frameLock) {
             return hasFrame && fullFrame != null && !fullFrame.isRecycled();
+        }
+    }
+
+    public boolean hasVisibleFrame() {
+        synchronized (frameLock) {
+            return hasFrame && hasNonBlackFrame && fullFrame != null && !fullFrame.isRecycled();
         }
     }
 
@@ -363,7 +374,7 @@ public final class VirtualDisplayController {
         return max;
     }
 
-    private boolean isActionInFlight() {
+    public boolean isActionInFlight() {
         synchronized (idleTimerLock) {
             return inFlightActions > 0;
         }
@@ -439,7 +450,7 @@ public final class VirtualDisplayController {
             int lw = 0;
             int lh = 0;
             synchronized (frameLock) {
-                if (hasFrame && fullFrame != null && !fullFrame.isRecycled()) {
+                if (hasFrame && hasNonBlackFrame && fullFrame != null && !fullFrame.isRecycled()) {
                     int[] wh = logicalSizeFor(frameRotation);
                     lw = wh[0];
                     lh = wh[1];
@@ -603,6 +614,7 @@ public final class VirtualDisplayController {
             framePending = false;
             lastProcessedAt = 0L;
             hasFrame = false;
+            hasNonBlackFrame = false;
             latestLuma = null;
             oldFrame = fullFrame;
             fullFrame = null;
@@ -663,6 +675,7 @@ public final class VirtualDisplayController {
         if (image == null) return;
 
         Bitmap preview = null;
+        boolean blackFrame = false;
         int lw = 0;
         int lh = 0;
         try {
@@ -692,6 +705,10 @@ public final class VirtualDisplayController {
                 if (preview != null) {
                     final Bitmap pRef = preview;
                     latestLuma = FrameMath.lumaGrid(pRef.getWidth(), pRef.getHeight(), pRef::getPixel);
+                    blackFrame = FrameMath.isBlack(pRef.getWidth(), pRef.getHeight(), pRef::getPixel);
+                    if (!blackFrame) {
+                        hasNonBlackFrame = true;
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -701,7 +718,11 @@ public final class VirtualDisplayController {
         }
 
         if (preview != null) {
-            dispatchPreview(preview, lw, lh);
+            if (blackFrame) {
+                preview.recycle();
+            } else {
+                dispatchPreview(preview, lw, lh);
+            }
         }
     }
 

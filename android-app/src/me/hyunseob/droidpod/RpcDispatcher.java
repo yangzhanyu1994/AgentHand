@@ -148,11 +148,11 @@ final class RpcDispatcher {
                 }
                 if (usingVirtual
                         && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
-                        && (!wasVirtualActive || !VirtualDisplayController.get().hasFrame())) {
+                        && (!wasVirtualActive || !VirtualDisplayController.get().hasVisibleFrame())) {
                     VirtualDisplayController.get().release();
                 } else if (usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
-                        && !ax.isPipShown() && VirtualDisplayController.get().isActive()) {
-                    ax.showPipOverlay();
+                        && !ax.isPipShown() && VirtualDisplayController.get().hasVisibleFrame()) {
+                    VirtualDisplayController.get().pushCachedPreview();
                 }
             }
         } finally {
@@ -182,7 +182,6 @@ final class RpcDispatcher {
         if ("global_action".equals(action) && !mutating) return false;
         VirtualDisplayController vd = VirtualDisplayController.get();
         if (!ShellPolicy.shouldUseVirtualDisplay(action, vd.isActive())) return false;
-        boolean alreadyActive = vd.isActive();
         boolean pipAllowed = ax != null && ax.isScreenOn() && !ax.isLocked();
         if (pipAllowed) {
             vd.setPipAllowed(true);
@@ -197,8 +196,8 @@ final class RpcDispatcher {
             ax.screenHold.cancel();
             if (pipAllowed) {
                 vd.setPipAllowed(true);
-                if (alreadyActive || vd.hasFrame()) {
-                    ax.showPipOverlay();
+                if (vd.hasVisibleFrame()) {
+                    vd.pushCachedPreview();
                 }
             }
             if (mutating) ax.beginVirtualStep();

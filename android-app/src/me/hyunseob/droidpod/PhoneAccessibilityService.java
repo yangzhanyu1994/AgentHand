@@ -177,12 +177,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     String act = intent.getAction();
+                    VirtualDisplayController vd = VirtualDisplayController.get();
                     if ((Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act))
                             && isScreenOn() && !isLocked()
-                            && VirtualDisplayController.get().isActive()) {
-                        VirtualDisplayController.get().setPipAllowed(true);
-                        if (VirtualDisplayController.get().hasFrame()) {
-                            showPipOverlay();
+                            && vd.isActive()
+                            && (vd.isActionInFlight() || vd.isManualTakeover() || vd.isPipExpanded())) {
+                        vd.setPipAllowed(true);
+                        if (vd.hasVisibleFrame()) {
+                            vd.pushCachedPreview();
                         }
                     }
                 }
