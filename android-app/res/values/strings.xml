@@ -351,6 +351,8 @@
         <item quantity="other">Expires in %1$d days. Disable key expiry in the Tailscale admin console.</item>
     </plurals>
     <string name="alert_bg_kill_title">AgentHand was stopped by Android</string>
+    <string name="alert_shell_offline_title">Background virtual display disconnected</string>
+    <string name="alert_shell_offline_body">Shizuku or the shell helper stopped. Open AgentHand to reconnect before scheduled tasks run.</string>
 
     <!-- Recent Activity -->
     <string name="activity_title">Recent activity</string>

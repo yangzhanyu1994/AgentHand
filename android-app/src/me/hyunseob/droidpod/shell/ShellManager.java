@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.IBinder;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import java.io.File;
@@ -57,11 +58,17 @@ public final class ShellManager {
         return t;
     });
 
+    private final Object readyWaitLock = new Object();
+    private final Object bindLock = new Object();
+
     private volatile Context appContext;
     private volatile ShellBridge bridge;
     private volatile Mode activeMode = Mode.NONE;
     private volatile StateListener stateListener;
+    private volatile StateListener serviceListener;
     private volatile boolean shizukuBindRequested;
+    private volatile long lastBindAttemptMs;
+    private volatile boolean everConnected;
     private volatile String lastError = "";
     private ShellPolicy.AnimationHold animationHold;
 
@@ -111,6 +118,14 @@ public final class ShellManager {
 
     public void setStateListener(StateListener listener) {
         this.stateListener = listener;
+    }
+
+    public void setServiceListener(StateListener listener) {
+        this.serviceListener = listener;
+    }
+
+    public boolean wasEverConnected() {
+        return everConnected;
     }
 
     /** 页面回到前台时复检 Shizuku 授权并在已授权时立即自动绑定 UserService。 */
@@ -183,16 +198,63 @@ public final class ShellManager {
     }
 
     private void bindShizuku(Context ctx) {
-        if (shizukuBindRequested && isReady()) return;
-        shizukuBindRequested = true;
+        if (isReady()) return;
+        synchronized (bindLock) {
+            long now = SystemClock.uptimeMillis();
+            if (shizukuBindRequested && now - lastBindAttemptMs < 2500L) return;
+            shizukuBindRequested = true;
+            lastBindAttemptMs = now;
+        }
         bgExec.execute(() -> {
             boolean ok = shizuku.bindUserService(ctx);
             if (!ok) {
                 shizukuBindRequested = false;
                 lastError = "shizuku_bind_failed";
+                synchronized (readyWaitLock) {
+                    readyWaitLock.notifyAll();
+                }
                 notifyChanged();
             }
         });
+    }
+
+    /** 若当前未就绪且具备自动重连条件（Shizuku 运行中或启用了自动 Root），在后台触发重连。 */
+    public void tryReconnectAsync(Context ctx) {
+        if (ctx != null) appContext = ctx.getApplicationContext();
+        if (isReady()) return;
+        Context targetCtx = appContext;
+        if (targetCtx == null) return;
+        if (shizuku.isRunning() && shizuku.isPermissionGranted()) {
+            bindShizuku(targetCtx);
+        } else if (isAutoRootEnabled(targetCtx)) {
+            startWithRootAsync(targetCtx);
+        }
+    }
+
+    /** 确认助手就绪；若已断连但后台可自动拉回，触发重连并在有限时间内等待恢复。 */
+    public boolean ensureReady(Context ctx, long maxWaitMs) {
+        if (isReady()) return true;
+        if (ctx != null) appContext = ctx.getApplicationContext();
+        Context targetCtx = appContext;
+        boolean canRecover = (shizuku.isRunning() && shizuku.isPermissionGranted())
+                || (targetCtx != null && isAutoRootEnabled(targetCtx));
+        if (!canRecover) return false;
+        tryReconnectAsync(targetCtx);
+        if (maxWaitMs <= 0L) return isReady();
+        long deadline = SystemClock.uptimeMillis() + maxWaitMs;
+        synchronized (readyWaitLock) {
+            while (!isReady()) {
+                long remain = deadline - SystemClock.uptimeMillis();
+                if (remain <= 0L) break;
+                try {
+                    readyWaitLock.wait(remain);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        return isReady();
     }
 
     public void startWithRootAsync(Context ctx) {
@@ -289,7 +351,11 @@ public final class ShellManager {
         }
         this.bridge = candidate;
         this.activeMode = mode;
+        this.everConnected = true;
         this.lastError = "";
+        synchronized (readyWaitLock) {
+            readyWaitLock.notifyAll();
+        }
         notifyChanged();
         if (animationHold != null && animationHold.isHolding()) {
             bgExec.execute(() -> animationHold.restore());
@@ -344,7 +410,7 @@ public final class ShellManager {
         Context ctx = appContext;
         if (ctx != null && activeMode == Mode.SHIZUKU) {
             try {
-                shizuku.unbindUserService(ctx, false);
+                shizuku.unbindUserService(ctx, true);
             } catch (Throwable ignored) {
             }
         }
@@ -353,6 +419,8 @@ public final class ShellManager {
     private void notifyChanged() {
         StateListener l = stateListener;
         if (l != null) l.onShellStateChanged();
+        StateListener sl = serviceListener;
+        if (sl != null) sl.onShellStateChanged();
     }
 
     private static boolean constantTimeEquals(String a, String b) {

@@ -308,6 +308,8 @@
         <item quantity="other">Vence en %1$d días. Desactiva la expiración de la clave en la consola de administración de Tailscale.</item>
     </plurals>
     <string name="alert_bg_kill_title">Android detuvo AgentHand</string>
+    <string name="alert_shell_offline_title">Pantalla virtual en segundo plano desconectada</string>
+    <string name="alert_shell_offline_body">Shizuku o el asistente Shell se detuvieron. Abre AgentHand para reconectar antes de las tareas programadas.</string>
 
     <!-- Scripts & Owner Sessions -->
     <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>

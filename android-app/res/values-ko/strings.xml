@@ -340,6 +340,8 @@
         <item quantity="other">%1$d일 후 만료됩니다. Tailscale 관리 콘솔에서 키 만료를 해제하세요.</item>
     </plurals>
     <string name="alert_bg_kill_title">Android가 AgentHand를 중지했습니다</string>
+    <string name="alert_shell_offline_title">백그라운드 가상 화면 도우미 연결 끊김</string>
+    <string name="alert_shell_offline_body">Shizuku 또는 Shell 도우미가 중지되었습니다. 예약 작업 전에 AgentHand를 열어 다시 연결하세요.</string>
 
     <!-- Recent Activity -->
     <string name="activity_title">최근 활동</string>

@@ -177,7 +177,8 @@ final class RpcDispatcher {
 
     private boolean prepareVirtualForAction(String action, boolean mutating, PhoneAccessibilityService ax) {
         if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return false;
-        if (!Prefs.virtualDisplayEnabled(ctx) || !ShellManager.get().isReady()) return false;
+        if (!Prefs.virtualDisplayEnabled(ctx)) return false;
+        if (!ShellManager.get().ensureReady(ctx, 2000L)) return false;
         if ("global_action".equals(action) && !mutating) return false;
         VirtualDisplayController vd = VirtualDisplayController.get();
         if (!ShellPolicy.shouldUseVirtualDisplay(action, vd.isActive())) return false;
@@ -379,6 +380,11 @@ final class RpcDispatcher {
             out.put("post_notifications_granted", postNotifsGranted);
             boolean mainScreenOn = pm != null && pm.isInteractive();
             boolean mainIsLocked = km != null && km.isKeyguardLocked();
+            if (Build.VERSION.SDK_INT >= 30
+                    && Prefs.virtualDisplayEnabled(ctx)
+                    && !ShellManager.get().isReady()) {
+                ShellManager.get().ensureReady(ctx, 1200L);
+            }
             boolean vReady = Build.VERSION.SDK_INT >= 30
                     && Prefs.virtualDisplayEnabled(ctx)
                     && ShellManager.get().isReady();

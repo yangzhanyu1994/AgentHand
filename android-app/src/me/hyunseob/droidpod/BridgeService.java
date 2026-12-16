@@ -45,6 +45,8 @@ public class BridgeService extends Service {
     public static final String CHANNEL_ID = "droidpod_channel";
     public static final String ALERT_CHANNEL_ID = "droidpod_alerts";
     private static final int ALERT_NOTIFICATION_ID = 2;
+    private static final int SHELL_ALERT_NOTIFICATION_ID = 3;
+    private static volatile boolean shellAlertPosted = false;
     static final int LOCAL_RPC_PORT = 18787;
     /** tsfunnel's loopback control API (connected clients, revoke, pause). */
     static final int LOCAL_CONTROL_PORT = 18788;
@@ -278,11 +280,64 @@ public class BridgeService extends Service {
         supervisor.startTsFunnelSupervisor();
         // Periodically sync Tailscale health & battery/data restrictions in the
         // background so alerts surface even when the user hasn't opened the app.
+        ShellManager.get().setServiceListener(() -> {
+            if (running && !monitorScheduler.isShutdown()) {
+                try {
+                    monitorScheduler.schedule(this::checkShellHealth, 3, TimeUnit.SECONDS);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        monitorScheduler.schedule(this::checkShellHealth, 15, TimeUnit.SECONDS);
         monitorScheduler.scheduleWithFixedDelay(() -> {
             if (!running) return;
             ControlClient.syncControl(getApplicationContext());
+            checkShellHealth();
         }, 1, 5, TimeUnit.MINUTES);
         refreshAlertNotification(this);
+    }
+
+    /**
+     * 后台定时巡检虚拟屏 Shell 助手状态：可自动拉回时静默重连，彻底离线时发系统提醒，恢复后自动消除通知。
+     */
+    private void checkShellHealth() {
+        if (!running) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT < 30 || !Prefs.virtualDisplayEnabled(this)) {
+                if (shellAlertPosted && nm != null) {
+                    nm.cancel(SHELL_ALERT_NOTIFICATION_ID);
+                }
+                shellAlertPosted = false;
+                return;
+            }
+            boolean ready = ShellManager.get().ensureReady(this, 1500L);
+            if (ready) {
+                if (shellAlertPosted && nm != null) {
+                    nm.cancel(SHELL_ALERT_NOTIFICATION_ID);
+                }
+                shellAlertPosted = false;
+                return;
+            }
+            boolean setupDone = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE)
+                    .getBoolean(Prefs.KEY_SETUP_COMPLETED, false);
+            if (!shellAlertPosted && nm != null && (ShellManager.get().wasEverConnected() || setupDone)) {
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, ALERT_CHANNEL_ID)
+                        : new Notification.Builder(this);
+                Notification notification = b.setContentTitle(getString(R.string.alert_shell_offline_title))
+                        .setContentText(getString(R.string.alert_shell_offline_body))
+                        .setStyle(new Notification.BigTextStyle().bigText(getString(R.string.alert_shell_offline_body)))
+                        .setSmallIcon(R.drawable.ic_stat_droidpod)
+                        .setContentIntent(launchMainIntent(this))
+                        .setAutoCancel(true)
+                        .build();
+                nm.notify(SHELL_ALERT_NOTIFICATION_ID, notification);
+                shellAlertPosted = true;
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "checkShellHealth failed: " + e.getClass().getSimpleName());
+        }
     }
 
     private void registerPowerReceivers() {
@@ -596,6 +651,7 @@ public class BridgeService extends Service {
         });
         PhoneAccessibilityService.releaseScreenHold();
         VirtualDisplayController.get().release();
+        ShellManager.get().setServiceListener(null);
         ShellManager.get().releaseAllAndShutdown();
         supervisor.unregisterNetworkCallback();
         if (powerReceiver != null) {

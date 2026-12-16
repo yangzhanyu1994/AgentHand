@@ -277,7 +277,7 @@ public final class ShizukuClient {
         args.putParcelable(ARG_COMPONENT, cmp);
         args.putBoolean(ARG_DEBUGGABLE, false);
         args.putInt(ARG_VERSION_CODE, appVersionCode);
-        args.putBoolean(ARG_DAEMON, false);
+        args.putBoolean(ARG_DAEMON, true);
         args.putBoolean(ARG_USE_32BIT, false);
         args.putString(ARG_PROCESS_NAME, "shizuku");
         args.putString(ARG_TAG, "droidpod_shell");
