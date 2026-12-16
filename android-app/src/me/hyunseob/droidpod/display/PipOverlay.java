@@ -106,7 +106,7 @@ public final class PipOverlay {
     private int logicalWidth;
     private int logicalHeight;
     private boolean hasAppliedFrameSize;
-    private PipPhysics.Corner corner = PipPhysics.Corner.BOTTOM_END;
+    private PipPhysics.Corner corner = PipPhysics.Corner.TOP_START;
 
     // 弹簧动画状态
     private final PipPhysics.Spring spring = new PipPhysics.Spring(0.36f, 1.0f);
