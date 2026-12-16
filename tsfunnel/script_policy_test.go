@@ -153,8 +153,8 @@ func TestScriptPolicyOffBlocksRunsAndSaves(t *testing.T) {
 		if out["current_policy"] != scriptPolicyOff || out["required_permission"] == nil || out["manage_url"] != nil {
 			t.Errorf("%s: unexpected policy details in %v", call.tool, out)
 		}
-		if h, _ := out["hint"].(string); !strings.Contains(h, "DroidPod app") {
-			t.Errorf("%s: hint %q does not point to the DroidPod app", call.tool, h)
+		if h, _ := out["hint"].(string); !strings.Contains(h, "AgentHand app") {
+			t.Errorf("%s: hint %q does not point to the AgentHand app", call.tool, h)
 		}
 	}
 	app.mu.Lock()

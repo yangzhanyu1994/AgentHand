@@ -98,7 +98,7 @@ func TestDeviceFlow(t *testing.T) {
 	form.Set("pairing_code", testCode)
 	form.Set("scope", scopeFull)
 	approvedPage := verifyDevice(t, s, form, true, 200)
-	if !strings.Contains(approvedPage, "Request approved") || !strings.Contains(approvedPage, `href="https://github.com/HyunSeob/droidpod"`) {
+	if !strings.Contains(approvedPage, "Request approved") || !strings.Contains(approvedPage, `href="https://github.com/yangzhanyu1994/droidpod-"`) {
 		t.Fatal("approval failed or missing GitHub star link")
 	}
 	verifyDevice(t, s, form, true, 400)

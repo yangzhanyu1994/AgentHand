@@ -126,7 +126,7 @@ final class RulesTest {
         o = apply(bs -> { }, "TS_START_ERROR=raw secret token=abc123", false);
         Check.eq(TsEvents.ERR_START_FAILED, BridgeState.get().tsStartError,
                 "unrecognized startup errors collapse to start_failed without echoing raw text");
-        Check.eq("Tailscale could not start. Open DroidPod to recover.", o.status, "with generic status");
+        Check.eq("Tailscale could not start. Open AgentHand to recover.", o.status, "with generic status");
 
         o = apply(bs -> bs.tsStartError = TsEvents.ERR_START_FAILED, "TS_LOGIN_URL=https://login.tailscale.com/a/fresh", false);
         Check.eq("", BridgeState.get().tsStartError, "a fresh login URL clears an earlier startup error");
@@ -211,7 +211,7 @@ final class RulesTest {
         Check.eq("tailscale_key_expired,background_kill_detected,tailscale_setup_incomplete", codes(got),
                 "an expired key is not also reported as expiring");
         Check.eq("stopped", got.get(1).userAction, "the stop notice is passed on as written");
-        Check.eq("Finish Tailscale setup in the DroidPod app: funnel off", got.get(2).userAction, "the setup error is quoted");
+        Check.eq("Finish Tailscale setup in the AgentHand app: funnel off", got.get(2).userAction, "the setup error is quoted");
         BridgeState soon = BridgeState.update(bs -> {
             reset(bs);
             bs.tsKeyExpiringSoon = true;

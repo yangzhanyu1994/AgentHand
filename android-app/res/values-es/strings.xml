@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Services -->
-    <string name="service_accessibility_label">Accesibilidad de DroidPod</string>
-    <string name="service_notifications_label">Notificaciones de DroidPod</string>
+    <string name="service_accessibility_label">Accesibilidad de AgentHand</string>
+    <string name="service_notifications_label">Notificaciones de AgentHand</string>
 
     <!-- Top Navigation -->
     <string name="tab_home">Inicio</string>
@@ -27,11 +27,11 @@
     <string name="setup_step_notifications_action">Permitir notificaciones</string>
 
     <string name="setup_step_accessibility_title">Servicio de accesibilidad</string>
-    <string name="setup_step_accessibility_desc">Permite que los agentes conectados lean la pantalla y hagan toques. Activa Accesibilidad de DroidPod.</string>
+    <string name="setup_step_accessibility_desc">Permite que los agentes conectados lean la pantalla y hagan toques. Activa Accesibilidad de AgentHand.</string>
     <string name="setup_step_accessibility_action">Abrir ajustes de accesibilidad</string>
 
     <string name="setup_step_notification_access_title">Acceso a notificaciones</string>
-    <string name="setup_step_notification_access_desc">Permite que los agentes lean las notificaciones entrantes y respondan desde ellas. Activa Notificaciones de DroidPod.</string>
+    <string name="setup_step_notification_access_desc">Permite que los agentes lean las notificaciones entrantes y respondan desde ellas. Activa Notificaciones de AgentHand.</string>
     <string name="setup_step_notification_access_action">Abrir acceso a notificaciones</string>
 
     <string name="setup_step_battery_title">Optimización de batería</string>
@@ -141,8 +141,8 @@
     <string name="action_copy_setup_prompt">Copiar prompt de configuración</string>
     <string name="clipboard_agent_prompt">Prompt para el agente</string>
     <!-- Keep MCP tool names and OAuth protocol identifiers (RFC 8628, phone:read, phone:control, phone_status) untranslated. -->
-    <string name="prompt_setup_funnel">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth. Si gestionas OAuth directamente, usa el Device Flow de RFC 8628 cuando se anuncie. Regístrate para urn:ietf:params:oauth:grant-type:device_code y solicita phone:read phone:control sin callback de localhost. Muéstrame el código de solicitud y el enlace de verificación, mantén los tokens en privado y consulta la aprobación periódicamente. Si no puedes agregar un servidor MCP remoto, guíame por los ajustes de conectores. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración.</string>
-    <string name="prompt_setup_tailnet">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth. El cliente MCP debe estar en mi tailnet. Si gestionas OAuth directamente, usa el Device Flow de RFC 8628 cuando se anuncie. Regístrate para urn:ietf:params:oauth:grant-type:device_code y solicita phone:read phone:control sin callback de localhost. Muéstrame el código de solicitud y el enlace de verificación, mantén los tokens en privado y consulta la aprobación periódicamente. Si no puedes agregar un servidor MCP remoto, guíame por los ajustes de conectores. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración.</string>
+    <string name="prompt_setup_funnel">Ayúdame a conectar mi teléfono Android mediante AgentHand en %1$s usando Streamable HTTP y OAuth. Si gestionas OAuth directamente, usa el Device Flow de RFC 8628 cuando se anuncie. Regístrate para urn:ietf:params:oauth:grant-type:device_code y solicita phone:read phone:control sin callback de localhost. Muéstrame el código de solicitud y el enlace de verificación, mantén los tokens en privado y consulta la aprobación periódicamente. Si no puedes agregar un servidor MCP remoto, guíame por los ajustes de conectores. Ingresaré el código de emparejamiento solo en la página de consentimiento de AgentHand. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración.</string>
+    <string name="prompt_setup_tailnet">Ayúdame a conectar mi teléfono Android mediante AgentHand en %1$s usando Streamable HTTP y OAuth. El cliente MCP debe estar en mi tailnet. Si gestionas OAuth directamente, usa el Device Flow de RFC 8628 cuando se anuncie. Regístrate para urn:ietf:params:oauth:grant-type:device_code y solicita phone:read phone:control sin callback de localhost. Muéstrame el código de solicitud y el enlace de verificación, mantén los tokens en privado y consulta la aprobación periódicamente. Si no puedes agregar un servidor MCP remoto, guíame por los ajustes de conectores. Ingresaré el código de emparejamiento solo en la página de consentimiento de AgentHand. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración.</string>
     <string name="prompt_first">Llama a phone_status para revisar mi teléfono Android. Según mis objetivos, sugiere tres tareas útiles que puedas hacer con él. Ofrece una demostración de la calculadora. Espera a que yo elija.</string>
 
     <!-- Home Access & Protection Card -->
@@ -206,12 +206,12 @@
     <string name="checks_summary_show">%1$d/5 listos · Mostrar</string>
     <string name="checks_summary_hide">%1$d/5 listos · Ocultar</string>
     <string name="checks_notifications_desc">Mantiene visible la notificación de estado del servidor.</string>
-    <string name="checks_accessibility_desc">Activa Accesibilidad de DroidPod para leer y operar la pantalla.</string>
-    <string name="checks_notification_access_desc">Activa Notificaciones de DroidPod para leer y responder notificaciones.</string>
+    <string name="checks_accessibility_desc">Activa Accesibilidad de AgentHand para leer y operar la pantalla.</string>
+    <string name="checks_notification_access_desc">Activa Notificaciones de AgentHand para leer y responder notificaciones.</string>
     <string name="checks_battery_desc">Permite que funcione sin restricciones en segundo plano.</string>
     <string name="action_allow">Permitir</string>
     <string name="action_open_settings">Abrir Ajustes</string>
-    <string name="settings_footer">DroidPod v%1$s · OAuth 2.0 (PKCE S256) · tsnet independiente</string>
+    <string name="settings_footer">AgentHand v%1$s · OAuth 2.0 (PKCE S256) · tsnet independiente</string>
 
     <!-- Dialogs -->
     <string name="action_cancel">Cancelar</string>
@@ -224,7 +224,7 @@
     <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
     <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nSe mantienen los permisos de Android, los clientes emparejados, los scripts guardados y la actividad reciente (usa Revocar todos para desconectar los clientes). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
     <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>
-    <string name="dialog_incoming_intro">Algo externo a la app (adb u otra app de este teléfono) pidió cambiar la configuración de Tailscale de DroidPod:</string>
+    <string name="dialog_incoming_intro">Algo externo a la app (adb u otra app de este teléfono) pidió cambiar la configuración de Tailscale de AgentHand:</string>
     <string name="dialog_incoming_hostname">• Nombre de host: %1$s</string>
     <string name="dialog_incoming_authkey">• Una clave de autenticación de Tailscale. Este teléfono se unirá al tailnet al que pertenece la clave.</string>
     <string name="dialog_incoming_footer">Aplícalo solo si lo iniciaste tú. El servidor se reinicia.</string>
@@ -262,10 +262,10 @@
     <string name="toast_ignored_bad_authkey">Se ignoraron datos de configuración que no son una clave de autenticación de Tailscale.</string>
 
     <!-- Foreground Service, Channels & Runtime Status -->
-    <string name="channel_alerts_name">Alertas de DroidPod</string>
+    <string name="channel_alerts_name">Alertas de AgentHand</string>
     <string name="channel_alerts_desc">Avisos de conectividad, restricción de batería y vencimiento de la clave de Tailscale</string>
     <string name="status_starting">Iniciando…</string>
-    <string name="status_standalone_starting">Iniciando DroidPod independiente…</string>
+    <string name="status_standalone_starting">Iniciando AgentHand independiente…</string>
     <string name="status_paused">En pausa. El acceso remoto está apagado hasta que reanudes.</string>
     <string name="status_switching_tailnet">Cambiando a Solo Tailnet…</string>
     <string name="status_switching_funnel">Cambiando a Funnel público…</string>
@@ -283,31 +283,31 @@
     <string name="status_cert_retrying">Falló la solicitud del certificado, reintentando: %1$s</string>
     <string name="status_serving_funnel">MCP disponible por Tailscale Funnel.</string>
     <string name="status_serving_tailnet">MCP disponible solo en tu tailnet.</string>
-    <string name="status_ts_needs_login">Inicia sesión en Tailscale. Abre DroidPod para reconectar.</string>
+    <string name="status_ts_needs_login">Inicia sesión en Tailscale. Abre AgentHand para reconectar.</string>
     <string name="status_ts_key_expired">La clave de Tailscale venció. Inicia sesión otra vez para reconectar.</string>
     <string name="status_ts_login_required">Inicia sesión en Tailscale.</string>
     <string name="status_ts_reconnecting">Se interrumpió la conexión con Tailscale. Reconectando…</string>
     <string name="status_ts_sign_in_bring_online">Inicia sesión en Tailscale para poner este teléfono en línea.</string>
     <string name="status_ts_start_error_ipv6">Falló el inicio de sesión en Tailscale al asignar una dirección IPv6.</string>
     <string name="status_ts_start_error_timeout">El inicio de sesión en Tailscale agotó el tiempo de espera. Reintentando…</string>
-    <string name="status_ts_start_error">No se pudo iniciar Tailscale. Abre DroidPod para recuperarlo.</string>
-    <string name="notice_bg_kill_low_memory">Android detuvo DroidPod por falta de memoria. Mantén el uso de batería en Sin restricciones.</string>
-    <string name="notice_bg_kill_generic">Android detuvo DroidPod en segundo plano hace un rato. Revisa los ajustes de batería y de inicio automático.</string>
+    <string name="status_ts_start_error">No se pudo iniciar Tailscale. Abre AgentHand para recuperarlo.</string>
+    <string name="notice_bg_kill_low_memory">Android detuvo AgentHand por falta de memoria. Mantén el uso de batería en Sin restricciones.</string>
+    <string name="notice_bg_kill_generic">Android detuvo AgentHand en segundo plano hace un rato. Revisa los ajustes de batería y de inicio automático.</string>
 
     <!-- Heads-up Alert Notifications -->
     <string name="alert_key_expired_title">La clave de Tailscale venció</string>
     <string name="alert_key_expired_body">Inicia sesión otra vez y desactiva la expiración de la clave en la consola de administración de Tailscale.</string>
     <string name="alert_needs_login_title">Inicia sesión en Tailscale</string>
-    <string name="alert_needs_login_body">Abre DroidPod para reconectar este teléfono a tu tailnet.</string>
+    <string name="alert_needs_login_body">Abre AgentHand para reconectar este teléfono a tu tailnet.</string>
     <string name="alert_battery_title">La optimización de batería está activada</string>
-    <string name="alert_battery_body">Configura el uso de batería de DroidPod en Sin restricciones para que Android no lo detenga.</string>
+    <string name="alert_battery_body">Configura el uso de batería de AgentHand en Sin restricciones para que Android no lo detenga.</string>
     <string name="alert_key_expiring_title">La clave de Tailscale vence pronto</string>
     <string name="alert_key_expiring_24h">Vence en menos de 24 horas. Desactiva la expiración de la clave en la consola de administración de Tailscale.</string>
     <plurals name="alert_key_expiring_days">
         <item quantity="one">Vence en %1$d día. Desactiva la expiración de la clave en la consola de administración de Tailscale.</item>
         <item quantity="other">Vence en %1$d días. Desactiva la expiración de la clave en la consola de administración de Tailscale.</item>
     </plurals>
-    <string name="alert_bg_kill_title">Android detuvo DroidPod</string>
+    <string name="alert_bg_kill_title">Android detuvo AgentHand</string>
 
     <!-- Scripts & Owner Sessions -->
     <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
@@ -346,7 +346,7 @@
     <string name="toast_script_policy_set">Política de scripts: %1$s</string>
     <string name="toast_script_temp_ended">El acceso completo temporal terminó.</string>
     <string name="toast_script_deleted">Se eliminó %1$s.</string>
-    <string name="toast_script_unreachable">No se pudo contactar con el servidor de DroidPod. Inténtalo de nuevo.</string>
+    <string name="toast_script_unreachable">No se pudo contactar con el servidor de AgentHand. Inténtalo de nuevo.</string>
     <string name="toast_script_changed">El script cambió desde que se mostró. Ábrelo de nuevo y lee el código nuevo primero.</string>
 
     <!-- Recent Activity -->
@@ -389,8 +389,8 @@
     <string name="activity_event_owner_signed_in">Navegador autorizado para aprobar scripts</string>
     <string name="activity_event_client_revoked">Acceso de un cliente revocado</string>
     <string name="activity_event_all_revoked">Todos los accesos revocados</string>
-    <string name="activity_event_paused">DroidPod en pausa</string>
-    <string name="activity_event_resumed">DroidPod reanudado</string>
+    <string name="activity_event_paused">AgentHand en pausa</string>
+    <string name="activity_event_resumed">AgentHand reanudado</string>
     <string name="activity_event_script_approved">Script aprobado</string>
     <string name="activity_event_script_denied">Solicitud de script rechazada</string>
     <string name="activity_event_script_withdrawn">Aprobación de script retirada</string>
@@ -409,7 +409,7 @@
     <string name="dialog_clear_activity_message">Esto elimina todo el registro de este teléfono. No se puede deshacer. Los clientes conectados no se ven afectados.</string>
     <string name="toast_activity_cleared">Actividad reciente borrada.</string>
     <string name="toast_activity_clear_failed">No se pudo borrar la actividad. Inténtalo de nuevo.</string>
-    <string name="pip_pill_label">DroidPod</string>
+    <string name="pip_pill_label">AgentHand</string>
     <string name="pip_takeover">Controlar</string>
     <string name="pip_hand_back">Devolver</string>
     <string name="pip_back">Atrás</string>

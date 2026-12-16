@@ -295,7 +295,7 @@ type consentData struct {
 // The page is assembled by hand rather than with html/template: the template
 // package's reflection stops the linker from dropping unused methods, which
 // costs about 7 MB in the Android binary. Every value goes through esc().
-const consentBrandMark = `<div class="brand"><svg class="mark" viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#141619" stroke="#2A3038"/><path d="M13.5 9.8 L15.5 13.4 M26.5 9.8 L24.5 13.4" stroke="#3FB950" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 21.6 A10.5 9.2 0 0 1 30.5 21.6 Z" fill="#3FB950"/><circle cx="15.5" cy="18.6" r="1.35" fill="#141619"/><circle cx="24.5" cy="18.6" r="1.35" fill="#141619"/><rect x="9.5" y="24.2" width="21" height="6.2" rx="3.1" fill="#F1F3F5"/><circle cx="13.2" cy="27.3" r="1.3" fill="#3FB950"/><rect x="21.5" y="26.1" width="5.8" height="1" rx="0.5" fill="#2A3038"/><rect x="21.5" y="27.9" width="5.8" height="1" rx="0.5" fill="#2A3038"/></svg>`
+const consentBrandMark = `<div class="brand"><svg class="mark" viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#232323" stroke="#30343B"/><g transform="rotate(-45 20 20)" fill="none" stroke="#FFFFFF" stroke-width="1.35"><rect x="12.95" y="11.4" width="14.1" height="9.2" rx="2"/><rect x="12.95" y="19.4" width="14.1" height="9.2" rx="2"/></g><circle cx="26.75" cy="20.45" r="1.2" fill="#1082EB"/></svg>`
 
 const consentHeadPrefix = `<!doctype html>
 <html lang="`
@@ -304,6 +304,7 @@ const consentHeadMid = `"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23232323'/%3E%3Cg transform='rotate(-45 20 20)' fill='none' stroke='%23fff' stroke-width='1.5'%3E%3Crect x='12.95' y='11.4' width='14.1' height='9.2' rx='2'/%3E%3Crect x='12.95' y='19.4' width='14.1' height='9.2' rx='2'/%3E%3C/g%3E%3Ccircle cx='26.75' cy='20.45' r='1.3' fill='%231082EB'/%3E%3C/svg%3E">
 <title>`
 
 const consentHeadStyle = `</title>

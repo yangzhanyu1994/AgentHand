@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Services -->
-    <string name="service_accessibility_label">DroidPod 无障碍</string>
-    <string name="service_notifications_label">DroidPod 通知</string>
+    <string name="service_accessibility_label">AgentHand 无障碍</string>
+    <string name="service_notifications_label">AgentHand 通知</string>
 
     <!-- Top Navigation -->
     <string name="tab_home">主页</string>
@@ -27,11 +27,11 @@
     <string name="setup_step_notifications_action">允许通知</string>
 
     <string name="setup_step_accessibility_title">无障碍服务</string>
-    <string name="setup_step_accessibility_desc">让已连接的智能体读取屏幕并执行点按。请开启「DroidPod 无障碍」。</string>
+    <string name="setup_step_accessibility_desc">让已连接的智能体读取屏幕并执行点按。请开启「AgentHand 无障碍」。</string>
     <string name="setup_step_accessibility_action">打开无障碍设置</string>
 
     <string name="setup_step_notification_access_title">通知使用权</string>
-    <string name="setup_step_notification_access_desc">让智能体读取收到的通知并直接回复。请开启「DroidPod 通知」。</string>
+    <string name="setup_step_notification_access_desc">让智能体读取收到的通知并直接回复。请开启「AgentHand 通知」。</string>
     <string name="setup_step_notification_access_action">打开通知使用权设置</string>
 
     <string name="setup_step_battery_title">电池优化</string>
@@ -138,8 +138,8 @@
     <string name="action_copy_setup_prompt">复制设置提示词</string>
     <string name="clipboard_agent_prompt">智能体提示词</string>
     <!-- Keep MCP tool names and OAuth protocol identifiers (RFC 8628, phone:read, phone:control, phone_status) untranslated. -->
-    <string name="prompt_setup_funnel">帮我通过 %1$s 上的 DroidPod 连接我的 Android 手机，使用 Streamable HTTP 和 OAuth。如果你直接处理 OAuth，在对方声明支持时使用 RFC 8628 设备流程。注册 urn:ietf:params:oauth:grant-type:device_code，并请求 phone:read phone:control，不要使用 localhost 回调。向我显示请求码和验证链接，妥善保管令牌并轮询等待批准。如果你无法添加远程 MCP 服务器，请指导我完成连接器设置。我只会在 DroidPod 授权页面输入配对码。授权完成后，调用 phone_status 并报告任何设置问题。</string>
-    <string name="prompt_setup_tailnet">帮我通过 %1$s 上的 DroidPod 连接我的 Android 手机，使用 Streamable HTTP 和 OAuth。MCP 客户端必须位于我的 Tailnet 中。如果你直接处理 OAuth，在对方声明支持时使用 RFC 8628 设备流程。注册 urn:ietf:params:oauth:grant-type:device_code，并请求 phone:read phone:control，不要使用 localhost 回调。向我显示请求码和验证链接，妥善保管令牌并轮询等待批准。如果你无法添加远程 MCP 服务器，请指导我完成连接器设置。我只会在 DroidPod 授权页面输入配对码。授权完成后，调用 phone_status 并报告任何设置问题。</string>
+    <string name="prompt_setup_funnel">帮我通过 %1$s 上的 AgentHand 连接我的 Android 手机，使用 Streamable HTTP 和 OAuth。如果你直接处理 OAuth，在对方声明支持时使用 RFC 8628 设备流程。注册 urn:ietf:params:oauth:grant-type:device_code，并请求 phone:read phone:control，不要使用 localhost 回调。向我显示请求码和验证链接，妥善保管令牌并轮询等待批准。如果你无法添加远程 MCP 服务器，请指导我完成连接器设置。我只会在 AgentHand 授权页面输入配对码。授权完成后，调用 phone_status 并报告任何设置问题。</string>
+    <string name="prompt_setup_tailnet">帮我通过 %1$s 上的 AgentHand 连接我的 Android 手机，使用 Streamable HTTP 和 OAuth。MCP 客户端必须位于我的 Tailnet 中。如果你直接处理 OAuth，在对方声明支持时使用 RFC 8628 设备流程。注册 urn:ietf:params:oauth:grant-type:device_code，并请求 phone:read phone:control，不要使用 localhost 回调。向我显示请求码和验证链接，妥善保管令牌并轮询等待批准。如果你无法添加远程 MCP 服务器，请指导我完成连接器设置。我只会在 AgentHand 授权页面输入配对码。授权完成后，调用 phone_status 并报告任何设置问题。</string>
     <string name="prompt_first">调用 phone_status 检查我的 Android 手机。根据我的目标，提出三个你可以用这台手机完成的有用任务，并提供一个计算器演示。等我选择后再继续。</string>
 
     <!-- Home Access & Protection Card -->
@@ -233,7 +233,7 @@
     <string name="toast_script_policy_set">脚本策略：%1$s</string>
     <string name="toast_script_temp_ended">临时完全允许已结束。</string>
     <string name="toast_script_deleted">已删除 %1$s。</string>
-    <string name="toast_script_unreachable">无法连接 DroidPod 服务器。请重试。</string>
+    <string name="toast_script_unreachable">无法连接 AgentHand 服务器。请重试。</string>
     <string name="toast_script_changed">脚本在显示后已被更改。请重新打开并先阅读新代码。</string>
 
     <!-- Settings: System Checks -->
@@ -241,12 +241,12 @@
     <string name="checks_summary_show">已完成 %1$d/5 · 展开</string>
     <string name="checks_summary_hide">已完成 %1$d/5 · 收起</string>
     <string name="checks_notifications_desc">保持服务器状态通知可见。</string>
-    <string name="checks_accessibility_desc">开启「DroidPod 无障碍」以读取和操作屏幕。</string>
-    <string name="checks_notification_access_desc">开启「DroidPod 通知」以读取和回复通知。</string>
+    <string name="checks_accessibility_desc">开启「AgentHand 无障碍」以读取和操作屏幕。</string>
+    <string name="checks_notification_access_desc">开启「AgentHand 通知」以读取和回复通知。</string>
     <string name="checks_battery_desc">允许不受限制的后台运行。</string>
     <string name="action_allow">允许</string>
     <string name="action_open_settings">打开设置</string>
-    <string name="settings_footer">DroidPod v%1$s · OAuth 2.0（PKCE S256）· 独立 tsnet</string>
+    <string name="settings_footer">AgentHand v%1$s · OAuth 2.0（PKCE S256）· 独立 tsnet</string>
 
     <!-- Dialogs -->
     <string name="action_cancel">取消</string>
@@ -259,7 +259,7 @@
     <string name="dialog_reset_tailscale_title">重置 Tailscale 节点？</string>
     <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限、已配对客户端、已保存的脚本和最近活动将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
     <string name="dialog_incoming_title">应用 Tailscale 设置？</string>
-    <string name="dialog_incoming_intro">应用外部的来源（adb 或这台手机上的其他应用）请求更改 DroidPod 的 Tailscale 设置：</string>
+    <string name="dialog_incoming_intro">应用外部的来源（adb 或这台手机上的其他应用）请求更改 AgentHand 的 Tailscale 设置：</string>
     <string name="dialog_incoming_hostname">• 主机名：%1$s</string>
     <string name="dialog_incoming_authkey">• 一个 Tailscale 授权密钥。这台手机将加入该密钥所属的 Tailnet。</string>
     <string name="dialog_incoming_footer">仅当这是你本人发起的操作时才应用。服务器将重启。</string>
@@ -296,10 +296,10 @@
     <string name="toast_ignored_bad_authkey">已忽略不是 Tailscale 授权密钥的设置数据。</string>
 
     <!-- Foreground Service, Channels & Runtime Status -->
-    <string name="channel_alerts_name">DroidPod 提醒</string>
+    <string name="channel_alerts_name">AgentHand 提醒</string>
     <string name="channel_alerts_desc">连接、电池限制和 Tailscale 密钥过期警告</string>
     <string name="status_starting">正在启动…</string>
-    <string name="status_standalone_starting">DroidPod 独立模式正在启动…</string>
+    <string name="status_standalone_starting">AgentHand 独立模式正在启动…</string>
     <string name="status_paused">已暂停。在你继续之前，远程访问已关闭。</string>
     <string name="status_switching_tailnet">正在切换到仅 Tailnet…</string>
     <string name="status_switching_funnel">正在切换到 Public Funnel…</string>
@@ -317,30 +317,30 @@
     <string name="status_cert_retrying">证书请求失败，正在重试：%1$s</string>
     <string name="status_serving_funnel">正在通过 Tailscale Funnel 提供 MCP 服务。</string>
     <string name="status_serving_tailnet">仅在你的 Tailnet 上提供 MCP 服务。</string>
-    <string name="status_ts_needs_login">需要登录 Tailscale。打开 DroidPod 以重新连接。</string>
+    <string name="status_ts_needs_login">需要登录 Tailscale。打开 AgentHand 以重新连接。</string>
     <string name="status_ts_key_expired">Tailscale 密钥已过期。请重新登录以重新连接。</string>
     <string name="status_ts_login_required">需要登录 Tailscale。</string>
     <string name="status_ts_reconnecting">Tailscale 连接已中断，正在重新连接…</string>
     <string name="status_ts_sign_in_bring_online">登录 Tailscale 以使这台手机上线。</string>
     <string name="status_ts_start_error_ipv6">分配 IPv6 地址时 Tailscale 登录失败。</string>
     <string name="status_ts_start_error_timeout">Tailscale 登录超时，正在重试…</string>
-    <string name="status_ts_start_error">Tailscale 无法启动，请打开 DroidPod 进行恢复。</string>
-    <string name="notice_bg_kill_low_memory">Android 因内存不足停止了 DroidPod。请将电池使用设置为「不受限制」。</string>
-    <string name="notice_bg_kill_generic">Android 此前在后台停止了 DroidPod。请检查电池和自启动设置。</string>
+    <string name="status_ts_start_error">Tailscale 无法启动，请打开 AgentHand 进行恢复。</string>
+    <string name="notice_bg_kill_low_memory">Android 因内存不足停止了 AgentHand。请将电池使用设置为「不受限制」。</string>
+    <string name="notice_bg_kill_generic">Android 此前在后台停止了 AgentHand。请检查电池和自启动设置。</string>
 
     <!-- Heads-up Alert Notifications -->
     <string name="alert_key_expired_title">Tailscale 密钥已过期</string>
     <string name="alert_key_expired_body">请重新登录，并在 Tailscale 管理控制台中禁用密钥过期。</string>
     <string name="alert_needs_login_title">需要登录 Tailscale</string>
-    <string name="alert_needs_login_body">打开 DroidPod，将这台手机重新连接到你的 Tailnet。</string>
+    <string name="alert_needs_login_body">打开 AgentHand，将这台手机重新连接到你的 Tailnet。</string>
     <string name="alert_battery_title">电池优化已开启</string>
-    <string name="alert_battery_body">将 DroidPod 的电池使用设置为「不受限制」，以免 Android 停止它。</string>
+    <string name="alert_battery_body">将 AgentHand 的电池使用设置为「不受限制」，以免 Android 停止它。</string>
     <string name="alert_key_expiring_title">Tailscale 密钥即将过期</string>
     <string name="alert_key_expiring_24h">将在 24 小时内过期。请在 Tailscale 管理控制台中禁用密钥过期。</string>
     <plurals name="alert_key_expiring_days">
         <item quantity="other">将在 %1$d 天后过期。请在 Tailscale 管理控制台中禁用密钥过期。</item>
     </plurals>
-    <string name="alert_bg_kill_title">DroidPod 已被 Android 停止</string>
+    <string name="alert_bg_kill_title">AgentHand 已被 Android 停止</string>
     <string name="keep_screen_on_title">操控时保持屏幕常亮</string>
     <string name="keep_screen_on_detail">每次操控操作后保持已解锁的屏幕常亮最长 30 秒。读取操作不会延长。暂停会立即释放。</string>
 
@@ -384,8 +384,8 @@
     <string name="activity_event_owner_signed_in">浏览器已登录以批准脚本</string>
     <string name="activity_event_client_revoked">已撤销客户端访问权限</string>
     <string name="activity_event_all_revoked">已撤销全部访问权限</string>
-    <string name="activity_event_paused">DroidPod 已暂停</string>
-    <string name="activity_event_resumed">DroidPod 已恢复</string>
+    <string name="activity_event_paused">AgentHand 已暂停</string>
+    <string name="activity_event_resumed">AgentHand 已恢复</string>
     <string name="activity_event_script_approved">脚本已批准</string>
     <string name="activity_event_script_denied">脚本请求已拒绝</string>
     <string name="activity_event_script_withdrawn">脚本批准已撤回</string>

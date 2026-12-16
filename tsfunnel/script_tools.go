@@ -31,7 +31,7 @@ func init() {
 	errorHints["output_too_large"] = "Return less data from the script, or split it into several runs."
 }
 
-const scriptsOffHint = "Nothing ran, and no approval can be requested while scripting is off. Only the user can change the script policy in the DroidPod app. Do not retry until they say they did."
+const scriptsOffHint = "Nothing ran, and no approval can be requested while scripting is off. Only the user can change the script policy in the AgentHand app. Do not retry until they say they did."
 
 // scriptsOffResult answers any run, save or delete while the policy is off.
 // Off is strict: no approval is filed, and an earlier one-time approval does
@@ -43,7 +43,7 @@ func (a *App) scriptsOffResult(id any) map[string]any {
 		"error":               "scripting is switched off on this phone",
 		"current_policy":      scriptPolicyOff,
 		"effective_policy":    scriptPolicyOff,
-		"required_permission": "the user changing the script policy from off in the DroidPod app",
+		"required_permission": "the user changing the script policy from off in the AgentHand app",
 		"hint":                scriptsOffHint,
 	})
 }
@@ -124,7 +124,7 @@ func (a *App) blockedScript(id any, code, msg, required string, req approvalRequ
 		m["temp_policy_until"] = pol.TempPolicyUntil
 	}
 	if req.ClientID == "" {
-		m["hint"] = "Nothing ran. Ask the user to change the script policy in the DroidPod app."
+		m["hint"] = "Nothing ran. Ask the user to change the script policy in the AgentHand app."
 		return scriptToolResult(id, m)
 	}
 	if pol.EffectivePolicy == scriptPolicyOff {

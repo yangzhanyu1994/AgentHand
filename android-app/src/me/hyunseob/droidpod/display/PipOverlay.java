@@ -42,7 +42,7 @@ public final class PipOverlay {
     public static final String WINDOW_TITLE = "DroidPodPipOverlay";
 
     public static final class Labels {
-        public String pillText = "DroidPod";
+        public String pillText = "AgentHand";
         public String takeover = "Take over";
         public String handBack = "Hand back";
         public String back = "Back";

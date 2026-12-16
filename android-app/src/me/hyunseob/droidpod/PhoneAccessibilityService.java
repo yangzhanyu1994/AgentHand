@@ -398,7 +398,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private void recheckScreen() throws BridgeException {
         if (Prefs.isPaused(this)) {
-            throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+            throw BridgeException.guarded("paused", "AgentHand is paused on the phone.");
         }
         guardScreen(true);
     }
@@ -944,7 +944,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         for (AccessibilityWindowInfo w : ws) {
             if (BridgeService.PACKAGE.equals(windowPackage(w))) {
                 throw BridgeException.guarded("protected_ui",
-                        "DroidPod's own screen cannot be operated or captured remotely.");
+                        "AgentHand's own screen cannot be operated or captured remotely.");
             }
         }
     }
@@ -2509,7 +2509,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private void guardEditor(ImeEditor e) throws BridgeException {
         if (BridgeService.PACKAGE.equals(e.pkg)) {
-            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
+            throw BridgeException.guarded("protected_ui", "AgentHand cannot be operated remotely.");
         }
         if (Prefs.sensitiveGuardEnabled(this) && SensitiveApps.isSensitive(e.pkg)) {
             throw BridgeException.blockedApp(e.pkg);
@@ -2748,7 +2748,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean imeBefore = imeBounds(windowsSafe()) != null;
         if (isProtectedNode(target)) throw BridgeException.blockedApp(str(target.getPackageName()));
         if (BridgeService.PACKAGE.equals(str(target.getPackageName()))) {
-            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
+            throw BridgeException.guarded("protected_ui", "AgentHand cannot be operated remotely.");
         }
         JSONObject out = new JSONObject();
         long at = now();
@@ -3903,7 +3903,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if ("paused".equals(stoppedBy)) {
             // Nothing read leaves the phone once it is paused.
             out.put("error_code", "paused");
-            out.put("error", "DroidPod was paused on the phone while the list was being read.");
+            out.put("error", "AgentHand was paused on the phone while the list was being read.");
             out.put("items", new JSONArray());
             out.put("count", 0);
             return out;

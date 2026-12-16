@@ -131,7 +131,7 @@ func TestConsentPageLocalizedKorean(t *testing.T) {
 		t.Errorf("Vary = %q, want Accept-Language", got)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`<html lang="ko">`, "DroidPod에 연결", "승인하고 연결", "<strong>Test Agent</strong>"} {
+	for _, want := range []string{`<html lang="ko">`, "AgentHand에 연결", "승인하고 연결", "<strong>Test Agent</strong>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in localized consent page", want)
 		}

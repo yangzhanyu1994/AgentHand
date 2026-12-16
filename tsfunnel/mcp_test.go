@@ -614,8 +614,8 @@ func TestServerVersion(t *testing.T) {
 	app := newApp(t.TempDir(), "http://127.0.0.1:1/rpc", "secret")
 	resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"})
 	info := resp["result"].(map[string]any)["serverInfo"].(map[string]any)
-	if info["name"] != "droidpod" || info["version"] != serverVersion {
-		t.Errorf("serverInfo = %v, want droidpod %s", info, serverVersion)
+	if info["name"] != "agenthand" || info["version"] != serverVersion {
+		t.Errorf("serverInfo = %v, want agenthand %s", info, serverVersion)
 	}
 
 	manifest, err := os.ReadFile(filepath.Join("..", "android-app", "AndroidManifest.xml"))

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Services -->
-    <string name="service_accessibility_label">DroidPod 접근성</string>
-    <string name="service_notifications_label">DroidPod 알림</string>
+    <string name="service_accessibility_label">AgentHand 접근성</string>
+    <string name="service_notifications_label">AgentHand 알림</string>
 
     <!-- Top Navigation -->
     <string name="tab_home">홈</string>
@@ -27,11 +27,11 @@
     <string name="setup_step_notifications_action">알림 허용</string>
 
     <string name="setup_step_accessibility_title">접근성 서비스</string>
-    <string name="setup_step_accessibility_desc">연결된 에이전트가 화면을 읽고 탭할 수 있도록 합니다. DroidPod 접근성을 켜세요.</string>
+    <string name="setup_step_accessibility_desc">연결된 에이전트가 화면을 읽고 탭할 수 있도록 합니다. AgentHand 접근성을 켜세요.</string>
     <string name="setup_step_accessibility_action">접근성 설정 열기</string>
 
     <string name="setup_step_notification_access_title">알림 접근</string>
-    <string name="setup_step_notification_access_desc">에이전트가 수신 알림을 읽고 인라인 답장을 보낼 수 있도록 합니다. DroidPod 알림을 켜세요.</string>
+    <string name="setup_step_notification_access_desc">에이전트가 수신 알림을 읽고 인라인 답장을 보낼 수 있도록 합니다. AgentHand 알림을 켜세요.</string>
     <string name="setup_step_notification_access_action">알림 접근 설정 열기</string>
 
     <string name="setup_step_battery_title">배터리 최적화</string>
@@ -137,8 +137,8 @@
     <string name="action_copy_first_prompt">첫 프롬프트 복사</string>
     <string name="action_copy_setup_prompt">설정 프롬프트 복사</string>
     <string name="clipboard_agent_prompt">에이전트 프롬프트</string>
-    <string name="prompt_setup_funnel">Streamable HTTP와 OAuth를 사용해 %1$s의 DroidPod로 내 Android 폰을 연결해 줘. OAuth를 직접 처리한다면 RFC 8628 Device Flow가 지원될 때 이를 사용해 줘. urn:ietf:params:oauth:grant-type:device_code로 등록하고 localhost 콜백 없이 phone:read phone:control 권한을 요청해 줘. 요청 코드와 인증 링크를 보여주고 토큰은 비공개로 유지하면서 승인을 폴링해 줘. 원격 MCP 서버를 직접 추가할 수 없다면 커넥터 설정 방법을 안내해 줘. 페어링 코드는 DroidPod 승인 페이지에만 직접 입력할게. 인증이 끝나면 phone_status를 호출해서 설정 문제를 알려줘.</string>
-    <string name="prompt_setup_tailnet">Streamable HTTP와 OAuth를 사용해 %1$s의 DroidPod로 내 Android 폰을 연결해 줘. MCP 클라이언트는 내 tailnet 안에 있어야 해. OAuth를 직접 처리한다면 RFC 8628 Device Flow가 지원될 때 이를 사용해 줘. urn:ietf:params:oauth:grant-type:device_code로 등록하고 localhost 콜백 없이 phone:read phone:control 권한을 요청해 줘. 요청 코드와 인증 링크를 보여주고 토큰은 비공개로 유지하면서 승인을 폴링해 줘. 원격 MCP 서버를 직접 추가할 수 없다면 커넥터 설정 방법을 안내해 줘. 페어링 코드는 DroidPod 승인 페이지에만 직접 입력할게. 인증이 끝나면 phone_status를 호출해서 설정 문제를 알려줘.</string>
+    <string name="prompt_setup_funnel">Streamable HTTP와 OAuth를 사용해 %1$s의 AgentHand로 내 Android 폰을 연결해 줘. OAuth를 직접 처리한다면 RFC 8628 Device Flow가 지원될 때 이를 사용해 줘. urn:ietf:params:oauth:grant-type:device_code로 등록하고 localhost 콜백 없이 phone:read phone:control 권한을 요청해 줘. 요청 코드와 인증 링크를 보여주고 토큰은 비공개로 유지하면서 승인을 폴링해 줘. 원격 MCP 서버를 직접 추가할 수 없다면 커넥터 설정 방법을 안내해 줘. 페어링 코드는 AgentHand 승인 페이지에만 직접 입력할게. 인증이 끝나면 phone_status를 호출해서 설정 문제를 알려줘.</string>
+    <string name="prompt_setup_tailnet">Streamable HTTP와 OAuth를 사용해 %1$s의 AgentHand로 내 Android 폰을 연결해 줘. MCP 클라이언트는 내 tailnet 안에 있어야 해. OAuth를 직접 처리한다면 RFC 8628 Device Flow가 지원될 때 이를 사용해 줘. urn:ietf:params:oauth:grant-type:device_code로 등록하고 localhost 콜백 없이 phone:read phone:control 권한을 요청해 줘. 요청 코드와 인증 링크를 보여주고 토큰은 비공개로 유지하면서 승인을 폴링해 줘. 원격 MCP 서버를 직접 추가할 수 없다면 커넥터 설정 방법을 안내해 줘. 페어링 코드는 AgentHand 승인 페이지에만 직접 입력할게. 인증이 끝나면 phone_status를 호출해서 설정 문제를 알려줘.</string>
     <string name="prompt_first">phone_status를 호출해서 내 Android 폰 상태를 확인해 줘. 내 목표에 맞춰 이 폰으로 할 수 있는 유용한 작업 3가지를 제안하고, 계산기 데모도 권해 줘. 내가 고를 때까지 기다려 줘.</string>
 
     <!-- Home Access & Protection Card -->
@@ -232,7 +232,7 @@
     <string name="toast_script_policy_set">스크립트 정책: %1$s</string>
     <string name="toast_script_temp_ended">임시 전체 허용을 종료했습니다.</string>
     <string name="toast_script_deleted">%1$s 스크립트를 삭제했습니다.</string>
-    <string name="toast_script_unreachable">DroidPod 서버에 연결할 수 없습니다. 다시 시도하세요.</string>
+    <string name="toast_script_unreachable">AgentHand 서버에 연결할 수 없습니다. 다시 시도하세요.</string>
     <string name="toast_script_changed">스크립트가 표시된 뒤에 바뀌었습니다. 다시 열어 새 코드를 먼저 확인하세요.</string>
 
     <!-- Settings: System Checks -->
@@ -240,12 +240,12 @@
     <string name="checks_summary_show">%1$d/5 완료 · 보기</string>
     <string name="checks_summary_hide">%1$d/5 완료 · 숨기기</string>
     <string name="checks_notifications_desc">서버 상태 알림을 계속 표시합니다.</string>
-    <string name="checks_accessibility_desc">화면을 읽고 조작하려면 DroidPod 접근성을 켜세요.</string>
-    <string name="checks_notification_access_desc">알림을 읽고 답장하려면 DroidPod 알림을 켜세요.</string>
+    <string name="checks_accessibility_desc">화면을 읽고 조작하려면 AgentHand 접근성을 켜세요.</string>
+    <string name="checks_notification_access_desc">알림을 읽고 답장하려면 AgentHand 알림을 켜세요.</string>
     <string name="checks_battery_desc">제한 없는 백그라운드 실행을 허용합니다.</string>
     <string name="action_allow">허용</string>
     <string name="action_open_settings">설정 열기</string>
-    <string name="settings_footer">DroidPod v%1$s · OAuth 2.0 (PKCE S256) · 독립 실행형 tsnet</string>
+    <string name="settings_footer">AgentHand v%1$s · OAuth 2.0 (PKCE S256) · 독립 실행형 tsnet</string>
 
     <!-- Dialogs -->
     <string name="action_cancel">취소</string>
@@ -258,7 +258,7 @@
     <string name="dialog_reset_tailscale_title">Tailscale 노드를 초기화할까요?</string>
     <string name="dialog_reset_tailscale_message">로컬 Tailscale 로그인 상태, 저장된 인증 키, 인증서 캐시를 지운 뒤 새로 로그인할 수 있도록 Tailscale을 재시작합니다.\n\nAndroid 권한, 페어링된 클라이언트, 저장된 스크립트, 최근 활동은 유지됩니다(기존 연결을 끊으려면 모두 해제를 사용하세요). Tailscale 관리 콘솔에 이 기기가 이미 남아 있다면 먼저 삭제하지 않으면 호스트명이 바뀔 수 있습니다(예: droidpod-1).</string>
     <string name="dialog_incoming_title">Tailscale 설정을 적용할까요?</string>
-    <string name="dialog_incoming_intro">앱 외부(adb 또는 이 기기의 다른 앱)에서 DroidPod의 Tailscale 설정 변경을 요청했습니다:</string>
+    <string name="dialog_incoming_intro">앱 외부(adb 또는 이 기기의 다른 앱)에서 AgentHand의 Tailscale 설정 변경을 요청했습니다:</string>
     <string name="dialog_incoming_hostname">• 호스트명: %1$s</string>
     <string name="dialog_incoming_authkey">• Tailscale 인증 키. 이 기기가 해당 키의 tailnet에 참여합니다.</string>
     <string name="dialog_incoming_footer">직접 시작한 요청일 때만 적용하세요. 서버가 재시작됩니다.</string>
@@ -295,10 +295,10 @@
     <string name="toast_ignored_bad_authkey">Tailscale 인증 키 형식이 아닌 설정 데이터를 무시했습니다.</string>
 
     <!-- Foreground Service, Channels & Runtime Status -->
-    <string name="channel_alerts_name">DroidPod 경고</string>
+    <string name="channel_alerts_name">AgentHand 경고</string>
     <string name="channel_alerts_desc">연결 상태, 배터리 제한, Tailscale 키 만료 경고</string>
     <string name="status_starting">시작 중…</string>
-    <string name="status_standalone_starting">DroidPod 시작 중...</string>
+    <string name="status_standalone_starting">AgentHand 시작 중...</string>
     <string name="status_paused">일시정지됨. 재개할 때까지 원격 접근이 꺼집니다.</string>
     <string name="status_switching_tailnet">Tailnet 전용으로 전환 중…</string>
     <string name="status_switching_funnel">Public Funnel로 전환 중…</string>
@@ -316,30 +316,30 @@
     <string name="status_cert_retrying">인증서 요청 실패, 재시도 중: %1$s</string>
     <string name="status_serving_funnel">Tailscale Funnel로 MCP를 서비스하고 있습니다.</string>
     <string name="status_serving_tailnet">Tailnet 전용으로 MCP를 서비스하고 있습니다.</string>
-    <string name="status_ts_needs_login">Tailscale 로그인이 필요합니다. 다시 연결하려면 DroidPod를 여세요.</string>
+    <string name="status_ts_needs_login">Tailscale 로그인이 필요합니다. 다시 연결하려면 AgentHand를 여세요.</string>
     <string name="status_ts_key_expired">Tailscale 키가 만료되었습니다. 다시 연결하려면 로그인하세요.</string>
     <string name="status_ts_login_required">Tailscale 로그인이 필요합니다.</string>
     <string name="status_ts_reconnecting">Tailscale 연결이 끊겼습니다. 재연결 중…</string>
     <string name="status_ts_sign_in_bring_online">이 기기를 온라인으로 연결하려면 Tailscale에 로그인하세요.</string>
     <string name="status_ts_start_error_ipv6">IPv6 주소 할당 중 Tailscale 로그인이 실패했습니다.</string>
     <string name="status_ts_start_error_timeout">Tailscale 로그인 시간이 초과되었습니다. 재시도 중…</string>
-    <string name="status_ts_start_error">Tailscale을 시작하지 못했습니다. 복구하려면 DroidPod를 여세요.</string>
-    <string name="notice_bg_kill_low_memory">메모리 부족으로 Android가 DroidPod를 중지했습니다. 배터리 사용을 제한 없음으로 유지하세요.</string>
-    <string name="notice_bg_kill_generic">이전에 Android가 백그라운드에서 DroidPod를 중지했습니다. 배터리 및 자동 시작 설정을 확인하세요.</string>
+    <string name="status_ts_start_error">Tailscale을 시작하지 못했습니다. 복구하려면 AgentHand를 여세요.</string>
+    <string name="notice_bg_kill_low_memory">메모리 부족으로 Android가 AgentHand를 중지했습니다. 배터리 사용을 제한 없음으로 유지하세요.</string>
+    <string name="notice_bg_kill_generic">이전에 Android가 백그라운드에서 AgentHand를 중지했습니다. 배터리 및 자동 시작 설정을 확인하세요.</string>
 
     <!-- Heads-up Alert Notifications -->
     <string name="alert_key_expired_title">Tailscale 키 만료됨</string>
     <string name="alert_key_expired_body">다시 로그인하고 Tailscale 관리 콘솔에서 키 만료를 해제하세요.</string>
     <string name="alert_needs_login_title">Tailscale 로그인 필요</string>
-    <string name="alert_needs_login_body">이 기기를 tailnet에 다시 연결하려면 DroidPod를 여세요.</string>
+    <string name="alert_needs_login_body">이 기기를 tailnet에 다시 연결하려면 AgentHand를 여세요.</string>
     <string name="alert_battery_title">배터리 최적화가 켜져 있음</string>
-    <string name="alert_battery_body">Android가 중지하지 않도록 DroidPod 배터리 사용을 제한 없음으로 설정하세요.</string>
+    <string name="alert_battery_body">Android가 중지하지 않도록 AgentHand 배터리 사용을 제한 없음으로 설정하세요.</string>
     <string name="alert_key_expiring_title">Tailscale 키 곧 만료</string>
     <string name="alert_key_expiring_24h">24시간 내에 만료됩니다. Tailscale 관리 콘솔에서 키 만료를 해제하세요.</string>
     <plurals name="alert_key_expiring_days">
         <item quantity="other">%1$d일 후 만료됩니다. Tailscale 관리 콘솔에서 키 만료를 해제하세요.</item>
     </plurals>
-    <string name="alert_bg_kill_title">Android가 DroidPod를 중지했습니다</string>
+    <string name="alert_bg_kill_title">Android가 AgentHand를 중지했습니다</string>
 
     <!-- Recent Activity -->
     <string name="activity_title">최근 활동</string>
@@ -381,8 +381,8 @@
     <string name="activity_event_owner_signed_in">스크립트 승인용 브라우저 로그인</string>
     <string name="activity_event_client_revoked">클라이언트 연결 해제</string>
     <string name="activity_event_all_revoked">모든 연결 해제</string>
-    <string name="activity_event_paused">DroidPod 일시정지</string>
-    <string name="activity_event_resumed">DroidPod 재개</string>
+    <string name="activity_event_paused">AgentHand 일시정지</string>
+    <string name="activity_event_resumed">AgentHand 재개</string>
     <string name="activity_event_script_approved">스크립트 승인</string>
     <string name="activity_event_script_denied">스크립트 요청 거절</string>
     <string name="activity_event_script_withdrawn">스크립트 승인 취소</string>
@@ -401,7 +401,7 @@
     <string name="dialog_clear_activity_message">이 폰에 저장된 기록을 모두 삭제합니다. 되돌릴 수 없습니다. 연결된 클라이언트에는 영향이 없습니다.</string>
     <string name="toast_activity_cleared">최근 활동을 지웠습니다.</string>
     <string name="toast_activity_clear_failed">최근 활동을 지우지 못했습니다. 다시 시도하세요.</string>
-    <string name="pip_pill_label">DroidPod</string>
+    <string name="pip_pill_label">AgentHand</string>
     <string name="pip_takeover">직접 조작</string>
     <string name="pip_hand_back">반납</string>
     <string name="pip_back">뒤로</string>

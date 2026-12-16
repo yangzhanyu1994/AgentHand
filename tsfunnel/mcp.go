@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "0.7.13"
+const serverVersion = "1.0.0"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -154,7 +154,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			"result": map[string]any{
 				"protocolVersion": proto,
 				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-				"serverInfo":      map[string]any{"name": "droidpod", "version": serverVersion},
+				"serverInfo":      map[string]any{"name": "agenthand", "version": serverVersion},
 				"instructions":    mcpInstructions,
 			},
 		}

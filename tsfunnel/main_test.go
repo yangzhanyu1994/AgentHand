@@ -837,7 +837,7 @@ func TestConsentPagesAreEnglish(t *testing.T) {
 		"badRedirect":   "did not register",
 		"unavailable":   "did not provide its pairing code",
 		"locked":        "Too many incorrect codes",
-		"paused":        "DroidPod is currently paused on the phone.",
+		"paused":        "AgentHand is currently paused on the phone.",
 		"noChallenge":   "did not send a PKCE code challenge",
 		"plainMethod":   "unsupported PKCE method",
 		"badChallenge":  "not a valid S256 value",

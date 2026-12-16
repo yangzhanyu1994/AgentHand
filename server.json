@@ -1,19 +1,19 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.HyunSeob/droidpod",
-  "title": "DroidPod",
-  "description": "Turn a spare Android phone into a remote MCP server. Read screens, operate apps, reply to alerts.",
-  "version": "0.7.13",
-  "websiteUrl": "https://hyunseob.github.io/droidpod/",
+  "title": "AgentHand",
+  "description": "Turn an Android phone into a remote MCP server with background virtual display, lock-screen wake, batch execution, and notification control.",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/yangzhanyu1994/droidpod-",
   "icons": [
     {
-      "src": "https://hyunseob.github.io/droidpod/assets/droidpod-icon.png",
+      "src": "https://raw.githubusercontent.com/yangzhanyu1994/droidpod-/main/docs/assets/agenthand-icon.png",
       "mimeType": "image/png",
       "sizes": ["512x512"]
     }
   ],
   "repository": {
-    "url": "https://github.com/HyunSeob/droidpod",
+    "url": "https://github.com/yangzhanyu1994/droidpod-",
     "source": "github",
     "id": "1490733056"
   },
@@ -23,7 +23,7 @@
       "url": "https://{hostname}.{tailnet}.ts.net/mcp",
       "variables": {
         "hostname": {
-          "description": "Tailscale device hostname shown in the DroidPod Android app",
+          "description": "Tailscale device hostname shown in the AgentHand Android app",
           "format": "string",
           "isRequired": true,
           "placeholder": "droidpod"

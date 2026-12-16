@@ -1,7 +1,7 @@
 package main
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
-const mcpInstructions = "DroidPod drives a real Android phone. " +
+const mcpInstructions = "AgentHand drives a real Android phone. " +
 	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
 	"Screens come as a compact tree, `[node_id] Class \"text\" #res_id flags [l,t,r,b]`, or an incremental `screen_diff` where unchanged nodes keep their `node_id` (pass `full:true` or call `phone_get_tree` for the full tree; stale IDs fail with `stale_node`). " +
 	"Input tools return the settled screen (`return_tree:false` skips it). " +

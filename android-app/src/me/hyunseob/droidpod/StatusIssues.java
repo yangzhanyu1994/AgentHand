@@ -33,19 +33,19 @@ final class StatusIssues {
         List<Issue> issues = new ArrayList<>();
         if (!accessibilityEnabled) {
             issues.add(new Issue("accessibility_disabled",
-                    "Enable DroidPod under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."));
+                    "Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."));
         }
         if (!notifListenerEnabled) {
             issues.add(new Issue("notification_listener_disabled",
-                    "Enable Notification access for DroidPod under Settings > Notifications > Notification access."));
+                    "Enable Notification access for AgentHand under Settings > Notifications > Notification access."));
         }
         if (!batteryOptIgnored) {
             issues.add(new Issue("battery_optimization_active",
-                    "Set DroidPod battery usage to Unrestricted under Settings > Apps > DroidPod > Battery so Android does not stop it in the background."));
+                    "Set AgentHand battery usage to Unrestricted under Settings > Apps > AgentHand > Battery so Android does not stop it in the background."));
         }
         if (st.tsKeyExpired) {
             issues.add(new Issue("tailscale_key_expired",
-                    "The Tailscale node key expired. Open DroidPod to sign in again and disable key expiry in the Tailscale admin console."));
+                    "The Tailscale node key expired. Open AgentHand to sign in again and disable key expiry in the Tailscale admin console."));
         } else if (st.tsKeyExpiringSoon && st.tsKeyExpiryAt > 0L) {
             int days = Alerts.daysUntilKeyExpiry(st.tsKeyExpiryAt, nowSeconds);
             issues.add(new Issue("tailscale_key_expiring_soon",
@@ -56,11 +56,11 @@ final class StatusIssues {
         }
         if (!postNotifsGranted) {
             issues.add(new Issue("post_notifications_denied",
-                    "Allow notifications for DroidPod under Settings > Apps > DroidPod > Notifications so the foreground service status stays visible."));
+                    "Allow notifications for AgentHand under Settings > Apps > AgentHand > Notifications so the foreground service status stays visible."));
         }
         if (!st.setupError.isEmpty()) {
             issues.add(new Issue("tailscale_setup_incomplete",
-                    "Finish Tailscale setup in the DroidPod app: " + st.setupError));
+                    "Finish Tailscale setup in the AgentHand app: " + st.setupError));
         }
         return issues;
     }

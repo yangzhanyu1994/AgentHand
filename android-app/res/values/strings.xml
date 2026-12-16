@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Services -->
-    <string name="app_name" translatable="false">DroidPod</string>
-    <string name="service_accessibility_label">DroidPod Accessibility</string>
-    <string name="service_notifications_label">DroidPod Notifications</string>
+    <string name="app_name" translatable="false">AgentHand</string>
+    <string name="service_accessibility_label">AgentHand Accessibility</string>
+    <string name="service_notifications_label">AgentHand Notifications</string>
 
     <!-- Top Navigation -->
     <string name="tab_home">Home</string>
@@ -28,11 +28,11 @@
     <string name="setup_step_notifications_action">Allow Notifications</string>
 
     <string name="setup_step_accessibility_title">Accessibility service</string>
-    <string name="setup_step_accessibility_desc">Lets connected agents read the screen and perform taps. Turn on DroidPod Accessibility.</string>
+    <string name="setup_step_accessibility_desc">Lets connected agents read the screen and perform taps. Turn on AgentHand Accessibility.</string>
     <string name="setup_step_accessibility_action">Open Accessibility Settings</string>
 
     <string name="setup_step_notification_access_title">Notification access</string>
-    <string name="setup_step_notification_access_desc">Lets agents read incoming notifications and send inline replies. Turn on DroidPod Notifications.</string>
+    <string name="setup_step_notification_access_desc">Lets agents read incoming notifications and send inline replies. Turn on AgentHand Notifications.</string>
     <string name="setup_step_notification_access_action">Open Notification Access</string>
 
     <string name="setup_step_battery_title">Battery optimization</string>
@@ -142,8 +142,8 @@
     <string name="action_copy_setup_prompt">Copy setup prompt</string>
     <string name="clipboard_agent_prompt">Agent prompt</string>
     <!-- Keep MCP tool names and OAuth protocol identifiers (RFC 8628, phone:read, phone:control, phone_status) untranslated. -->
-    <string name="prompt_setup_funnel">Help me connect my Android phone via DroidPod at %1$s using Streamable HTTP and OAuth. If you handle OAuth directly, use RFC 8628 Device Flow when advertised. Register for urn:ietf:params:oauth:grant-type:device_code and request phone:read phone:control without a localhost callback. Show me the request code and verification link, keep tokens private and poll for approval. If you cannot add a remote MCP server, guide me through connector settings. I will enter the pairing code only on the DroidPod consent page. Once authorized, call phone_status and report any setup issues.</string>
-    <string name="prompt_setup_tailnet">Help me connect my Android phone via DroidPod at %1$s using Streamable HTTP and OAuth. The MCP client must be on my tailnet. If you handle OAuth directly, use RFC 8628 Device Flow when advertised. Register for urn:ietf:params:oauth:grant-type:device_code and request phone:read phone:control without a localhost callback. Show me the request code and verification link, keep tokens private and poll for approval. If you cannot add a remote MCP server, guide me through connector settings. I will enter the pairing code only on the DroidPod consent page. Once authorized, call phone_status and report any setup issues.</string>
+    <string name="prompt_setup_funnel">Help me connect my Android phone via AgentHand at %1$s using Streamable HTTP and OAuth. If you handle OAuth directly, use RFC 8628 Device Flow when advertised. Register for urn:ietf:params:oauth:grant-type:device_code and request phone:read phone:control without a localhost callback. Show me the request code and verification link, keep tokens private and poll for approval. If you cannot add a remote MCP server, guide me through connector settings. I will enter the pairing code only on the AgentHand consent page. Once authorized, call phone_status and report any setup issues.</string>
+    <string name="prompt_setup_tailnet">Help me connect my Android phone via AgentHand at %1$s using Streamable HTTP and OAuth. The MCP client must be on my tailnet. If you handle OAuth directly, use RFC 8628 Device Flow when advertised. Register for urn:ietf:params:oauth:grant-type:device_code and request phone:read phone:control without a localhost callback. Show me the request code and verification link, keep tokens private and poll for approval. If you cannot add a remote MCP server, guide me through connector settings. I will enter the pairing code only on the AgentHand consent page. Once authorized, call phone_status and report any setup issues.</string>
     <string name="prompt_first">Call phone_status to check my Android phone. Based on my goals, suggest three useful tasks you can do with it. Offer a Calculator demo. Wait for me to choose.</string>
 
     <!-- Home Access & Protection Card -->
@@ -241,7 +241,7 @@
     <string name="toast_script_policy_set">Script policy: %1$s</string>
     <string name="toast_script_temp_ended">Temporary full access ended.</string>
     <string name="toast_script_deleted">Deleted %1$s.</string>
-    <string name="toast_script_unreachable">Could not reach the DroidPod server. Try again.</string>
+    <string name="toast_script_unreachable">Could not reach the AgentHand server. Try again.</string>
     <string name="toast_script_changed">The script changed since it was shown. Open it again and read the new code first.</string>
 
     <!-- Settings: System Checks -->
@@ -249,12 +249,12 @@
     <string name="checks_summary_show">%1$d/5 ready · Show</string>
     <string name="checks_summary_hide">%1$d/5 ready · Hide</string>
     <string name="checks_notifications_desc">Keeps the server status notification visible.</string>
-    <string name="checks_accessibility_desc">Turn on DroidPod Accessibility to read and operate the screen.</string>
-    <string name="checks_notification_access_desc">Turn on DroidPod Notifications to read and reply to notifications.</string>
+    <string name="checks_accessibility_desc">Turn on AgentHand Accessibility to read and operate the screen.</string>
+    <string name="checks_notification_access_desc">Turn on AgentHand Notifications to read and reply to notifications.</string>
     <string name="checks_battery_desc">Allow unrestricted background operation.</string>
     <string name="action_allow">Allow</string>
     <string name="action_open_settings">Open Settings</string>
-    <string name="settings_footer">DroidPod v%1$s · OAuth 2.0 (PKCE S256) · Standalone tsnet</string>
+    <string name="settings_footer">AgentHand v%1$s · OAuth 2.0 (PKCE S256) · Standalone tsnet</string>
 
     <!-- Dialogs -->
     <string name="action_cancel">Cancel</string>
@@ -267,7 +267,7 @@
     <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
     <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions, paired clients, saved scripts and recent activity stay saved (use Revoke All to disconnect clients). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>
-    <string name="dialog_incoming_intro">Something outside the app (adb, or another app on this phone) asked to change DroidPod\'s Tailscale settings:</string>
+    <string name="dialog_incoming_intro">Something outside the app (adb, or another app on this phone) asked to change AgentHand\'s Tailscale settings:</string>
     <string name="dialog_incoming_hostname">• Hostname: %1$s</string>
     <string name="dialog_incoming_authkey">• A Tailscale auth key. This phone will join the tailnet the key belongs to.</string>
     <string name="dialog_incoming_footer">Apply only if you started this yourself. The server restarts.</string>
@@ -305,10 +305,10 @@
     <string name="toast_ignored_bad_authkey">Ignored setup data that is not a Tailscale auth key.</string>
 
     <!-- Foreground Service, Channels & Runtime Status -->
-    <string name="channel_alerts_name">DroidPod Alerts</string>
+    <string name="channel_alerts_name">AgentHand Alerts</string>
     <string name="channel_alerts_desc">Connectivity, battery restriction, and Tailscale key expiry warnings</string>
     <string name="status_starting">Starting…</string>
-    <string name="status_standalone_starting">DroidPod standalone starting...</string>
+    <string name="status_standalone_starting">AgentHand standalone starting...</string>
     <string name="status_paused">Paused. Remote access is off until you resume.</string>
     <string name="status_switching_tailnet">Switching to Tailnet Only…</string>
     <string name="status_switching_funnel">Switching to Public Funnel…</string>
@@ -326,31 +326,31 @@
     <string name="status_cert_retrying">Certificate request failed, retrying: %1$s</string>
     <string name="status_serving_funnel">Serving MCP over Tailscale Funnel.</string>
     <string name="status_serving_tailnet">Serving MCP on your Tailnet only.</string>
-    <string name="status_ts_needs_login">Tailscale sign-in required. Open DroidPod to reconnect.</string>
+    <string name="status_ts_needs_login">Tailscale sign-in required. Open AgentHand to reconnect.</string>
     <string name="status_ts_key_expired">Tailscale key expired. Sign in again to reconnect.</string>
     <string name="status_ts_login_required">Tailscale sign-in required.</string>
     <string name="status_ts_reconnecting">Tailscale connection interrupted. Reconnecting…</string>
     <string name="status_ts_sign_in_bring_online">Sign in to Tailscale to bring this phone online.</string>
     <string name="status_ts_start_error_ipv6">Tailscale sign-in failed while assigning an IPv6 address.</string>
     <string name="status_ts_start_error_timeout">Tailscale sign-in timed out. Retrying…</string>
-    <string name="status_ts_start_error">Tailscale could not start. Open DroidPod to recover.</string>
-    <string name="notice_bg_kill_low_memory">Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.</string>
-    <string name="notice_bg_kill_generic">Android stopped DroidPod in the background earlier. Check battery and autostart settings.</string>
+    <string name="status_ts_start_error">Tailscale could not start. Open AgentHand to recover.</string>
+    <string name="notice_bg_kill_low_memory">Android stopped AgentHand due to low memory. Keep battery usage Unrestricted.</string>
+    <string name="notice_bg_kill_generic">Android stopped AgentHand in the background earlier. Check battery and autostart settings.</string>
 
     <!-- Heads-up Alert Notifications -->
     <string name="alert_key_expired_title">Tailscale key expired</string>
     <string name="alert_key_expired_body">Sign in again and disable key expiry in the Tailscale admin console.</string>
     <string name="alert_needs_login_title">Tailscale sign-in required</string>
-    <string name="alert_needs_login_body">Open DroidPod to reconnect this phone to your tailnet.</string>
+    <string name="alert_needs_login_body">Open AgentHand to reconnect this phone to your tailnet.</string>
     <string name="alert_battery_title">Battery optimization is on</string>
-    <string name="alert_battery_body">Set DroidPod battery usage to Unrestricted so Android does not stop it.</string>
+    <string name="alert_battery_body">Set AgentHand battery usage to Unrestricted so Android does not stop it.</string>
     <string name="alert_key_expiring_title">Tailscale key expires soon</string>
     <string name="alert_key_expiring_24h">Expires within 24 hours. Disable key expiry in the Tailscale admin console.</string>
     <plurals name="alert_key_expiring_days">
         <item quantity="one">Expires in %1$d day. Disable key expiry in the Tailscale admin console.</item>
         <item quantity="other">Expires in %1$d days. Disable key expiry in the Tailscale admin console.</item>
     </plurals>
-    <string name="alert_bg_kill_title">DroidPod was stopped by Android</string>
+    <string name="alert_bg_kill_title">AgentHand was stopped by Android</string>
 
     <!-- Recent Activity -->
     <string name="activity_title">Recent activity</string>
@@ -392,8 +392,8 @@
     <string name="activity_event_owner_signed_in">Browser signed in to approve scripts</string>
     <string name="activity_event_client_revoked">Client access revoked</string>
     <string name="activity_event_all_revoked">All access revoked</string>
-    <string name="activity_event_paused">DroidPod paused</string>
-    <string name="activity_event_resumed">DroidPod resumed</string>
+    <string name="activity_event_paused">AgentHand paused</string>
+    <string name="activity_event_resumed">AgentHand resumed</string>
     <string name="activity_event_script_approved">Script approved</string>
     <string name="activity_event_script_denied">Script request declined</string>
     <string name="activity_event_script_withdrawn">Script approval withdrawn</string>
@@ -412,7 +412,7 @@
     <string name="dialog_clear_activity_message">This deletes the whole record from this phone. It cannot be undone. Connected clients are not affected.</string>
     <string name="toast_activity_cleared">Recent activity cleared.</string>
     <string name="toast_activity_clear_failed">Could not clear the activity. Try again.</string>
-    <string name="pip_pill_label">DroidPod</string>
+    <string name="pip_pill_label">AgentHand</string>
     <string name="pip_takeover">Take over</string>
     <string name="pip_hand_back">Hand back</string>
     <string name="pip_back">Back</string>

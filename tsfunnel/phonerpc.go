@@ -78,7 +78,7 @@ func (a *App) callPhoneRPC(ctx context.Context, action string, params map[string
 func linkPhoneError(le *linkError) *phoneError {
 	switch {
 	case errors.Is(le, errLinkNotConfigured), errors.Is(le, errLinkUnverified), errors.Is(le, errLinkRefused):
-		return &phoneError{outcomeNotSent, "bridge_unverified", "the phone bridge did not prove it is the DroidPod app; nothing was sent"}
+		return &phoneError{outcomeNotSent, "bridge_unverified", "the phone bridge did not prove it is the AgentHand app; nothing was sent"}
 	case errors.Is(le, errLinkBadAnswer):
 		return &phoneError{outcomeUnknown, "bridge_bad_response", "phone bridge sent an unreadable answer"}
 	}
@@ -110,7 +110,7 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	// cookie, could approve its own requests. The phone checks this too.
 	if action == "open_url" {
 		if raw, _ := params["url"].(string); a.isSelfHostURL(raw) {
-			return nil, &phoneError{outcomeNotSent, "protected_ui", "DroidPod's own pages cannot be opened on the phone by an agent"}
+			return nil, &phoneError{outcomeNotSent, "protected_ui", "AgentHand's own pages cannot be opened on the phone by an agent"}
 		}
 	}
 	if budgetMs <= 0 || budgetMs > phoneBudgetFor(action) {

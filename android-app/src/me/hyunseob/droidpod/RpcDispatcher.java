@@ -94,7 +94,7 @@ final class RpcDispatcher {
         // the two ever disagree. Only the consent page's code lookup passes,
         // and tsfunnel does not approve anything while paused either.
         if (Prefs.isPaused(ctx) && !"pairing_code".equals(action)) {
-            return BridgeException.guarded("paused", "DroidPod is paused on the phone.").toJson(true);
+            return BridgeException.guarded("paused", "AgentHand is paused on the phone.").toJson(true);
         }
         if (!mutating) {
             boolean usingVirtual = prepareVirtualForAction(action, false, ax);
@@ -435,7 +435,7 @@ final class RpcDispatcher {
             boolean reply = "reply_notification".equals(action);
             NotificationBridgeService ns = NotificationBridgeService.instance;
             if (ns == null) {
-                String msg = "Notification access is not enabled for DroidPod on the phone.";
+                String msg = "Notification access is not enabled for AgentHand on the phone.";
                 throw reply ? BridgeException.notSent("notification_listener_disabled", msg)
                         : BridgeException.failed("notification_listener_disabled", msg);
             }
@@ -448,7 +448,7 @@ final class RpcDispatcher {
 
         if (ax == null) {
             throw BridgeException.notSent("accessibility_disabled",
-                    "The DroidPod accessibility service is not enabled on the phone.");
+                    "The AgentHand accessibility service is not enabled on the phone.");
         }
 
         // Reading the tree of DroidPod's own screen is allowed (the pairing code
@@ -682,7 +682,7 @@ final class RpcDispatcher {
         if (SafeUrls.isOwnHost(url, ownUrl)
                 || (uri.getHost() != null && SafeUrls.isOwnHost("https://" + uri.getHost(), ownUrl))) {
             throw BridgeException.guarded("protected_ui",
-                    "DroidPod's own pages cannot be opened on the phone by an agent.");
+                    "AgentHand's own pages cannot be opened on the phone by an agent.");
         }
         Intent view = new Intent(Intent.ACTION_VIEW, uri);
         view.addCategory(Intent.CATEGORY_BROWSABLE);

@@ -2139,7 +2139,7 @@ public class MainActivity extends Activity {
         String cmd = ShellManager.get().adbLaunchCommand(this);
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("DroidPod ADB Helper", cmd));
+            cm.setPrimaryClip(ClipData.newPlainText("AgentHand ADB Helper", cmd));
             Toast.makeText(this, getString(R.string.toast_adb_command_copied), Toast.LENGTH_SHORT).show();
         }
     }

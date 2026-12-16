@@ -310,7 +310,7 @@ final class MainUiTest {
             bs.recentBackgroundKillNotice = BridgeState.BG_KILL_LOW_MEMORY;
         });
         bgIn.strings = ko;
-        Check.eq("메모리 부족으로 Android가 DroidPod를 중지했습니다. 배터리 사용을 제한 없음으로 유지하세요.",
+        Check.eq("메모리 부족으로 Android가 AgentHand를 중지했습니다. 배터리 사용을 제한 없음으로 유지하세요.",
                 MainUi.of(bgIn).warningText, "Korean UI localizes standard background-kill notice");
         Check.eq(BridgeState.BG_KILL_LOW_MEMORY,
                 StatusIssues.collect(bgIn.st, true, true, true, true, NOW).get(0).userAction,
