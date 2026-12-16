@@ -439,6 +439,8 @@ public final class VirtualDisplayController {
             }
             if (preview != null) {
                 dispatchPreview(preview, lw, lh);
+            } else {
+                scheduleFrame();
             }
         });
     }
@@ -559,6 +561,15 @@ public final class VirtualDisplayController {
         readerHandler = null;
         reader = null;
         readerThread = null;
+        final Bitmap oldFrame;
+        synchronized (frameLock) {
+            framePending = false;
+            lastProcessedAt = 0L;
+            hasFrame = false;
+            latestLuma = null;
+            oldFrame = fullFrame;
+            fullFrame = null;
+        }
         if (h != null) {
             h.removeCallbacksAndMessages(null);
             h.post(() -> {
@@ -568,13 +579,8 @@ public final class VirtualDisplayController {
                     } catch (Throwable ignored) {
                     }
                 }
-                synchronized (frameLock) {
-                    if (fullFrame != null) {
-                        fullFrame.recycle();
-                        fullFrame = null;
-                    }
-                    hasFrame = false;
-                    latestLuma = null;
+                if (oldFrame != null && !oldFrame.isRecycled()) {
+                    oldFrame.recycle();
                 }
             });
         } else {
@@ -583,6 +589,9 @@ public final class VirtualDisplayController {
                     r.close();
                 } catch (Throwable ignored) {
                 }
+            }
+            if (oldFrame != null && !oldFrame.isRecycled()) {
+                oldFrame.recycle();
             }
         }
         if (t != null) {

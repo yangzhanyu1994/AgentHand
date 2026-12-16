@@ -200,6 +200,7 @@ public final class PipOverlay {
             hasAppliedFrameSize = false;
             ensureViews();
             if (wm == null) return;
+            updateControlsState();
             try {
                 PipPhysics.Bounds b = currentBounds();
                 lp.x = Math.round(b.x(corner));
@@ -279,6 +280,7 @@ public final class PipOverlay {
             if (frameView != null) {
                 frameView.setBitmap(bitmap);
             }
+            updateControlsState();
             try {
                 PipPhysics.Bounds b = currentBounds();
                 lp.x = Math.round(b.x(corner));

@@ -149,6 +149,9 @@ final class RpcDispatcher {
                 if (usingVirtual && !wasVirtualActive
                         && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))) {
                     VirtualDisplayController.get().release();
+                } else if (usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
+                        && !ax.isPipShown() && VirtualDisplayController.get().isActive()) {
+                    ax.showPipOverlay();
                 }
             }
         } finally {
@@ -177,6 +180,11 @@ final class RpcDispatcher {
         if ("global_action".equals(action) && !mutating) return false;
         VirtualDisplayController vd = VirtualDisplayController.get();
         if (!ShellPolicy.shouldUseVirtualDisplay(action, vd.isActive())) return false;
+        boolean alreadyActive = vd.isActive();
+        boolean pipAllowed = ax != null && ax.isScreenOn() && !ax.isLocked();
+        if (pipAllowed) {
+            vd.setPipAllowed(true);
+        }
         if (!vd.ensureDisplay(ctx)) return false;
         vd.beginAction();
         if (Prefs.fastModeEnabled(ctx)) {
@@ -185,9 +193,9 @@ final class RpcDispatcher {
         if (ax != null) {
             ax.hideOverlay();
             ax.screenHold.cancel();
-            if (ax.isScreenOn() && !ax.isLocked()) {
+            if (pipAllowed) {
                 vd.setPipAllowed(true);
-                if (vd.hasFrame()) {
+                if (alreadyActive || vd.hasFrame()) {
                     ax.showPipOverlay();
                 }
             }

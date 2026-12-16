@@ -317,6 +317,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    public boolean isPipShown() {
+        PipOverlay pip = pipOverlay;
+        return pip != null && pip.isShown();
+    }
+
     public void hidePipOverlay() {
         PipOverlay pip = pipOverlay;
         if (pip != null) pip.hide();
