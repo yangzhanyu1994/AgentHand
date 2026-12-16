@@ -2,13 +2,11 @@ package main
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "DroidPod drives a real Android phone. " +
-	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
-	"Screens come as a compact tree, one line per node: `[node_id] Class \"text\" #res_id flags [l,t,r,b]`. " +
-	"Input tools already return the settled tree (`return_tree:false` skips it). " +
-	"A `node_id` is valid only for the latest tree; an old one fails with `stale_node`. " +
-	"Use `phone_wait` instead of polling and `phone_read_list` to collect a whole list. " +
-	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
-	"For multi-step flows run one JavaScript `phone_script` (or a saved `phone_run_script`); if it returns `approval_url`, give it to the user and retry with `approval_id`."
+	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
+	"Screens come as a compact tree, `[node_id] Class \"text\" #res_id flags [l,t,r,b]`, or an incremental `screen_diff` where unchanged nodes keep their `node_id` (pass `full:true` or call `phone_get_tree` for the full tree; stale IDs fail with `stale_node`). " +
+	"Input tools return the settled screen (`return_tree:false` skips it). " +
+	"Use `phone_batch` to run multiple known steps in one call without intermediate trees, `phone_script` for loops/branching, `phone_wait` instead of polling, and `phone_read_list` to collect a list. " +
+	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent."
 
 type toolSpec struct {
 	action   string
@@ -38,6 +36,7 @@ var toolActions = map[string]toolSpec{
 	"phone_script":             {"", false, screenControl, true},
 	"phone_run_script":         {"", false, screenControl, true},
 	"phone_scripts":            {"", false, screenNone, true},
+	"phone_batch":              {"", false, screenControl, true},
 }
 
 // readOnlyTools is the tool list for a token without the control scope.
@@ -76,6 +75,7 @@ func enumProp(desc string, values ...string) map[string]any {
 
 var screenshotIDProp = prop("string", "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.")
 var returnTreeProp = prop("boolean", "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.")
+var fullTreeProp = prop("boolean", "Default false. true forces the full tree instead of an incremental screen_diff.")
 
 // withinProp limits a selector to the inside of a container.
 var withinProp = map[string]any{
@@ -115,6 +115,8 @@ var mcpTools = []map[string]any{
 			"format":           enumProp("compact (default) or json (one object per node).", "compact", "json"),
 			"only_interactive": prop("boolean", "Default true: interactive or labeled nodes only. false also lists bare containers."),
 			"max_nodes":        prop("integer", "Default 120 (10-300). Over the cap, text-only nodes are dropped first and truncated=true."),
+			"diff":             prop("boolean", "Default false. true returns an incremental screen_diff when possible."),
+			"full":             fullTreeProp,
 		}),
 	},
 	{
@@ -164,6 +166,7 @@ var mcpTools = []map[string]any{
 			"long_click":        prop("boolean", ""),
 			"return_screenshot": prop("boolean", "After a sent click, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the click was sent, so never repeat it just to get an image. Default false."),
 			"return_tree":       prop("boolean", "Return the settled tree (default true). Set false with return_screenshot:true for image only."),
+			"full":              fullTreeProp,
 		}),
 	},
 	{
@@ -177,6 +180,7 @@ var mcpTools = []map[string]any{
 			"ime_fallback": prop("boolean", "Opt in on Android 13+ when the keyboard is visible but there is no editable node. Omit node_id and target. Requires text and a verifiable non-password text editor. ime_direct omits values and submits only verified edits. Default false."),
 			"submit":       prop("boolean", "Trigger the field's IME action after typing."),
 			"return_tree":  returnTreeProp,
+			"full":         fullTreeProp,
 		}),
 	},
 	{
@@ -196,6 +200,7 @@ var mcpTools = []map[string]any{
 			"y2":            prop("integer", ""),
 			"duration_ms":   prop("integer", "Coordinate swipe duration (default 300, max 3000)."),
 			"return_tree":   returnTreeProp,
+			"full":          fullTreeProp,
 		}),
 	},
 	{
@@ -214,6 +219,7 @@ var mcpTools = []map[string]any{
 			"within":      withinProp,
 			"timeout_ms":  prop("integer", "Default 5000, max 10000."),
 			"return_tree": prop("boolean", "Default true. false returns only matched / waited_ms."),
+			"full":        fullTreeProp,
 		}),
 	},
 	{
@@ -222,6 +228,7 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"action"}, map[string]any{
 			"action":      enumProp("", "back", "home", "recents", "notifications", "wake"),
 			"return_tree": returnTreeProp,
+			"full":        fullTreeProp,
 		}),
 	},
 	{
@@ -237,6 +244,7 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"app"}, map[string]any{
 			"app":         prop("string", ""),
 			"return_tree": returnTreeProp,
+			"full":        fullTreeProp,
 		}),
 	},
 	{
@@ -246,6 +254,7 @@ var mcpTools = []map[string]any{
 			"url":             prop("string", ""),
 			"allow_deep_link": prop("boolean", "Allow a non-http(s) app scheme."),
 			"return_tree":     returnTreeProp,
+			"full":            fullTreeProp,
 		}),
 	},
 	{
@@ -312,6 +321,28 @@ var mcpTools = []map[string]any{
 			"description": prop("string", "Up to 500 characters; default: the code's first // comment."),
 			"code":        prop("string", "For save."),
 			"approval_id": prop("string", ""),
+		}),
+	},
+	{
+		"name":        "phone_batch",
+		"description": "Execute up to 20 phone actions sequentially in a single round trip (no JS needed). Intermediate steps automatically skip reading the screen tree (return_tree:false) for maximum speed, returning only the settled final screen (or the screen where an error occurred).",
+		"inputSchema": schema([]string{"steps"}, map[string]any{
+			"steps": map[string]any{
+				"type":        "array",
+				"minItems":    1,
+				"maxItems":    20,
+				"description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep) plus that action's fields (e.g. text, node_id, direction, ms).",
+				"items": map[string]any{
+					"type": "object",
+					"required": []string{"action"},
+					"properties": map[string]any{
+						"action": prop("string", "Action name: open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep."),
+					},
+				},
+			},
+			"stop_on_error": prop("boolean", "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals)."),
+			"return_tree":   prop("boolean", "Default true: attach the settled screen from the final step."),
+			"full":          fullTreeProp,
 		}),
 	},
 }

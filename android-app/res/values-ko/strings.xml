@@ -368,6 +368,7 @@
     <string name="activity_tool_reply_notification">알림에 답장</string>
     <string name="activity_tool_read_list">목록 읽기</string>
     <string name="activity_tool_run_script">스크립트 실행</string>
+    <string name="activity_tool_batch">일괄 작업을 실행함</string>
     <string name="activity_tool_save_script">스크립트 저장</string>
     <string name="activity_tool_delete_script">스크립트 삭제</string>
     <string name="activity_tool_read_scripts">저장된 스크립트 확인</string>

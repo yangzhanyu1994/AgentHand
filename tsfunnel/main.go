@@ -127,11 +127,12 @@ type App struct {
 	authGen atomic.Uint64
 	// runs are the in-flight MCP requests and scripts, by client, so Revoke
 	// All and Revoke stop them where they stand.
-	runsMu   sync.Mutex
-	runs     map[uint64]activeRun
-	runSeq   uint64
-	net      *networkManager
-	watchdog atomic.Pointer[tsWatchdog]
+	runsMu     sync.Mutex
+	runs       map[uint64]activeRun
+	runSeq     uint64
+	net        *networkManager
+	screenDiff *screenDiffCache
+	watchdog   atomic.Pointer[tsWatchdog]
 }
 
 func randomB64(n int) string {
@@ -259,6 +260,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.webhooks = newWebhookSender(a.isPaused)
 	a.lease = newScreenLease(func() time.Time { return a.now() })
 	a.net = newNetworkManager(func() time.Time { return a.now() })
+	a.screenDiff = newScreenDiffCache()
 	a.loadState()
 	return a
 }

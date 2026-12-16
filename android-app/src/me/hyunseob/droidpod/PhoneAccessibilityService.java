@@ -1178,8 +1178,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         final long inputMark;
         /** The window the tree was taken of; null for a tree with no nodes. */
         final Snapshot snap;
-        final List<Entry> entries = new ArrayList<>();
+        final Map<Integer, Entry> byId = new HashMap<>();
         final Map<AccessibilityNodeInfo, Integer> index = new HashMap<>();
+        final Map<String, ArrayDeque<Integer>> stableIds = new HashMap<>();
+        int nextSeq = 0;
 
         Generation(int gen, int windowId) {
             this(gen, windowId, -1, null);
@@ -1192,21 +1194,48 @@ public class PhoneAccessibilityService extends AccessibilityService {
             this.snap = snap;
         }
 
+        synchronized Map<String, ArrayDeque<Integer>> copyStableIds() {
+            Map<String, ArrayDeque<Integer>> copy = new HashMap<>(stableIds.size());
+            for (Map.Entry<String, ArrayDeque<Integer>> e : stableIds.entrySet()) {
+                copy.put(e.getKey(), new ArrayDeque<>(e.getValue()));
+            }
+            return copy;
+        }
+
+        static String stableKey(ScreenTree.N n) {
+            int flags = (n.clickable ? 1 : 0)
+                    | (n.longClickable ? 2 : 0)
+                    | (n.editable ? 4 : 0)
+                    | (n.scrollable ? 8 : 0)
+                    | (n.checkable ? 16 : 0)
+                    | (n.checked ? 32 : 0)
+                    | (n.focused ? 64 : 0)
+                    | (n.selected ? 128 : 0)
+                    | (n.enabled ? 256 : 0)
+                    | (n.password ? 512 : 0)
+                    | (n.hasValue ? 1024 : 0);
+            return n.cls + "|" + n.resId + "|" + ScreenTree.label(n) + "|" + n.desc + "|" + n.hint
+                    + "|" + flags + "|" + n.b.left + "," + n.b.top + "," + n.b.right + "," + n.b.bottom;
+        }
+
+        synchronized int idFor(ScreenTree.N n) {
+            return idFor(n, null);
+        }
+
         /**
          * The id of n in this tree. A node recorded earlier keeps its id
-         * while it shows the same content; a view that changed in place
-         * (async update, a recycled row) gets a new id, and the old one is
-         * retired so it fails as stale_node. -1 when the tree is full.
+         * while it shows the same content; in the same window a node whose
+         * content, flags, and bounds are unchanged reuses its prior id bound
+         * to the live node so incremental screen diffs keep valid node_ids.
          */
-        synchronized int idFor(ScreenTree.N n) {
+        synchronized int idFor(ScreenTree.N n, Map<String, ArrayDeque<Integer>> reusable) {
             Integer known = index.get(n.node);
             if (known != null) {
                 Entry old = get(known);
                 if (old != null && old.shows(n)) return known;
-                entries.set(known % IDS_PER_GEN - 1, null);
+                byId.remove(known);
                 index.remove(n.node);
             }
-            if (entries.size() >= IDS_PER_GEN - 1) return -1;
             Entry e = new Entry();
             e.node = n.node;
             e.cls = n.cls;
@@ -1215,21 +1244,42 @@ public class PhoneAccessibilityService extends AccessibilityService {
             e.desc = n.desc;
             // Field contents change as the agent types; that is not a recycled view.
             e.volatileText = n.editable || n.password;
-            entries.add(e);
-            int id = gen * IDS_PER_GEN + entries.size();
+
+            String key = stableKey(n);
+            Integer id = null;
+            if (reusable != null) {
+                ArrayDeque<Integer> pool = reusable.get(key);
+                while (pool != null && !pool.isEmpty()) {
+                    Integer cand = pool.pollFirst();
+                    if (cand != null && !byId.containsKey(cand)) {
+                        id = cand;
+                        break;
+                    }
+                }
+            }
+            if (id == null) {
+                if (nextSeq >= IDS_PER_GEN - 1) return -1;
+                nextSeq++;
+                id = gen * IDS_PER_GEN + nextSeq;
+            }
+            byId.put(id, e);
             index.put(n.node, id);
+            ArrayDeque<Integer> list = stableIds.get(key);
+            if (list == null) {
+                list = new ArrayDeque<>(1);
+                stableIds.put(key, list);
+            }
+            list.addLast(id);
             return id;
         }
 
         synchronized Entry get(int id) {
-            if (id / IDS_PER_GEN != gen) return null;
-            int idx = id % IDS_PER_GEN;
-            return idx >= 1 && idx <= entries.size() ? entries.get(idx - 1) : null;
+            return byId.get(id);
         }
 
         /** How many more ids this tree can give. */
         synchronized int free() {
-            return IDS_PER_GEN - 1 - entries.size();
+            return IDS_PER_GEN - 1 - nextSeq;
         }
     }
 
@@ -1381,12 +1431,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
             truncated[0] = true;
         }
 
+        Generation prev = current;
+        Map<String, ArrayDeque<Integer>> reusable = null;
+        if (prev != null && prev.snap != null && prev.windowId == root.getWindowId()
+                && prev.snap.sameWindow(cap.snap) && eq(prev.snap.fgPkg, cap.snap.fgPkg)) {
+            reusable = prev.copyStableIds();
+        }
+
         Generation g = new Generation(nextGen(), root.getWindowId(), inputSeq.get(), cap.snap);
         StringBuilder lines = new StringBuilder();
         JSONArray nodes = new JSONArray();
         int count = 0;
         for (ScreenTree.N n : kept) {
-            int id = g.idFor(n);
+            int id = g.idFor(n, reusable);
             if (id < 0) {
                 truncated[0] = true;
                 break;

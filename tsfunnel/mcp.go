@@ -199,6 +199,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			caller = rpcCaller{}
 		}
 		if spec.local {
+			if name == "phone_batch" {
+				return a.handleBatchTool(ctx, id, args, caller, hasCaller)
+			}
 			return a.handleScriptTool(ctx, id, name, args, caller, hasCaller)
 		}
 		var leaseTTLMs int64
@@ -239,7 +242,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		if name == "phone_click" && args["return_screenshot"] == true {
 			return a.clickWithScreenshot(ctx, id, res, caller, leaseTTLMs)
 		}
-		text, isError := renderToolResult(res)
+		text, isError := a.renderToolResultForClient(caller.ClientID, name, args, res)
 		return textResult(id, text, isError)
 	default:
 		// An MCP notification sent with an id is a request: it is
@@ -295,13 +298,13 @@ func screenshotContent(raw json.RawMessage) (image, meta map[string]any) {
 func (a *App) clickWithScreenshot(ctx context.Context, id any, click json.RawMessage, caller rpcCaller, ttl int64) map[string]any {
 	var result map[string]any
 	if json.Unmarshal(click, &result) != nil || result["outcome"] != outcomeSent || result["error_code"] != nil {
-		text, failed := renderToolResult(click)
+		text, failed := a.renderToolResultForClient(caller.ClientID, "phone_click", nil, click)
 		return textResult(id, text, failed)
 	}
 	skip := func(code string) map[string]any {
 		result["screenshot_error"] = code
 		result["hint"] = "The click was sent. Do not repeat it. Check the screen separately with phone_screenshot when available."
-		text, _ := renderResultMap(result)
+		text, _ := a.renderResultMapForClient(caller.ClientID, "phone_click", nil, result)
 		return textResult(id, text, false)
 	}
 	access := func() string {
@@ -346,6 +349,6 @@ func (a *App) clickWithScreenshot(ctx context.Context, id any, click json.RawMes
 		return skip("screenshot_failed")
 	}
 	result["screenshot"] = meta
-	text, _ := renderResultMap(result)
+	text, _ := a.renderResultMapForClient(caller.ClientID, "phone_click", nil, result)
 	return imageResult(id, image, text)
 }

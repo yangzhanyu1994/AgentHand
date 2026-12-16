@@ -376,6 +376,7 @@
     <string name="activity_tool_reply_notification">Respondió a una notificación</string>
     <string name="activity_tool_read_list">Leyó una lista</string>
     <string name="activity_tool_run_script">Ejecutó un script</string>
+    <string name="activity_tool_batch">Ejecutó acciones en lote</string>
     <string name="activity_tool_save_script">Guardó un script</string>
     <string name="activity_tool_delete_script">Eliminó un script</string>
     <string name="activity_tool_read_scripts">Consultó los scripts guardados</string>

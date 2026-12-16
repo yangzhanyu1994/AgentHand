@@ -379,6 +379,7 @@
     <string name="activity_tool_reply_notification">Replied to a notification</string>
     <string name="activity_tool_read_list">Read a list</string>
     <string name="activity_tool_run_script">Ran a script</string>
+    <string name="activity_tool_batch">Ran batch actions</string>
     <string name="activity_tool_save_script">Saved a script</string>
     <string name="activity_tool_delete_script">Deleted a script</string>
     <string name="activity_tool_read_scripts">Viewed saved scripts</string>

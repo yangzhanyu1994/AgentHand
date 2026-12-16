@@ -122,6 +122,8 @@ final class ActivityLog {
             case "phone_script":
             case "phone_run_script":
                 return ctx.getString(R.string.activity_tool_run_script);
+            case "phone_batch":
+                return ctx.getString(R.string.activity_tool_batch);
             case "phone_scripts":
                 if ("save".equals(e.detail)) return ctx.getString(R.string.activity_tool_save_script);
                 if ("delete".equals(e.detail)) return ctx.getString(R.string.activity_tool_delete_script);

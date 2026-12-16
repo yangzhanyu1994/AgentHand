@@ -162,6 +162,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	if a.lease != nil {
 		a.lease.clear()
 	}
+	a.screenDiff.clearAll()
 	a.recordEvent(activityAllRevoked, "", "", "", "")
 	return clients, tokens, err
 }
@@ -205,6 +206,7 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 	if a.lease != nil {
 		a.lease.clearOwner(clientID)
 	}
+	a.screenDiff.clearClient(clientID)
 	if found {
 		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}

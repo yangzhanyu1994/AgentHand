@@ -120,14 +120,14 @@ const (
 var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
-		"accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
+		"accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_in_use_on_main", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
 		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "deep_link_not_allowed",
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",
 		"ime_text_unavailable", "ime_unsupported", "ime_unverified", "in_flight", "insufficient_scope", "internal_error",
-		"invalid_args", "invalid_regex", "invalid_url", "launch_failed", "no_active_window",
+		"invalid_args", "invalid_regex", "invalid_url", "launch_failed", "manual_takeover", "no_active_window",
 		"no_focused_field", "no_handler", "no_ime_action", "no_list", "no_match", "no_screenshot",
 		"no_scroll_area", "node_disabled", "not_editable", "not_replyable", "not_scrollable", "not_visible",
 		"notification_changed", "notification_gone", "notification_listener_disabled", "obscured",

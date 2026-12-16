@@ -15,6 +15,10 @@
         "description": "The current screen as a compact tree, one line per node: [node_id] Class \"text\" desc=\"…\" hint=\"…\" #res_id flags [left,top,right,bottom]. Labels inside a clickable row are folded into that row's line. Password values are never shown. node_ids are valid only until the next tree is returned, and every input tool returns one, so this is rarely needed right after an input.",
         "inputSchema": {
           "properties": {
+            "diff": {
+              "description": "Default false. true returns an incremental screen_diff when possible.",
+              "type": "boolean"
+            },
             "format": {
               "description": "compact (default) or json (one object per node).",
               "enum": [
@@ -22,6 +26,10 @@
                 "json"
               ],
               "type": "string"
+            },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
             },
             "max_nodes": {
               "description": "Default 120 (10-300). Over the cap, text-only nodes are dropped first and truncated=true.",
@@ -151,6 +159,10 @@
               "description": "Content description; exact match wins over substring.",
               "type": "string"
             },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
+            },
             "index": {
               "description": "0-based index among the matches in reading order (top to bottom, then left to right).",
               "type": "integer"
@@ -210,6 +222,10 @@
           "properties": {
             "append": {
               "description": "Add to the existing text instead of replacing it.",
+              "type": "boolean"
+            },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
             "ime_fallback": {
@@ -301,6 +317,10 @@
               "description": "With until_text: require an exact match (case-insensitive) instead of a substring match. Default false.",
               "type": "boolean"
             },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
+            },
             "max_scrolls": {
               "description": "With until_text: default 8, max 25.",
               "type": "integer"
@@ -351,6 +371,10 @@
             },
             "exact": {
               "description": "Require an exact match (case-insensitive) for text / text_gone instead of a substring match. Default false.",
+              "type": "boolean"
+            },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
             "hint": {
@@ -408,6 +432,10 @@
               ],
               "type": "string"
             },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
+            },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
@@ -439,6 +467,10 @@
             "app": {
               "type": "string"
             },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
+            },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
@@ -457,6 +489,10 @@
           "properties": {
             "allow_deep_link": {
               "description": "Allow a non-http(s) app scheme.",
+              "type": "boolean"
+            },
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
             "return_tree": {
@@ -668,6 +704,48 @@
           "type": "object"
         },
         "name": "phone_scripts"
+      },
+      {
+        "description": "Execute up to 20 phone actions sequentially in a single round trip (no JS needed). Intermediate steps automatically skip reading the screen tree (return_tree:false) for maximum speed, returning only the settled final screen (or the screen where an error occurred).",
+        "inputSchema": {
+          "properties": {
+            "full": {
+              "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
+            },
+            "return_tree": {
+              "description": "Default true: attach the settled screen from the final step.",
+              "type": "boolean"
+            },
+            "steps": {
+              "description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep) plus that action's fields (e.g. text, node_id, direction, ms).",
+              "items": {
+                "properties": {
+                  "action": {
+                    "description": "Action name: open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "type": "object"
+              },
+              "maxItems": 20,
+              "minItems": 1,
+              "type": "array"
+            },
+            "stop_on_error": {
+              "description": "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "steps"
+          ],
+          "type": "object"
+        },
+        "name": "phone_batch"
       }
     ]
   }

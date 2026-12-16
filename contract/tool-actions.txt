@@ -27,3 +27,4 @@ phone_read_list | read_list | yes | control
 phone_script | - | no | control
 phone_run_script | - | no | control
 phone_scripts | - | no | none
+phone_batch | - | no | control

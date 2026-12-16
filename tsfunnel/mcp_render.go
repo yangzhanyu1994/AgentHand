@@ -45,6 +45,8 @@ var errorHints = map[string]string{
 	"blocked_notification":           "A notification from an app protected by Sensitive App Guard is showing (notification shade, lock screen or a banner), so no screenshot is taken. phone_get_tree still reads this screen with that notification left out. Close the shade or wait for the banner to go, then retry.",
 	"protected_ui":                   "Leave this screen with phone_global_action home or phone_open_app. Its tree can still be read with phone_get_tree; the pairing code is never included.",
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",
+	"manual_takeover":                "The user is manually controlling the virtual display. Wait until they hand control back.",
+	"app_in_use_on_main":             "The target app is currently open on the user's main screen. Ask the user or operate it only when not foregrounded on main.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a
@@ -220,40 +222,9 @@ func renderScreen(sc map[string]any) string {
 // renderToolResult turns a bridge result into the tool's text. A result that
 // carries an error_code is a tool error.
 func renderToolResult(raw json.RawMessage) (string, bool) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil || m == nil {
-		var buf bytes.Buffer
-		if json.Compact(&buf, raw) == nil {
-			return buf.String(), false
-		}
-		return string(raw), false
-	}
-	return renderResultMap(m)
+	return ((*App)(nil)).renderToolResultForClient("", "", nil, raw)
 }
 
 func renderResultMap(m map[string]any) (string, bool) {
-	isError := false
-	if code, _ := m["error_code"].(string); code != "" {
-		isError = true
-		addHint(m, code)
-	}
-	screenText := ""
-	if sc, ok := m["screen"].(map[string]any); ok {
-		if f, _ := sc["format"].(string); f == "json" {
-			delete(sc, "format")
-		} else {
-			screenText = renderScreen(sc)
-			delete(m, "screen")
-		}
-	}
-	var parts []string
-	if len(m) > 0 {
-		parts = append(parts, marshalResult(m))
-	}
-	if screenText != "" {
-		parts = append(parts, screenText)
-	}
-	return strings.Join(parts, "\n"), isError
+	return ((*App)(nil)).renderResultMapForClient("", "", nil, m)
 }
