@@ -110,5 +110,21 @@ final class ShellPolicyTest {
         Check.eq(8_500L, ShellPolicy.adaptivePipHideMs(4_000L), "4s gap yields 8.5s");
         Check.eq(17_500L, ShellPolicy.adaptivePipHideMs(10_000L), "10s gap yields 17.5s");
         Check.eq(22_000L, ShellPolicy.adaptivePipHideMs(20_000L), "slow model clamps to 22s max");
+
+        // 4. shouldUseVirtualDisplay 仅在虚拟屏已存在或启动应用/链接时启用
+        Check.that(ShellPolicy.shouldUseVirtualDisplay("open_app", false), "open_app activates virtual display");
+        Check.that(ShellPolicy.shouldUseVirtualDisplay("open_url", false), "open_url activates virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("get_tree", false), "idle get_tree stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("screenshot", false), "idle screenshot stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("wait", false), "idle wait stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("click", false), "idle click stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("type", false), "idle type stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("scroll", false), "idle scroll stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("read_list", false), "idle read_list stays off virtual display");
+        Check.that(!ShellPolicy.shouldUseVirtualDisplay("global_action", false), "idle global_action stays off virtual display");
+        Check.that(ShellPolicy.shouldUseVirtualDisplay("get_tree", true), "active get_tree uses virtual display");
+        Check.that(ShellPolicy.shouldUseVirtualDisplay("screenshot", true), "active screenshot uses virtual display");
+        Check.that(ShellPolicy.shouldUseVirtualDisplay("click", true), "active click uses virtual display");
+        Check.that(ShellPolicy.shouldUseVirtualDisplay("open_app", true), "active open_app uses virtual display");
     }
 }

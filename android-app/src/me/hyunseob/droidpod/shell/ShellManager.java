@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import me.hyunseob.droidpod.display.VirtualDisplayController;
 import org.json.JSONObject;
 
 /**
@@ -284,9 +285,17 @@ public final class ShellManager {
         this.activeMode = mode;
         this.lastError = "";
         notifyChanged();
-        if (animationHold != null && animationHold.isHolding()) {
-            bgExec.execute(() -> animationHold.restore());
-        }
+        bgExec.execute(() -> {
+            if (!VirtualDisplayController.get().isActive()) {
+                try {
+                    candidate.releaseAll();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (animationHold != null && animationHold.isHolding()) {
+                animationHold.restore();
+            }
+        });
     }
 
     private synchronized void clearBridge() {

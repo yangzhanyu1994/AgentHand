@@ -104,6 +104,7 @@ public final class VirtualDisplayController {
     private volatile boolean interactiveQuality;
     private volatile boolean manualTakeover;
     private volatile boolean pipExpanded;
+    private volatile boolean pipAllowed;
     private volatile boolean displayTrusted;
     private volatile String activePackage = "";
     private volatile FrameListener frameListener;
@@ -180,6 +181,20 @@ public final class VirtualDisplayController {
                 scheduleIdleReleaseLocked();
             }
         }
+    }
+
+    public boolean hasFrame() {
+        synchronized (frameLock) {
+            return hasFrame && fullFrame != null && !fullFrame.isRecycled();
+        }
+    }
+
+    public void setPipAllowed(boolean allowed) {
+        this.pipAllowed = allowed;
+    }
+
+    public boolean isPipAllowed() {
+        return pipAllowed;
     }
 
     public int getLogicalWidth() {
@@ -386,6 +401,7 @@ public final class VirtualDisplayController {
         pipHideFuture = idleExec.schedule(() -> {
             if (isIdleEligible()) {
                 Log.i(TAG, "Auto-hiding idle PiP overlay (hideMs=" + hideMs + ")");
+                pipAllowed = false;
                 ShellManager.get().restoreAnimationsAsync();
                 FrameListener l = frameListener;
                 if (l != null) l.onPipIdleHide();
@@ -495,6 +511,7 @@ public final class VirtualDisplayController {
             displayId = -1;
             manualTakeover = false;
             pipExpanded = false;
+            pipAllowed = false;
             displayTrusted = false;
             interactiveQuality = false;
             activePackage = "";

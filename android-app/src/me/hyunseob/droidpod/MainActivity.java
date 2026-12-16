@@ -59,6 +59,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellManager;
 
 public class MainActivity extends Activity {
@@ -2065,7 +2066,12 @@ public class MainActivity extends Activity {
         vdisplaySwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
         vdisplaySwitch.setMinHeight(dp(48));
         vdisplaySwitch.setChecked(Prefs.virtualDisplayEnabled(this));
-        vdisplaySwitch.setOnCheckedChangeListener((v, on) -> Prefs.setVirtualDisplayEnabled(this, on));
+        vdisplaySwitch.setOnCheckedChangeListener((v, on) -> {
+            Prefs.setVirtualDisplayEnabled(this, on);
+            if (!on && VirtualDisplayController.get().isActive()) {
+                new Thread(() -> VirtualDisplayController.get().release(), "droidpod-vd-off").start();
+            }
+        });
         TextView vdDesc = text(getString(R.string.settings_vdisplay_enable_desc), 12, TEXT_DIM, false);
         vdDesc.setLineSpacing(dp(2), 1f);
         vdCard.addView(settingRow(getString(R.string.settings_vdisplay_enable_title), vdDesc, vdisplaySwitch), topMargin(14));

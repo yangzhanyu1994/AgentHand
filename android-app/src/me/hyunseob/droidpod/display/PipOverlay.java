@@ -96,7 +96,7 @@ public final class PipOverlay {
     private LinearLayout closedPill;
     private View closedDot;
 
-    private boolean shown;
+    private volatile boolean shown;
     private boolean expanded;
     private boolean closed;
     private boolean needsAttention;
@@ -252,31 +252,81 @@ public final class PipOverlay {
         });
     }
 
+    public boolean isShown() {
+        return shown;
+    }
+
+    public void showWithFrame(Bitmap bitmap, int lw, int lh) {
+        mainHandler.post(() -> {
+            if (shown) {
+                applyFrameOnMain(bitmap, lw, lh);
+                return;
+            }
+            if (lw > 0 && lh > 0) {
+                logicalWidth = lw;
+                logicalHeight = lh;
+                hasAppliedFrameSize = true;
+            } else {
+                syncInitialAspect();
+                hasAppliedFrameSize = false;
+            }
+            ensureViews();
+            if (wm == null) {
+                if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+                return;
+            }
+            currentBitmap = bitmap;
+            if (frameView != null) {
+                frameView.setBitmap(bitmap);
+            }
+            try {
+                PipPhysics.Bounds b = currentBounds();
+                lp.x = Math.round(b.x(corner));
+                lp.y = Math.round(b.y(corner));
+                wm.addView(rootView, lp);
+                shown = true;
+                updateLayoutSizeAndSnap(false);
+                startBreathIfNeeded();
+            } catch (Throwable ignored) {
+                shown = false;
+                if (frameView != null) frameView.setBitmap(null);
+                if (currentBitmap != null && !currentBitmap.isRecycled()) {
+                    currentBitmap.recycle();
+                }
+                currentBitmap = null;
+            }
+        });
+    }
+
     public void updateFrame(Bitmap bitmap, int lw, int lh) {
         mainHandler.post(() -> {
             if (!shown) {
                 if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
                 return;
             }
-            boolean sizeChanged = lw > 0 && lh > 0
-                    && (!hasAppliedFrameSize || lw != logicalWidth || lh != logicalHeight);
-            if (lw > 0 && lh > 0) {
-                logicalWidth = lw;
-                logicalHeight = lh;
-                hasAppliedFrameSize = true;
-            }
-            Bitmap old = currentBitmap;
-            currentBitmap = bitmap;
-            if (frameView != null) {
-                frameView.setBitmap(bitmap);
-            }
-            if (old != null && old != bitmap && !old.isRecycled()) {
-                old.recycle();
-            }
-            if (sizeChanged && !closed) {
-                updateLayoutSizeAndSnap(false);
-            }
+            applyFrameOnMain(bitmap, lw, lh);
         });
+    }
+
+    private void applyFrameOnMain(Bitmap bitmap, int lw, int lh) {
+        boolean sizeChanged = lw > 0 && lh > 0
+                && (!hasAppliedFrameSize || lw != logicalWidth || lh != logicalHeight);
+        if (lw > 0 && lh > 0) {
+            logicalWidth = lw;
+            logicalHeight = lh;
+            hasAppliedFrameSize = true;
+        }
+        Bitmap old = currentBitmap;
+        currentBitmap = bitmap;
+        if (frameView != null) {
+            frameView.setBitmap(bitmap);
+        }
+        if (old != null && old != bitmap && !old.isRecycled()) {
+            old.recycle();
+        }
+        if (sizeChanged && !closed) {
+            updateLayoutSizeAndSnap(false);
+        }
     }
 
     public void refreshControls() {

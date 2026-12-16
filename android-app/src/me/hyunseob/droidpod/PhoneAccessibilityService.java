@@ -134,8 +134,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
             @Override
             public void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight) {
                 PipOverlay pip = pipOverlay;
-                if (pip != null) {
+                if (pip == null) {
+                    if (preview != null && !preview.isRecycled()) preview.recycle();
+                    return;
+                }
+                if (pip.isShown()) {
                     pip.updateFrame(preview, logicalWidth, logicalHeight);
+                    return;
+                }
+                if (VirtualDisplayController.get().isPipAllowed() && isScreenOn() && !isLocked()) {
+                    pip.showWithFrame(preview, logicalWidth, logicalHeight);
                 } else if (preview != null && !preview.isRecycled()) {
                     preview.recycle();
                 }
@@ -172,7 +180,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if ((Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act))
                             && isScreenOn() && !isLocked()
                             && VirtualDisplayController.get().isActive()) {
-                        showPipOverlay();
+                        VirtualDisplayController.get().setPipAllowed(true);
+                        if (VirtualDisplayController.get().hasFrame()) {
+                            showPipOverlay();
+                        }
                     }
                 }
             };

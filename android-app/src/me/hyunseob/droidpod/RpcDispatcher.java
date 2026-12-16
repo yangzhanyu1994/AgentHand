@@ -24,6 +24,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
 import me.hyunseob.droidpod.shell.ShellManager;
+import me.hyunseob.droidpod.shell.ShellPolicy;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -121,6 +122,7 @@ final class RpcDispatcher {
         JSONObject result = null;
         boolean overlayStarted = false;
         boolean usingVirtual = false;
+        boolean wasVirtualActive = false;
         boolean provisional = false;
         try {
             busyWith = action;
@@ -131,6 +133,7 @@ final class RpcDispatcher {
                 // Node ids from before this input are no longer added to by a find.
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
+                wasVirtualActive = VirtualDisplayController.get().isActive();
                 usingVirtual = prepareVirtualForAction(action, true, ax);
                 overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                 if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
@@ -142,6 +145,10 @@ final class RpcDispatcher {
                     // An unexpected failure mid-action says nothing about delivery.
                     Log.e(TAG, "RPC " + action + " failed", t);
                     result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
+                }
+                if (usingVirtual && !wasVirtualActive
+                        && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))) {
+                    VirtualDisplayController.get().release();
                 }
             }
         } finally {
@@ -169,6 +176,7 @@ final class RpcDispatcher {
         if (!Prefs.virtualDisplayEnabled(ctx) || !ShellManager.get().isReady()) return false;
         if ("global_action".equals(action) && !mutating) return false;
         VirtualDisplayController vd = VirtualDisplayController.get();
+        if (!ShellPolicy.shouldUseVirtualDisplay(action, vd.isActive())) return false;
         if (!vd.ensureDisplay(ctx)) return false;
         vd.beginAction();
         if (Prefs.fastModeEnabled(ctx)) {
@@ -178,7 +186,10 @@ final class RpcDispatcher {
             ax.hideOverlay();
             ax.screenHold.cancel();
             if (ax.isScreenOn() && !ax.isLocked()) {
-                ax.showPipOverlay();
+                vd.setPipAllowed(true);
+                if (vd.hasFrame()) {
+                    ax.showPipOverlay();
+                }
             }
             if (mutating) ax.beginVirtualStep();
         }

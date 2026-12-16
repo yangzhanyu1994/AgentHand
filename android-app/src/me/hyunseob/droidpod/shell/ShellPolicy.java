@@ -75,6 +75,15 @@ public final class ShellPolicy {
         return t instanceof SecurityException;
     }
 
+    /**
+     * 仅当虚拟屏已存在，或本次动作会启动新内容（open_app / open_url）时，
+     * 才进入或创建虚拟屏；避免 get_tree / screenshot 等只读探针凭空拉起空虚拟屏并弹出黑屏浮窗。
+     */
+    public static boolean shouldUseVirtualDisplay(String action, boolean alreadyActive) {
+        if (alreadyActive) return true;
+        return "open_app".equals(action) || "open_url".equals(action);
+    }
+
     /** 读写系统全局设置的端口抽象。 */
     public interface GlobalSettingPort {
         String read(String key);
