@@ -13,6 +13,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -89,6 +90,7 @@ public final class VirtualDisplayController {
     private ImageReader reader;
 
     private volatile int displayId = -1;
+    private IBinder ownerBinder;
     private int bufferWidth;
     private int bufferHeight;
     private int bufferDpi;
@@ -222,11 +224,18 @@ public final class VirtualDisplayController {
 
         synchronized (lifecycleLock) {
             touchActivityLocked();
-            if (displayId > Display.DEFAULT_DISPLAY) {
-                renewCpuWakeLock();
-                return true;
-            }
             displayManager = (DisplayManager) appContext.getSystemService(Context.DISPLAY_SERVICE);
+            if (displayId > Display.DEFAULT_DISPLAY) {
+                boolean sameOwner = ownerBinder != null && ownerBinder == bridge.asBinder();
+                Display live = displayManager != null ? displayManager.getDisplay(displayId) : null;
+                if (sameOwner && live != null) {
+                    renewCpuWakeLock();
+                    return true;
+                }
+                Log.w(TAG, "Detaching stale virtual display id=" + displayId
+                        + " sameOwner=" + sameOwner + " live=" + (live != null));
+                resetLocalStateLocked();
+            }
             int[] sizeAndDpi = computeTargetSpec(ctx);
             bufferWidth = sizeAndDpi[0];
             bufferHeight = sizeAndDpi[1];
@@ -250,6 +259,7 @@ public final class VirtualDisplayController {
                 return false;
             }
             displayId = createdId;
+            ownerBinder = bridge.asBinder();
             try {
                 displayTrusted = bridge.isDisplayTrusted(createdId);
             } catch (Throwable ignored) {
@@ -506,25 +516,52 @@ public final class VirtualDisplayController {
         return false;
     }
 
+    private void resetLocalStateLocked() {
+        displayId = -1;
+        ownerBinder = null;
+        manualTakeover = false;
+        pipExpanded = false;
+        pipAllowed = false;
+        displayTrusted = false;
+        interactiveQuality = false;
+        activePackage = "";
+        synchronized (idleTimerLock) {
+            inFlightActions = 0;
+            lastActionEndUptimeMs = 0L;
+            recentGapIdx = 0;
+            recentGapCount = 0;
+            cancelIdleTimersLocked();
+        }
+        cleanupLocalLocked();
+    }
+
+    /** 助手进程断连或重连时立即注销本地死屏状态，不访问远端 Binder，避免锁反转与幽灵黑屏。 */
+    public void detachDeadDisplay() {
+        boolean hadDisplay;
+        synchronized (lifecycleLock) {
+            hadDisplay = displayId > Display.DEFAULT_DISPLAY || reader != null || readerThread != null;
+            if (hadDisplay) {
+                resetLocalStateLocked();
+            } else {
+                ownerBinder = null;
+            }
+        }
+        synchronized (mutedPackages) {
+            mutedPackages.clear();
+            userUnmutedPackages.clear();
+        }
+        releaseCpuWakeLock();
+        if (hadDisplay) {
+            FrameListener l = frameListener;
+            if (l != null) l.onDisplayReleased();
+        }
+    }
+
     public void release() {
         int idToRelease;
         synchronized (lifecycleLock) {
             idToRelease = displayId;
-            displayId = -1;
-            manualTakeover = false;
-            pipExpanded = false;
-            pipAllowed = false;
-            displayTrusted = false;
-            interactiveQuality = false;
-            activePackage = "";
-            synchronized (idleTimerLock) {
-                inFlightActions = 0;
-                lastActionEndUptimeMs = 0L;
-                recentGapIdx = 0;
-                recentGapCount = 0;
-                cancelIdleTimersLocked();
-            }
-            cleanupLocalLocked();
+            resetLocalStateLocked();
         }
         releaseCpuWakeLock();
 

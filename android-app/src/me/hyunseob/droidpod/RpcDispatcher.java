@@ -146,8 +146,9 @@ final class RpcDispatcher {
                     Log.e(TAG, "RPC " + action + " failed", t);
                     result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
                 }
-                if (usingVirtual && !wasVirtualActive
-                        && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))) {
+                if (usingVirtual
+                        && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
+                        && (!wasVirtualActive || !VirtualDisplayController.get().hasFrame())) {
                     VirtualDisplayController.get().release();
                 } else if (usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
                         && !ax.isPipShown() && VirtualDisplayController.get().isActive()) {
@@ -605,17 +606,52 @@ final class RpcDispatcher {
         return out;
     }
 
-    private JSONObject openAppOnVirtualDisplay(JSONObject p, String targetPkg,
-                                               PhoneAccessibilityService ax, VirtualDisplayController vd) throws Exception {
+    @FunctionalInterface
+    private interface VirtualLaunchCall {
+        int launch(ShellBridge bridge, int displayId) throws Exception;
+    }
+
+    /** 在虚拟屏启动应用或链接时，若遇助手重连导致的无效旧屏错误，自动重建虚拟屏并重试一次。 */
+    private int launchInVirtualWithRetry(VirtualDisplayController vd, PhoneAccessibilityService ax,
+                                         VirtualLaunchCall call) {
         ShellBridge bridge = ShellManager.get().bridge();
         int displayId = vd.getDisplayId();
-        if (bridge == null || displayId <= 0) {
+        int code = ShellBridge.START_ERROR;
+        if (bridge != null && displayId > 0) {
+            try {
+                bridge.watchMainScreen(2500);
+                code = call.launch(bridge, displayId);
+            } catch (Throwable ignored) {
+                code = ShellBridge.START_ERROR;
+            }
+        }
+        if (code != ShellBridge.START_ERROR) return code;
+
+        vd.release();
+        if (!vd.ensureDisplay(ctx)) return ShellBridge.START_ERROR;
+        vd.beginAction();
+        if (ax != null && ax.isScreenOn() && !ax.isLocked()) {
+            vd.setPipAllowed(true);
+        }
+        bridge = ShellManager.get().bridge();
+        displayId = vd.getDisplayId();
+        if (bridge == null || displayId <= 0) return ShellBridge.START_ERROR;
+        try {
+            bridge.watchMainScreen(2500);
+            return call.launch(bridge, displayId);
+        } catch (Throwable ignored) {
+            return ShellBridge.START_ERROR;
+        }
+    }
+
+    private JSONObject openAppOnVirtualDisplay(JSONObject p, String targetPkg,
+                                               PhoneAccessibilityService ax, VirtualDisplayController vd) throws Exception {
+        if (ShellManager.get().bridge() == null || vd.getDisplayId() <= 0) {
             throw BridgeException.notSent("launch_failed", "Virtual display shell helper is unavailable.");
         }
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
         long watchSince = SystemClock.uptimeMillis();
-        bridge.watchMainScreen(2500);
-        int code = bridge.startApp(displayId, targetPkg);
+        int code = launchInVirtualWithRetry(vd, ax, (bridge, did) -> bridge.startApp(did, targetPkg));
         if (code == ShellBridge.START_IN_USE_ON_MAIN) {
             throw BridgeException.notSent("app_in_use_on_main",
                     targetPkg + " is currently open on your main screen.");
@@ -626,16 +662,20 @@ final class RpcDispatcher {
         if (code != ShellBridge.START_OK) {
             throw BridgeException.notSent("launch_failed", "Shell helper could not start " + targetPkg + ".");
         }
+        ShellBridge bridge = ShellManager.get().bridge();
+        int displayId = vd.getDisplayId();
         vd.setActivePackage(targetPkg);
         vd.muteForAgentIfAllowed(targetPkg);
-        pullBackMainArrivals(bridge, displayId, watchSince);
+        if (bridge != null && displayId > 0) {
+            pullBackMainArrivals(bridge, displayId, watchSince);
+        }
 
         JSONObject out = new JSONObject();
         out.put("outcome", BridgeException.SENT);
         out.put("package", targetPkg);
         if (ax != null) {
             boolean ok = ax.waitForForeground(targetPkg, 3500);
-            if (!ok) pullBackMainArrivals(bridge, displayId, watchSince);
+            if (!ok && bridge != null && displayId > 0) pullBackMainArrivals(bridge, displayId, watchSince);
             boolean launched = ok || ax.waitForForeground(targetPkg, 1200);
             out.put("launched", launched);
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p, launched ? 300L : 600L);
@@ -698,15 +738,13 @@ final class RpcDispatcher {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         VirtualDisplayController vd = VirtualDisplayController.get();
         if (vd.isActive()) {
-            ShellBridge bridge = ShellManager.get().bridge();
-            int displayId = vd.getDisplayId();
-            if (bridge == null || displayId <= 0) {
+            if (ShellManager.get().bridge() == null || vd.getDisplayId() <= 0) {
                 throw BridgeException.notSent("launch_failed", "Virtual display shell helper is unavailable.");
             }
             PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
             long watchSince = SystemClock.uptimeMillis();
-            bridge.watchMainScreen(2500);
-            int code = bridge.startView(displayId, uri.toString(), null);
+            final String targetUri = uri.toString();
+            int code = launchInVirtualWithRetry(vd, ax, (bridge, did) -> bridge.startView(did, targetUri, null));
             if (code == ShellBridge.START_IN_USE_ON_MAIN) {
                 throw BridgeException.notSent("app_in_use_on_main",
                         "The handler app is currently open on your main screen.");
@@ -717,12 +755,16 @@ final class RpcDispatcher {
             if (code != ShellBridge.START_OK) {
                 throw BridgeException.notSent("launch_failed", "Shell helper could not open URL.");
             }
-            pullBackMainArrivals(bridge, displayId, watchSince);
+            ShellBridge bridge = ShellManager.get().bridge();
+            int displayId = vd.getDisplayId();
+            if (bridge != null && displayId > 0) {
+                pullBackMainArrivals(bridge, displayId, watchSince);
+            }
             JSONObject out = new JSONObject();
             out.put("outcome", BridgeException.SENT);
             if (ax != null) {
                 boolean changed = ax.waitForChange(before, 2500);
-                pullBackMainArrivals(bridge, displayId, watchSince);
+                if (bridge != null && displayId > 0) pullBackMainArrivals(bridge, displayId, watchSince);
                 String fg = ax.foregroundPackage();
                 if (!fg.isEmpty()) vd.muteForAgentIfAllowed(fg);
                 ax.finishAction(out, before, SystemClock.uptimeMillis(), p, changed ? 300L : 600L);

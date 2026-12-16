@@ -274,6 +274,12 @@ public final class ShellManager {
             Log.w(TAG, "Shell helper ping failed", t);
             return;
         }
+        // 先清掉旧连接残留的本地死屏与远端孤儿屏，再发布新 bridge，避免异步反杀刚建好的新屏
+        VirtualDisplayController.get().detachDeadDisplay();
+        try {
+            candidate.releaseAll();
+        } catch (Throwable ignored) {
+        }
         try {
             binder.linkToDeath(() -> {
                 Log.w(TAG, "Shell helper binder died (" + mode.wireName + ")");
@@ -285,24 +291,27 @@ public final class ShellManager {
         this.activeMode = mode;
         this.lastError = "";
         notifyChanged();
-        bgExec.execute(() -> {
-            if (!VirtualDisplayController.get().isActive()) {
-                try {
-                    candidate.releaseAll();
-                } catch (Throwable ignored) {
-                }
-            }
-            if (animationHold != null && animationHold.isHolding()) {
-                animationHold.restore();
-            }
-        });
+        if (animationHold != null && animationHold.isHolding()) {
+            bgExec.execute(() -> animationHold.restore());
+        }
     }
 
-    private synchronized void clearBridge() {
-        this.bridge = null;
-        this.activeMode = Mode.NONE;
-        this.shizukuBindRequested = false;
+    private void clearBridge() {
+        boolean wasShizuku;
+        synchronized (this) {
+            wasShizuku = this.activeMode == Mode.SHIZUKU;
+            this.bridge = null;
+            this.activeMode = Mode.NONE;
+            this.shizukuBindRequested = false;
+        }
         notifyChanged();
+        bgExec.execute(() -> {
+            VirtualDisplayController.get().detachDeadDisplay();
+            Context ctx = appContext;
+            if (wasShizuku && ctx != null && shizuku.isRunning() && shizuku.isPermissionGranted() && !isReady()) {
+                bindShizuku(ctx);
+            }
+        });
     }
 
     public void holdAnimations() {
