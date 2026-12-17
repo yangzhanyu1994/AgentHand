@@ -212,6 +212,69 @@ public final class PipPhysics {
         return prefix + " · " + step;
     }
 
+    // 与 Android AudioManager / NotificationManager 对齐的系统铃声与勿扰常量（供纯 Java 单测）
+    public static final int RINGER_SILENT = 0;
+    public static final int RINGER_VIBRATE = 1;
+    public static final int RINGER_NORMAL = 2;
+
+    public static final int DND_ALL = 1;
+    public static final int DND_PRIORITY = 2;
+    public static final int DND_NONE = 3;
+    public static final int DND_ALARMS = 4;
+
+    public enum CompletionCue {
+        NONE,
+        VIBRATE_ONLY,
+        SOUND_AND_VIBRATE
+    }
+
+    /**
+     * 根据系统响铃模式与勿扰状态决定任务完成时的声振反馈：
+     * 响铃模式放「叮」声 + 轻震一下；震动模式仅轻震一下；静音或完全/仅闹钟勿扰时静默。
+     */
+    public static CompletionCue decideCompletionCue(int ringerMode, int dndFilter) {
+        if (dndFilter == DND_NONE || dndFilter == DND_ALARMS) {
+            return CompletionCue.NONE;
+        }
+        if (ringerMode == RINGER_NORMAL) {
+            return CompletionCue.SOUND_AND_VIBRATE;
+        }
+        if (ringerMode == RINGER_VIBRATE) {
+            return CompletionCue.VIBRATE_ONLY;
+        }
+        return CompletionCue.NONE;
+    }
+
+    /**
+     * 合成 340ms 类苹果清脆玻璃风铃「叮」声（16-bit 单声道 PCM）：
+     * B6 (1975.53 Hz) 主音叠加上八度泛音与 E6 起音过渡，首尾归零防爆音。
+     */
+    public static short[] synthesizeDingPcm16(int sampleRate) {
+        int rate = sampleRate > 0 ? sampleRate : 44100;
+        int total = Math.max(1, Math.round(rate * 0.34f));
+        short[] pcm = new short[total];
+        int fadeIn = Math.max(1, Math.round(rate * 0.004f));
+        int fadeOut = Math.max(1, Math.round(rate * 0.020f));
+        double scale = (0.62 * Short.MAX_VALUE) / 1.40;
+        for (int i = 0; i < total; i++) {
+            double t = (double) i / rate;
+            double inGain = i < fadeIn ? (double) i / fadeIn : 1.0;
+            int tail = total - 1 - i;
+            double outGain = tail < fadeOut ? (double) tail / fadeOut : 1.0;
+            double decay = Math.exp(-t / 0.11);
+            double pre = (t < 0.06)
+                    ? 0.16 * Math.exp(-t / 0.020) * Math.sin(2.0 * Math.PI * 1318.51 * t)
+                    : 0.0;
+            double body = Math.sin(2.0 * Math.PI * 1975.53 * t)
+                    + 0.24 * Math.exp(-t / 0.055) * Math.sin(2.0 * Math.PI * 3951.06 * t);
+            long sample = Math.round((body + pre) * decay * inGain * outGain * scale);
+            if (sample > Short.MAX_VALUE) sample = Short.MAX_VALUE;
+            else if (sample < Short.MIN_VALUE) sample = Short.MIN_VALUE;
+            pcm[i] = (short) sample;
+        }
+        return pcm;
+    }
+
     private static String sanitizeWhitespace(String raw) {
         if (raw == null) return "";
         StringBuilder sb = new StringBuilder(raw.length());

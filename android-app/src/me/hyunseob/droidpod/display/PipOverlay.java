@@ -275,6 +275,7 @@ public final class PipOverlay {
             }
             completionFlashing = true;
             completionElapsedSec = 0f;
+            CompletionFeedback.playAsync(service);
             updateControlsState();
             updateLayoutSizeAndSnap(true);
             startAnimIfNeeded();

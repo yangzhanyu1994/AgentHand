@@ -81,5 +81,34 @@ final class PipPhysicsTest {
         Check.eq("Muse执行 · 点击「待收货」", PipPhysics.buildIslandTicker("Muse执行", "点击「待收货」"), "ticker joins prefix and step");
         Check.eq("Muse执行", PipPhysics.buildIslandTicker("Muse执行", ""), "empty step returns prefix only");
         Check.eq("Muse执行", PipPhysics.buildIslandTicker("Muse执行", "Muse执行"), "duplicate step omitted");
+
+        // 完成声振反馈模式决策
+        Check.eq(PipPhysics.CompletionCue.SOUND_AND_VIBRATE,
+                PipPhysics.decideCompletionCue(PipPhysics.RINGER_NORMAL, PipPhysics.DND_ALL),
+                "normal ringer plays sound and vibrates");
+        Check.eq(PipPhysics.CompletionCue.VIBRATE_ONLY,
+                PipPhysics.decideCompletionCue(PipPhysics.RINGER_VIBRATE, PipPhysics.DND_ALL),
+                "vibrate mode vibrates only");
+        Check.eq(PipPhysics.CompletionCue.NONE,
+                PipPhysics.decideCompletionCue(PipPhysics.RINGER_SILENT, PipPhysics.DND_ALL),
+                "silent mode suppresses cue");
+        Check.eq(PipPhysics.CompletionCue.NONE,
+                PipPhysics.decideCompletionCue(PipPhysics.RINGER_NORMAL, PipPhysics.DND_NONE),
+                "full DND suppresses sound and vibration");
+        Check.eq(PipPhysics.CompletionCue.NONE,
+                PipPhysics.decideCompletionCue(PipPhysics.RINGER_NORMAL, PipPhysics.DND_ALARMS),
+                "alarms-only DND suppresses sound and vibration");
+
+        // 叮声 PCM 合成校验
+        short[] ding = PipPhysics.synthesizeDingPcm16(44100);
+        Check.eq(Math.round(44100 * 0.34f), ding.length, "ding PCM sample count matches 340ms");
+        Check.eq(0, (int) ding[0], "ding starts at zero to avoid click");
+        Check.eq(0, (int) ding[ding.length - 1], "ding ends at zero to avoid click");
+        int peak = 0;
+        for (short s : ding) {
+            int abs = Math.abs((int) s);
+            if (abs > peak) peak = abs;
+        }
+        Check.that(peak > 5000 && peak <= Short.MAX_VALUE, "ding PCM has clean audible peak without clipping");
     }
 }
