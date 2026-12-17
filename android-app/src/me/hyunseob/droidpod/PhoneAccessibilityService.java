@@ -156,7 +156,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             @Override
             public void onPipIdleHide() {
                 PipOverlay pip = pipOverlay;
-                if (pip != null) pip.flashCompletionAndHide();
+                if (pip != null) pip.hide();
             }
 
             @Override

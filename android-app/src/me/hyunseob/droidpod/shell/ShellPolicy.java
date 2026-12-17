@@ -31,17 +31,17 @@ public final class ShellPolicy {
     public static final int SDK_UPSIDE_DOWN_CAKE = 34;
 
     // PiP 浮窗空闲自适应隐藏边界（毫秒）
-    public static final long PIP_HIDE_MIN_MS = 4_500L;
-    public static final long PIP_HIDE_DEFAULT_MS = 6_000L;
-    public static final long PIP_HIDE_MAX_MS = 12_000L;
+    public static final long PIP_HIDE_MIN_MS = 12_000L;
+    public static final long PIP_HIDE_DEFAULT_MS = 15_000L;
+    public static final long PIP_HIDE_MAX_MS = 22_000L;
 
     /**
      * 根据会话内相邻两步最大思考间隔动态计算浮窗兜底空闲隐藏时间：
-     * 快模型自动收敛到 4.5 秒，慢模型动态放宽至 1.25x + 1.5 秒（封顶 12 秒）。
+     * 避免云端模型正常思考耗时内误收起（最小 12 秒，默认 15 秒，封顶 22 秒）。
      */
     public static long adaptivePipHideMs(long recentMaxGapMs) {
         if (recentMaxGapMs <= 0L) return PIP_HIDE_DEFAULT_MS;
-        long target = Math.round(recentMaxGapMs * 1.25) + 1_500L;
+        long target = Math.round(recentMaxGapMs * 1.5) + 3_000L;
         return Math.max(PIP_HIDE_MIN_MS, Math.min(PIP_HIDE_MAX_MS, target));
     }
 
