@@ -97,7 +97,7 @@ final class RpcDispatcher {
             return BridgeException.guarded("paused", "AgentHand is paused on the phone.").toJson(true);
         }
         if (!mutating) {
-            boolean usingVirtual = prepareVirtualForAction(action, false, ax);
+            boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
             JSONObject result;
             try {
@@ -134,7 +134,7 @@ final class RpcDispatcher {
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
                 wasVirtualActive = VirtualDisplayController.get().isActive();
-                usingVirtual = prepareVirtualForAction(action, true, ax);
+                usingVirtual = prepareVirtualForAction(action, true, ax, callerName);
                 overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                 if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
                 try {
@@ -151,8 +151,11 @@ final class RpcDispatcher {
                         && (!wasVirtualActive || !VirtualDisplayController.get().hasVisibleFrame())) {
                     VirtualDisplayController.get().release();
                 } else if (usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
-                        && !ax.isPipShown() && VirtualDisplayController.get().hasVisibleFrame()) {
-                    VirtualDisplayController.get().pushCachedPreview();
+                        && !ax.isPipShown()) {
+                    ax.showPipOverlay();
+                    if (VirtualDisplayController.get().hasVisibleFrame()) {
+                        VirtualDisplayController.get().pushCachedPreview();
+                    }
                 }
             }
         } finally {
@@ -175,13 +178,17 @@ final class RpcDispatcher {
         return result;
     }
 
-    private boolean prepareVirtualForAction(String action, boolean mutating, PhoneAccessibilityService ax) {
+    private boolean prepareVirtualForAction(String action, boolean mutating, PhoneAccessibilityService ax,
+                                            String callerName) {
         if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return false;
         if (!Prefs.virtualDisplayEnabled(ctx)) return false;
         if (!ShellManager.get().ensureReady(ctx, 2000L)) return false;
         if ("global_action".equals(action) && !mutating) return false;
         VirtualDisplayController vd = VirtualDisplayController.get();
         if (!ShellPolicy.shouldUseVirtualDisplay(action, vd.isActive())) return false;
+        if (callerName != null && !callerName.trim().isEmpty()) {
+            vd.setActiveCallerName(callerName.trim());
+        }
         boolean pipAllowed = ax != null && ax.isScreenOn() && !ax.isLocked();
         if (pipAllowed) {
             vd.setPipAllowed(true);
@@ -196,6 +203,7 @@ final class RpcDispatcher {
             ax.screenHold.cancel();
             if (pipAllowed) {
                 vd.setPipAllowed(true);
+                ax.showPipOverlay();
                 if (vd.hasVisibleFrame()) {
                     vd.pushCachedPreview();
                 }
@@ -671,6 +679,7 @@ final class RpcDispatcher {
         ShellBridge bridge = ShellManager.get().bridge();
         int displayId = vd.getDisplayId();
         vd.setActivePackage(targetPkg);
+        if (ax != null) ax.refreshPipOverlay();
         vd.muteForAgentIfAllowed(targetPkg);
         if (bridge != null && displayId > 0) {
             pullBackMainArrivals(bridge, displayId, watchSince);

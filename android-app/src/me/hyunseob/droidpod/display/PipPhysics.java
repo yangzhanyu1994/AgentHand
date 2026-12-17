@@ -109,4 +109,81 @@ public final class PipPhysics {
             return Math.abs(m.position - target) < REST_DISTANCE && Math.abs(m.velocity) < REST_VELOCITY;
         }
     }
+
+    /** 顶部居中灵动岛胶囊的像素几何参数。 */
+    public static final class IslandLayout {
+        public final int x;
+        public final int y;
+        public final int width;
+        public final int height;
+        public final int cutoutGap;
+
+        public IslandLayout(int x, int y, int width, int height, int cutoutGap) {
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+            this.cutoutGap = cutoutGap;
+        }
+    }
+
+    /**
+     * 计算顶部居中灵动岛胶囊的位置、宽高与居中前摄避让间距：
+     * - 当顶部存在居中挖孔时，胶囊纵向对齐挖孔中心并在左右之间预留透明/纯黑避让空隙；
+     * - 左右至少保留 {@code sideReservePx} 避免遮挡状态栏时间与信号电池。
+     */
+    public static IslandLayout computeIslandLayout(
+            int screenWidth,
+            int cutoutLeft, int cutoutTop, int cutoutRight, int cutoutBottom,
+            int desiredWidth, int minHeight, int minTopPx, int sideReservePx, int minGapPx) {
+        int safeScreenW = Math.max(1, screenWidth);
+        int safeMinGap = Math.max(4, minGapPx);
+        int safeMinHeight = Math.max(1, minHeight);
+        int safeMinTop = Math.max(0, minTopPx);
+        int safeSideReserve = Math.max(0, sideReservePx);
+
+        int maxWidth = Math.max(safeMinGap + 40, safeScreenW - safeSideReserve * 2);
+        int width = Math.min(Math.max(desiredWidth, safeMinGap + 40), maxWidth);
+        width = Math.min(width, safeScreenW);
+
+        boolean hasCutout = cutoutRight > cutoutLeft && cutoutBottom > cutoutTop;
+        int cutoutCenterX = (cutoutLeft + cutoutRight) / 2;
+        boolean centeredCutout = hasCutout
+                && Math.abs(cutoutCenterX - safeScreenW / 2) <= Math.max(24, safeScreenW / 8);
+
+        int cutoutGap;
+        int height;
+        int y;
+        if (centeredCutout) {
+            int rawGap = (cutoutRight - cutoutLeft) + safeMinGap / 2;
+            cutoutGap = Math.min(width / 3, Math.max(safeMinGap, rawGap));
+            height = Math.max(safeMinHeight, (cutoutBottom - cutoutTop) + 8);
+            int cutoutCenterY = (cutoutTop + cutoutBottom) / 2;
+            y = Math.max(safeMinTop, cutoutCenterY - height / 2);
+        } else {
+            cutoutGap = Math.max(8, safeMinGap / 2);
+            height = safeMinHeight;
+            y = safeMinTop;
+        }
+        int x = Math.max(0, (safeScreenW - width) / 2);
+        return new IslandLayout(x, y, width, height, cutoutGap);
+    }
+
+    /** 清洗并截断灵动岛展示的客户端/应用名称，空值时返回 fallback。 */
+    public static String formatDisplayName(String raw, String fallback, int maxChars) {
+        if (raw == null) return fallback;
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                sb.append(' ');
+            } else {
+                sb.append(c);
+            }
+        }
+        String clean = sb.toString().trim().replaceAll("\\s+", " ");
+        if (clean.isEmpty()) return fallback;
+        if (maxChars <= 0 || clean.length() <= maxChars) return clean;
+        return clean.substring(0, maxChars) + "…";
+    }
 }

@@ -415,6 +415,8 @@
     <string name="toast_activity_cleared">Recent activity cleared.</string>
     <string name="toast_activity_clear_failed">Could not clear the activity. Try again.</string>
     <string name="pip_pill_label">AgentHand</string>
+    <string name="pip_island_working">Active</string>
+    <string name="pip_loading_preview">Loading screen…</string>
     <string name="pip_takeover">Take over</string>
     <string name="pip_hand_back">Hand back</string>
     <string name="pip_back">Back</string>

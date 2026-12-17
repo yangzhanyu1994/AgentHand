@@ -109,6 +109,7 @@ public final class VirtualDisplayController {
     private volatile boolean pipExpanded;
     private volatile boolean pipAllowed;
     private volatile boolean displayTrusted;
+    private volatile String activeCallerName = "";
     private volatile String activePackage = "";
     private volatile FrameListener frameListener;
     private ScheduledFuture<?> pipHideFuture;
@@ -153,6 +154,14 @@ public final class VirtualDisplayController {
 
     public boolean isDisplayTrusted() {
         return displayTrusted;
+    }
+
+    public String getActiveCallerName() {
+        return activeCallerName;
+    }
+
+    public void setActiveCallerName(String callerName) {
+        this.activeCallerName = callerName == null ? "" : callerName;
     }
 
     public String getActivePackage() {
@@ -535,6 +544,7 @@ public final class VirtualDisplayController {
         pipAllowed = false;
         displayTrusted = false;
         interactiveQuality = false;
+        activeCallerName = "";
         activePackage = "";
         synchronized (idleTimerLock) {
             inFlightActions = 0;

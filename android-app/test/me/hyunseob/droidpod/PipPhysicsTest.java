@@ -31,5 +31,37 @@ final class PipPhysicsTest {
             Check.that(m.position <= 858f, "critically damped spring does not overshoot significantly");
         }
         Check.that(spring.settled(m, 856f), "spring settles within 1s");
+
+        // 居中挖孔：胶囊居中对齐挖孔中心并预留避让间隙
+        PipPhysics.IslandLayout centered = PipPhysics.computeIslandLayout(
+                1080, 505, 16, 575, 86, 560, 84, 12, 180, 48);
+        Check.eq(560, centered.width, "centered island keeps desired width when room allows");
+        Check.eq((1080 - 560) / 2, centered.x, "centered island sits horizontally centered");
+        Check.eq(94, centered.cutoutGap, "centered cutout gap covers camera width plus padding");
+        Check.eq(84, centered.height, "centered island height covers cutout height");
+        Check.eq(12, centered.y, "centered island y clamps to minTopPx");
+
+        // 无挖孔：使用紧凑中心间隙与最小顶部间距
+        PipPhysics.IslandLayout noCutout = PipPhysics.computeIslandLayout(
+                1080, 0, 0, 0, 0, 520, 84, 12, 180, 48);
+        Check.eq(24, noCutout.cutoutGap, "no cutout uses compact center gap");
+        Check.eq(12, noCutout.y, "no cutout aligns to minTopPx");
+
+        // 侧置非居中挖孔：不当作居中摄像头处理
+        PipPhysics.IslandLayout leftHole = PipPhysics.computeIslandLayout(
+                1080, 40, 16, 110, 86, 520, 84, 12, 180, 48);
+        Check.eq(24, leftHole.cutoutGap, "off-center cutout is not treated as centered hole");
+
+        // 窄屏钳制：避免挡住两侧状态栏时间与电量
+        PipPhysics.IslandLayout narrow = PipPhysics.computeIslandLayout(
+                640, 290, 14, 350, 74, 620, 80, 10, 160, 44);
+        Check.eq(320, narrow.width, "narrow screen clamps width to preserve side status icons");
+        Check.that(narrow.cutoutGap <= narrow.width / 3, "cutout gap bounded to one third of island width");
+
+        // 名称清洗与截断
+        Check.eq("操作中", PipPhysics.formatDisplayName("  \n\t ", "操作中", 8), "blank name returns fallback");
+        Check.eq("盒马鲜生", PipPhysics.formatDisplayName(" 盒马\n鲜生 ", "操作中", 8).replace(" ", ""), "control chars stripped");
+        Check.eq("Muse", PipPhysics.formatDisplayName("Muse", "AgentHand", 10), "short name kept intact");
+        Check.eq("企业微信办公版…", PipPhysics.formatDisplayName("企业微信办公版客户端", "操作中", 7), "long name truncated with ellipsis");
     }
 }

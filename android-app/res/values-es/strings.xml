@@ -412,6 +412,8 @@
     <string name="toast_activity_cleared">Actividad reciente borrada.</string>
     <string name="toast_activity_clear_failed">No se pudo borrar la actividad. Inténtalo de nuevo.</string>
     <string name="pip_pill_label">AgentHand</string>
+    <string name="pip_island_working">En curso</string>
+    <string name="pip_loading_preview">Cargando pantalla…</string>
     <string name="pip_takeover">Controlar</string>
     <string name="pip_hand_back">Devolver</string>
     <string name="pip_back">Atrás</string>

@@ -121,6 +121,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         overlay = new AgentOverlay(this);
         PipOverlay.Labels labels = new PipOverlay.Labels();
         labels.pillText = getString(R.string.pip_pill_label);
+        labels.workingText = getString(R.string.pip_island_working);
+        labels.loadingPreview = getString(R.string.pip_loading_preview);
         labels.takeover = getString(R.string.pip_takeover);
         labels.handBack = getString(R.string.pip_hand_back);
         labels.back = getString(R.string.pip_back);
@@ -183,6 +185,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             && vd.isActive()
                             && (vd.isActionInFlight() || vd.isManualTakeover() || vd.isPipExpanded())) {
                         vd.setPipAllowed(true);
+                        showPipOverlay();
                         if (vd.hasVisibleFrame()) {
                             vd.pushCachedPreview();
                         }
@@ -315,6 +318,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         PipOverlay pip = pipOverlay;
         if (pip != null) {
             pip.show();
+            pip.refreshControls();
+        }
+    }
+
+    public void refreshPipOverlay() {
+        PipOverlay pip = pipOverlay;
+        if (pip != null) {
             pip.refreshControls();
         }
     }

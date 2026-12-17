@@ -404,6 +404,8 @@
     <string name="toast_activity_cleared">최근 활동을 지웠습니다.</string>
     <string name="toast_activity_clear_failed">최근 활동을 지우지 못했습니다. 다시 시도하세요.</string>
     <string name="pip_pill_label">AgentHand</string>
+    <string name="pip_island_working">작업 중</string>
+    <string name="pip_loading_preview">화면 불러오는 중…</string>
     <string name="pip_takeover">직접 조작</string>
     <string name="pip_hand_back">반납</string>
     <string name="pip_back">뒤로</string>
