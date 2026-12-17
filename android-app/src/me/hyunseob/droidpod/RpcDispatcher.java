@@ -525,6 +525,15 @@ final class RpcDispatcher {
                 if (vActive) out.put("virtual_display_trusted", VirtualDisplayController.get().isDisplayTrusted());
                 out.put("shell_helper", ShellManager.get().getMode().wireName);
                 out.put("fast_mode", Prefs.fastModeEnabled(ctx));
+            } else if (Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(ctx)) {
+                ShellManager mgr = ShellManager.get();
+                out.put("execution_mode", "main_screen_fallback");
+                out.put("virtual_display_enabled", true);
+                out.put("virtual_display_ready", false);
+                out.put("shizuku_running", mgr.isShizukuRunning());
+                out.put("shizuku_granted", mgr.isShizukuPermissionGranted());
+                String err = mgr.getLastError();
+                if (err != null && !err.isEmpty()) out.put("shell_last_error", err);
             }
 
             JSONArray issues = collectStatusIssues(
@@ -799,7 +808,7 @@ final class RpcDispatcher {
         out.put("package", targetPkg);
         if (ax != null) {
             boolean ok = ax.waitForForeground(targetPkg, 3500);
-            if (!ok && bridge != null && displayId > 0) pullBackMainArrivals(bridge, displayId, watchSince);
+            if (bridge != null && displayId > 0) pullBackMainArrivals(bridge, displayId, watchSince);
             boolean launched = ok || ax.waitForForeground(targetPkg, 1200);
             out.put("launched", launched);
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p, launched ? 300L : 600L);

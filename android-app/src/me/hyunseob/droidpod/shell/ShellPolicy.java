@@ -84,6 +84,13 @@ public final class ShellPolicy {
         return "open_app".equals(action) || "open_url".equals(action);
     }
 
+    /**
+     * 判断主屏任务列表中的第 index 项是否处于前台可见态（用于过滤不可见历史后台任务）。
+     */
+    public static boolean isVisibleMainTask(boolean isVisible, boolean hasVisibilityField, int index) {
+        return hasVisibilityField ? isVisible : (index == 0);
+    }
+
     /** 读写系统全局设置的端口抽象。 */
     public interface GlobalSettingPort {
         String read(String key);

@@ -126,5 +126,12 @@ final class ShellPolicyTest {
         Check.that(ShellPolicy.shouldUseVirtualDisplay("screenshot", true), "active screenshot uses virtual display");
         Check.that(ShellPolicy.shouldUseVirtualDisplay("click", true), "active click uses virtual display");
         Check.that(ShellPolicy.shouldUseVirtualDisplay("open_app", true), "active open_app uses virtual display");
+
+        // 5. isVisibleMainTask 过滤主屏不可见历史后台任务
+        Check.that(ShellPolicy.isVisibleMainTask(true, true, 0), "visible task with field is visible");
+        Check.that(!ShellPolicy.isVisibleMainTask(false, true, 0),
+                "invisible top task with field is treated as background");
+        Check.that(ShellPolicy.isVisibleMainTask(false, false, 0), "index 0 without field is fallback visible");
+        Check.that(!ShellPolicy.isVisibleMainTask(false, false, 1), "index >0 without field is background");
     }
 }

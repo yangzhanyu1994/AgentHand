@@ -305,6 +305,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 Log.e(TAG, "inspect main tasks failed", t);
                 return START_ERROR;
             }
+            moveBackgroundTaskToDisplay(packageName, displayId);
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             beforeUse(displayId);
             Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
@@ -352,9 +353,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 return START_ERROR;
             }
             if (resolved.size() == 1 && resolved.get(0).activityInfo != null) {
-                intent.setComponent(new ComponentName(
-                        resolved.get(0).activityInfo.packageName,
-                        resolved.get(0).activityInfo.name));
+                String resolvedPkg = resolved.get(0).activityInfo.packageName;
+                intent.setComponent(new ComponentName(resolvedPkg, resolved.get(0).activityInfo.name));
+                moveBackgroundTaskToDisplay(resolvedPkg, displayId);
+            } else if (packageName != null && !packageName.isEmpty()) {
+                moveBackgroundTaskToDisplay(packageName, displayId);
             }
             beforeUse(displayId);
             Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
@@ -450,7 +453,9 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             List<Object> tasks = tasksOn(Display.DEFAULT_DISPLAY);
             synchronized (mainArrivals) {
                 baselineMainTasks.clear();
-                for (Object t : tasks) {
+                for (int i = 0; i < tasks.size(); i++) {
+                    Object t = tasks.get(i);
+                    if (!isTaskVisible(t, i)) continue;
                     int id = taskIdField.getInt(t);
                     if (topMain < 0) topMain = id;
                     baselineMainTasks.add(id);
@@ -470,14 +475,13 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         try {
             synchronized (mainArrivals) {
                 if (now <= mainWatchUntilUptime) {
-                    for (Object t : tasksOn(Display.DEFAULT_DISPLAY)) {
+                    List<Object> tasks = tasksOn(Display.DEFAULT_DISPLAY);
+                    for (int i = 0; i < tasks.size(); i++) {
+                        Object t = tasks.get(i);
                         int id = taskIdField.getInt(t);
-                        if (!baselineMainTasks.contains(id)) {
-                            boolean vis = taskIsVisibleField == null || taskIsVisibleField.getBoolean(t);
-                            if (vis) {
-                                baselineMainTasks.add(id);
-                                mainArrivals.add(new MainArrival(id, now));
-                            }
+                        if (!baselineMainTasks.contains(id) && isTaskVisible(t, i)) {
+                            baselineMainTasks.add(id);
+                            mainArrivals.add(new MainArrival(id, now));
                         }
                     }
                 }
@@ -495,13 +499,38 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         }
     }
 
+    private boolean isTaskVisible(Object task, int index) throws IllegalAccessException {
+        boolean visible = taskIsVisibleField != null && taskIsVisibleField.getBoolean(task);
+        return ShellPolicy.isVisibleMainTask(visible, taskIsVisibleField != null, index);
+    }
+
+    /** 启动前把主屏后台同包名的不可见历史任务预先迁入目标虚拟屏，避免系统将其直接拉回主屏前台。 */
+    private void moveBackgroundTaskToDisplay(String packageName, int displayId) {
+        if (packageName == null || packageName.isEmpty() || !ownDisplay(displayId)) return;
+        try {
+            List<Object> tasks = tasksOn(Display.DEFAULT_DISPLAY);
+            for (int i = 0; i < tasks.size(); i++) {
+                Object t = tasks.get(i);
+                if (!taskHasPackage(t, packageName)) continue;
+                if (isTaskVisible(t, i)) continue;
+                int id = taskIdField.getInt(t);
+                if (id > 0) {
+                    boolean moved = moveTask(id, displayId);
+                    Log.i(TAG, "Pre-moved background task " + id + " (" + packageName + ") -> display "
+                            + displayId + " ok=" + moved);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "moveBackgroundTaskToDisplay failed", t);
+        }
+    }
+
     private boolean inUseOnMainScreen(String packageName) throws Exception {
         List<Object> tasks = tasksOn(Display.DEFAULT_DISPLAY);
         for (int i = 0; i < tasks.size(); i++) {
             Object t = tasks.get(i);
             if (!taskHasPackage(t, packageName)) continue;
-            boolean vis = taskIsVisibleField != null ? taskIsVisibleField.getBoolean(t) : (i == 0);
-            if (vis) return true;
+            if (isTaskVisible(t, i)) return true;
         }
         return false;
     }
