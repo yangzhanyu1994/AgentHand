@@ -101,24 +101,16 @@ final class RpcDispatcher {
         if (!mutating) {
             boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName, p);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
-            boolean finishNow = false;
             JSONObject result;
             try {
                 result = dispatchInner(action, p, deadline);
-                if (usingVirtual && p.optBoolean("finish", false)
-                        && result != null && !result.has("error_code")
-                        && VirtualDisplayController.get().isActive()) {
-                    finishNow = true;
-                    result.put("virtual_display_closed", true);
-                    VirtualDisplayController.get().finishAndRelease();
-                }
             } catch (BridgeException e) {
                 result = failure(e, p, false);
             } catch (Throwable t) {
                 Log.e(TAG, "RPC " + action + " failed", t);
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
             } finally {
-                if (usingVirtual && !finishNow) VirtualDisplayController.get().endAction();
+                if (usingVirtual) VirtualDisplayController.get().endAction();
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
             return result;
@@ -157,7 +149,8 @@ final class RpcDispatcher {
                     Log.e(TAG, "RPC " + action + " failed", t);
                     result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
                 }
-                if (usingVirtual && p.optBoolean("finish", false)
+                boolean allowFinish = !"open_app".equals(action) && !"open_url".equals(action);
+                if (usingVirtual && allowFinish && p.optBoolean("finish", false)
                         && result != null && BridgeException.SENT.equals(result.optString("outcome"))
                         && !result.has("error_code")
                         && VirtualDisplayController.get().isActive()) {

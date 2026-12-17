@@ -19,10 +19,6 @@
               "description": "Default false. true returns an incremental screen_diff when possible.",
               "type": "boolean"
             },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
-              "type": "boolean"
-            },
             "format": {
               "description": "compact (default) or json (one object per node).",
               "enum": [
@@ -110,10 +106,6 @@
               ],
               "type": "object"
             },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
-              "type": "boolean"
-            },
             "grid": {
               "description": "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied.",
               "type": "boolean"
@@ -166,10 +158,6 @@
             "desc": {
               "description": "Content description; exact match wins over substring.",
               "type": "string"
-            },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
-              "type": "boolean"
             },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
@@ -234,10 +222,6 @@
           "properties": {
             "append": {
               "description": "Add to the existing text instead of replacing it.",
-              "type": "boolean"
-            },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
               "type": "boolean"
             },
             "full": {
@@ -333,10 +317,6 @@
               "description": "With until_text: require an exact match (case-insensitive) instead of a substring match. Default false.",
               "type": "boolean"
             },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
-              "type": "boolean"
-            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -393,10 +373,6 @@
               "description": "Require an exact match (case-insensitive) for text / text_gone instead of a substring match. Default false.",
               "type": "boolean"
             },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
-              "type": "boolean"
-            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -443,7 +419,7 @@
         "name": "phone_wait"
       },
       {
-        "description": "System action: back, home, recents, notifications (open the shade) or wake. wake reports honestly whether the screen came on and cannot unlock a locked phone. In background virtual display mode, \"home\" also closes the virtual display immediately.",
+        "description": "System action: back, home, recents, notifications (open the shade) or wake. wake reports honestly whether the screen came on and cannot unlock a locked phone. In background virtual display mode, call action:\"home\" with return_tree:false after confirming the final result to close the virtual display immediately.",
         "inputSchema": {
           "properties": {
             "action": {
@@ -491,10 +467,6 @@
             "app": {
               "type": "string"
             },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
-              "type": "boolean"
-            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -517,10 +489,6 @@
           "properties": {
             "allow_deep_link": {
               "description": "Allow a non-http(s) app scheme.",
-              "type": "boolean"
-            },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
               "type": "boolean"
             },
             "full": {
@@ -603,10 +571,6 @@
             },
             "exact": {
               "description": "With stop_on_text: exact (case-insensitive) match. Default false.",
-              "type": "boolean"
-            },
-            "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
               "type": "boolean"
             },
             "group_selector": {
@@ -746,7 +710,7 @@
         "inputSchema": {
           "properties": {
             "finish": {
-              "description": "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.",
+              "description": "Default false. Set true only when this batch is guaranteed to be the final step (no further reading or taps needed) to close the background virtual display immediately.",
               "type": "boolean"
             },
             "full": {
