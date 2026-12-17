@@ -104,12 +104,12 @@ final class ShellPolicyTest {
         Check.that(hold.hold(), "re-hold after restore succeeds");
         Check.that(writeCount[0] > afterRestoreWrites, "re-hold after restore writes settings again");
 
-        // 3. adaptivePipHideMs 自适应空闲隐藏时长校验
-        Check.eq(12_000L, ShellPolicy.adaptivePipHideMs(0L), "no gap uses default 12s");
-        Check.eq(6_000L, ShellPolicy.adaptivePipHideMs(1_000L), "fast model clamps to 6s min");
-        Check.eq(8_500L, ShellPolicy.adaptivePipHideMs(4_000L), "4s gap yields 8.5s");
-        Check.eq(17_500L, ShellPolicy.adaptivePipHideMs(10_000L), "10s gap yields 17.5s");
-        Check.eq(22_000L, ShellPolicy.adaptivePipHideMs(20_000L), "slow model clamps to 22s max");
+        // 3. adaptivePipHideMs 兜底空闲隐藏时长校验
+        Check.eq(6_000L, ShellPolicy.adaptivePipHideMs(0L), "no gap uses default 6s");
+        Check.eq(4_500L, ShellPolicy.adaptivePipHideMs(1_000L), "fast model clamps to 4.5s min");
+        Check.eq(6_500L, ShellPolicy.adaptivePipHideMs(4_000L), "4s gap yields 6.5s");
+        Check.eq(11_500L, ShellPolicy.adaptivePipHideMs(8_000L), "8s gap yields 11.5s");
+        Check.eq(12_000L, ShellPolicy.adaptivePipHideMs(20_000L), "slow model clamps to 12s max");
 
         // 4. shouldUseVirtualDisplay 仅在虚拟屏已存在或启动应用/链接时启用
         Check.that(ShellPolicy.shouldUseVirtualDisplay("open_app", false), "open_app activates virtual display");

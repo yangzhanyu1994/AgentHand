@@ -101,16 +101,24 @@ final class RpcDispatcher {
         if (!mutating) {
             boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName, p);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
+            boolean finishNow = false;
             JSONObject result;
             try {
                 result = dispatchInner(action, p, deadline);
+                if (usingVirtual && p.optBoolean("finish", false)
+                        && result != null && !result.has("error_code")
+                        && VirtualDisplayController.get().isActive()) {
+                    finishNow = true;
+                    result.put("virtual_display_closed", true);
+                    VirtualDisplayController.get().finishAndRelease();
+                }
             } catch (BridgeException e) {
                 result = failure(e, p, false);
             } catch (Throwable t) {
                 Log.e(TAG, "RPC " + action + " failed", t);
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
             } finally {
-                if (usingVirtual) VirtualDisplayController.get().endAction();
+                if (usingVirtual && !finishNow) VirtualDisplayController.get().endAction();
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
             return result;
@@ -126,6 +134,7 @@ final class RpcDispatcher {
         boolean usingVirtual = false;
         boolean wasVirtualActive = false;
         boolean provisional = false;
+        boolean finishNow = false;
         try {
             busyWith = action;
             if (VirtualDisplayController.get().isManualTakeover() && OVERLAY_ACTIONS.contains(action)) {
@@ -148,7 +157,17 @@ final class RpcDispatcher {
                     Log.e(TAG, "RPC " + action + " failed", t);
                     result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
                 }
-                if (usingVirtual
+                if (usingVirtual && p.optBoolean("finish", false)
+                        && result != null && BridgeException.SENT.equals(result.optString("outcome"))
+                        && !result.has("error_code")
+                        && VirtualDisplayController.get().isActive()) {
+                    finishNow = true;
+                    try {
+                        result.put("virtual_display_closed", true);
+                    } catch (Throwable ignored) {
+                    }
+                    VirtualDisplayController.get().finishAndRelease();
+                } else if (usingVirtual
                         && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
                         && (!wasVirtualActive || !VirtualDisplayController.get().hasVisibleFrame())) {
                     VirtualDisplayController.get().release();
@@ -173,7 +192,7 @@ final class RpcDispatcher {
             }
             busyWith = "";
             inputLock.unlock();
-            if (usingVirtual) VirtualDisplayController.get().endAction();
+            if (usingVirtual && !finishNow) VirtualDisplayController.get().endAction();
         }
         if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
         journalEnd(entry, result);

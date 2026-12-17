@@ -130,3 +130,37 @@ func TestPhoneBatchReadOnlyScopeAndValidation(t *testing.T) {
 		t.Errorf("empty steps should return invalid_args: %s", text3)
 	}
 }
+
+func TestPhoneBatchForwardsFinishToLastStep(t *testing.T) {
+	var seen []bridgeRequest
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		seen = append(seen, req)
+		out := map[string]any{"outcome": outcomeSent}
+		if req.Params["return_tree"] == true {
+			out["screen"] = screenFixture("compact")
+		}
+		return out
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"finish": true,
+		"steps": []any{
+			map[string]any{"action": "open_app", "app": "淘宝"},
+			map[string]any{"action": "click", "text": "待收货"},
+			map[string]any{"action": "sleep", "ms": 5},
+		},
+	})
+	if isErr {
+		t.Fatalf("phone_batch finish failed unexpectedly: %s", text)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("got %d bridge calls, want 2", len(seen))
+	}
+	if seen[0].Params["finish"] != nil {
+		t.Errorf("intermediate step must not receive finish: %+v", seen[0].Params)
+	}
+	if seen[1].Params["finish"] != true {
+		t.Errorf("last non-sleep step should receive finish=true: %+v", seen[1].Params)
+	}
+}

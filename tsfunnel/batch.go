@@ -65,6 +65,14 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 		}
 		wantTree = b
 	}
+	wantFinish := false
+	if v, has := args["finish"]; has {
+		b, ok := v.(bool)
+		if !ok {
+			return batchToolError(id, outcomeNotSent, "invalid_args", "finish must be a boolean")
+		}
+		wantFinish = b
+	}
 
 	parsed := make([]parsedBatchStep, 0, len(stepsRaw))
 	needControl := false
@@ -201,6 +209,11 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 		params := maps.Clone(step.params)
 		if _, hasRT := params["return_tree"]; !hasRT {
 			params["return_tree"] = wantTree && (i == lastActionIdx)
+		}
+		if wantFinish && i == lastActionIdx {
+			if _, hasFin := params["finish"]; !hasFin {
+				params["finish"] = true
+			}
 		}
 
 		raw, err := a.callPhoneRPCWithMeta(ctx, step.action, params, caller, leaseTTLMs)

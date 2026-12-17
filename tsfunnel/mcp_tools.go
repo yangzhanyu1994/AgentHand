@@ -6,7 +6,8 @@ const mcpInstructions = "AgentHand drives a real Android phone. " +
 	"Screens come as a compact tree, `[node_id] Class \"text\" #res_id flags [l,t,r,b]`, or an incremental `screen_diff` where unchanged nodes keep their `node_id` (pass `full:true` or call `phone_get_tree` for the full tree; stale IDs fail with `stale_node`). " +
 	"Input tools return the settled screen (`return_tree:false` skips it). " +
 	"Use `phone_batch` to run multiple known steps in one call without intermediate trees, `phone_script` for loops/branching, `phone_wait` instead of polling, and `phone_read_list` to collect a list. " +
-	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent."
+	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
+	"Pass `finish:true` on your final background virtual-display step (or call `phone_global_action` `home`) to close it immediately."
 
 type toolSpec struct {
 	action   string
@@ -76,6 +77,7 @@ func enumProp(desc string, values ...string) map[string]any {
 var screenshotIDProp = prop("string", "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.")
 var returnTreeProp = prop("boolean", "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.")
 var fullTreeProp = prop("boolean", "Default false. true forces the full tree instead of an incremental screen_diff.")
+var finishVirtualProp = prop("boolean", "Default false. Set true on your final step in the background virtual display to close it immediately with completion feedback once this call returns.")
 
 // withinProp limits a selector to the inside of a container.
 var withinProp = map[string]any{
@@ -117,6 +119,7 @@ var mcpTools = []map[string]any{
 			"max_nodes":        prop("integer", "Default 120 (10-300). Over the cap, text-only nodes are dropped first and truncated=true."),
 			"diff":             prop("boolean", "Default false. true returns an incremental screen_diff when possible."),
 			"full":             fullTreeProp,
+			"finish":           finishVirtualProp,
 		}),
 	},
 	{
@@ -144,7 +147,8 @@ var mcpTools = []map[string]any{
 					"coord_space":   enumProp("Rectangle in screen pixels (default) or pixels of this client's last screenshot.", "screen", "screenshot"),
 				},
 			},
-			"grid": prop("boolean", "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied."),
+			"grid":          prop("boolean", "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied."),
+			"finish":        finishVirtualProp,
 		}),
 	},
 	{
@@ -167,6 +171,7 @@ var mcpTools = []map[string]any{
 			"return_screenshot": prop("boolean", "After a sent click, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the click was sent, so never repeat it just to get an image. Default false."),
 			"return_tree":       prop("boolean", "Return the settled tree (default true). Set false with return_screenshot:true for image only."),
 			"full":              fullTreeProp,
+			"finish":            finishVirtualProp,
 		}),
 	},
 	{
@@ -181,6 +186,7 @@ var mcpTools = []map[string]any{
 			"submit":       prop("boolean", "Trigger the field's IME action after typing."),
 			"return_tree":  returnTreeProp,
 			"full":         fullTreeProp,
+			"finish":       finishVirtualProp,
 		}),
 	},
 	{
@@ -201,6 +207,7 @@ var mcpTools = []map[string]any{
 			"duration_ms":   prop("integer", "Coordinate swipe duration (default 300, max 3000)."),
 			"return_tree":   returnTreeProp,
 			"full":          fullTreeProp,
+			"finish":        finishVirtualProp,
 		}),
 	},
 	{
@@ -220,11 +227,12 @@ var mcpTools = []map[string]any{
 			"timeout_ms":  prop("integer", "Default 5000, max 10000."),
 			"return_tree": prop("boolean", "Default true. false returns only matched / waited_ms."),
 			"full":        fullTreeProp,
+			"finish":      finishVirtualProp,
 		}),
 	},
 	{
 		"name":        "phone_global_action",
-		"description": "System action: back, home, recents, notifications (open the shade) or wake. wake reports honestly whether the screen came on and cannot unlock a locked phone.",
+		"description": "System action: back, home, recents, notifications (open the shade) or wake. wake reports honestly whether the screen came on and cannot unlock a locked phone. In background virtual display mode, \"home\" also closes the virtual display immediately.",
 		"inputSchema": schema([]string{"action"}, map[string]any{
 			"action":      enumProp("", "back", "home", "recents", "notifications", "wake"),
 			"return_tree": returnTreeProp,
@@ -245,6 +253,7 @@ var mcpTools = []map[string]any{
 			"app":         prop("string", ""),
 			"return_tree": returnTreeProp,
 			"full":        fullTreeProp,
+			"finish":      finishVirtualProp,
 		}),
 	},
 	{
@@ -255,6 +264,7 @@ var mcpTools = []map[string]any{
 			"allow_deep_link": prop("boolean", "Allow a non-http(s) app scheme."),
 			"return_tree":     returnTreeProp,
 			"full":            fullTreeProp,
+			"finish":          finishVirtualProp,
 		}),
 	},
 	{
@@ -290,6 +300,7 @@ var mcpTools = []map[string]any{
 			"stop_regex":     prop("string", "Stop after the screen where a row matches this Java regular expression."),
 			"group_selector": map[string]any{"type": []string{"string", "object"}, "description": "Rows matching this (a text, or {text, desc, text_regex, res_id, class}) are section headers such as dates: they are not returned as items, and the rows after one carry its text as group."},
 			"return_tree":    prop("boolean", "Default false. true attaches the final screen."),
+			"finish":         finishVirtualProp,
 		}),
 	},
 	{
@@ -343,6 +354,7 @@ var mcpTools = []map[string]any{
 			"stop_on_error": prop("boolean", "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals)."),
 			"return_tree":   prop("boolean", "Default true: attach the settled screen from the final step."),
 			"full":          fullTreeProp,
+			"finish":        finishVirtualProp,
 		}),
 	},
 }
