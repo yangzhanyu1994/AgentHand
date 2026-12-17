@@ -121,7 +121,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         overlay = new AgentOverlay(this);
         PipOverlay.Labels labels = new PipOverlay.Labels();
         labels.pillText = getString(R.string.pip_pill_label);
+        labels.callerExecFormat = getString(R.string.pip_caller_executing);
         labels.workingText = getString(R.string.pip_island_working);
+        labels.completedText = getString(R.string.pip_step_done);
         labels.loadingPreview = getString(R.string.pip_loading_preview);
         labels.takeover = getString(R.string.pip_takeover);
         labels.handBack = getString(R.string.pip_hand_back);
@@ -154,7 +156,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             @Override
             public void onPipIdleHide() {
                 PipOverlay pip = pipOverlay;
-                if (pip != null) pip.hide();
+                if (pip != null) pip.flashCompletionAndHide();
+            }
+
+            @Override
+            public void onTaskCompleted() {
+                PipOverlay pip = pipOverlay;
+                if (pip != null) pip.flashCompletionAndHide();
             }
 
             @Override
@@ -4137,8 +4145,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 return out;
             }
             if ("home".equals(a)) {
-                hidePipOverlay();
-                VirtualDisplayController.get().release();
+                VirtualDisplayController.get().finishAndRelease();
                 out.put("outcome", BridgeException.SENT);
                 out.put("action", a);
                 out.put("virtual_display_closed", true);

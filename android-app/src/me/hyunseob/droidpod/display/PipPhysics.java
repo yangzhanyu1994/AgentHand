@@ -171,19 +171,54 @@ public final class PipPhysics {
 
     /** 清洗并截断灵动岛展示的客户端/应用名称，空值时返回 fallback。 */
     public static String formatDisplayName(String raw, String fallback, int maxChars) {
-        if (raw == null) return fallback;
-        StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (c < 0x20 || c == 0x7F) {
-                sb.append(' ');
-            } else {
-                sb.append(c);
-            }
-        }
-        String clean = sb.toString().trim().replaceAll("\\s+", " ");
+        String clean = sanitizeWhitespace(raw);
         if (clean.isEmpty()) return fallback;
         if (maxChars <= 0 || clean.length() <= maxChars) return clean;
         return clean.substring(0, maxChars) + "…";
+    }
+
+    /** 剥离客户端名称中的括号备注（如 "Muse (xiaomei)" -> "Muse"），空值返回 fallback。 */
+    public static String stripCallerDetails(String raw, String fallback, int maxChars) {
+        String clean = sanitizeWhitespace(raw);
+        if (clean.isEmpty()) return fallback;
+        int parenEn = clean.indexOf('(');
+        int parenZh = clean.indexOf('（');
+        int cut = -1;
+        if (parenEn >= 0 && parenZh >= 0) cut = Math.min(parenEn, parenZh);
+        else if (parenEn >= 0) cut = parenEn;
+        else if (parenZh >= 0) cut = parenZh;
+        if (cut >= 0) {
+            clean = clean.substring(0, cut).trim();
+        }
+        return formatDisplayName(clean, fallback, maxChars);
+    }
+
+    /** 计算任务完成提示外圈闪烁的归一化强度（0..1，共 flashCount 次完整脉冲，超时后归零）。 */
+    public static float completionFlashIntensity(float elapsedSec, int flashCount, float cycleSec) {
+        if (elapsedSec < 0f || flashCount <= 0 || cycleSec <= 0f) return 0f;
+        float total = flashCount * cycleSec;
+        if (elapsedSec >= total) return 0f;
+        float phaseInCycle = (elapsedSec % cycleSec) / cycleSec;
+        float val = (float) Math.sin(Math.PI * phaseInCycle);
+        return Math.max(0f, Math.min(1f, val));
+    }
+
+    /** 拼装灵动岛左侧滚动文本，如 "Muse执行 · 点击「待收货」"。 */
+    public static String buildIslandTicker(String callerExecPrefix, String stepText) {
+        String prefix = callerExecPrefix == null ? "" : callerExecPrefix.trim();
+        String step = stepText == null ? "" : stepText.trim();
+        if (step.isEmpty() || step.equals(prefix)) return prefix;
+        if (prefix.isEmpty()) return step;
+        return prefix + " · " + step;
+    }
+
+    private static String sanitizeWhitespace(String raw) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            sb.append((c < 0x20 || c == 0x7F) ? ' ' : c);
+        }
+        return sb.toString().trim().replaceAll("\\s+", " ");
     }
 }

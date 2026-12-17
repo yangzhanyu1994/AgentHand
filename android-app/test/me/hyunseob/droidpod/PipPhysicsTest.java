@@ -63,5 +63,23 @@ final class PipPhysicsTest {
         Check.eq("盒马鲜生", PipPhysics.formatDisplayName(" 盒马\n鲜生 ", "操作中", 8).replace(" ", ""), "control chars stripped");
         Check.eq("Muse", PipPhysics.formatDisplayName("Muse", "AgentHand", 10), "short name kept intact");
         Check.eq("企业微信办公版…", PipPhysics.formatDisplayName("企业微信办公版客户端", "操作中", 7), "long name truncated with ellipsis");
+
+        // 剥离客户端括号备注
+        Check.eq("Muse", PipPhysics.stripCallerDetails("Muse (xiaomei)", "AgentHand", 10), "strips ASCII parentheses suffix");
+        Check.eq("Claude", PipPhysics.stripCallerDetails("Claude（桌面端）", "AgentHand", 10), "strips Chinese parentheses suffix");
+        Check.eq("AgentHand", PipPhysics.stripCallerDetails(" (备注) ", "AgentHand", 10), "empty before paren falls back");
+
+        // 完成闪烁 3 次强度曲线
+        Check.eq(0f, PipPhysics.completionFlashIntensity(-0.1f, 3, 0.4f), "negative elapsed returns 0");
+        Check.eq(0f, PipPhysics.completionFlashIntensity(0f, 3, 0.4f), "cycle 1 start at 0");
+        Check.that(PipPhysics.completionFlashIntensity(0.2f, 3, 0.4f) > 0.99f, "cycle 1 midpoint peaks near 1");
+        Check.that(PipPhysics.completionFlashIntensity(0.4f, 3, 0.4f) < 0.01f, "cycle boundary drops near 0");
+        Check.that(PipPhysics.completionFlashIntensity(1.0f, 3, 0.4f) > 0.99f, "cycle 3 midpoint peaks near 1");
+        Check.eq(0f, PipPhysics.completionFlashIntensity(1.2f, 3, 0.4f), "after 3 cycles returns 0");
+
+        // 左侧滚动文案拼接
+        Check.eq("Muse执行 · 点击「待收货」", PipPhysics.buildIslandTicker("Muse执行", "点击「待收货」"), "ticker joins prefix and step");
+        Check.eq("Muse执行", PipPhysics.buildIslandTicker("Muse执行", ""), "empty step returns prefix only");
+        Check.eq("Muse执行", PipPhysics.buildIslandTicker("Muse执行", "Muse执行"), "duplicate step omitted");
     }
 }

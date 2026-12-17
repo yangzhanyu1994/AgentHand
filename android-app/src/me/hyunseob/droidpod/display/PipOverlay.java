@@ -23,6 +23,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.DisplayCutout;
 import android.view.Gravity;
@@ -45,8 +46,8 @@ import me.hyunseob.droidpod.shell.ShellManager;
 
 /**
  * 基于 {@link WindowManager.LayoutParams#TYPE_ACCESSIBILITY_OVERLAY} 的灵动岛与实时画中画浮窗：
- * - 默认收起为顶部居中灵动岛胶囊，自动识别并包裹居中挖孔前摄，显示调用方与当前操作应用名，外圈附带 Gemini 四色流光；
- * - 点击灵动岛可居中向下展开为后台实时视窗，支持查看画面、手动接管、返回、静音与暂停，点 × 收回灵动岛。
+ * - 方案 B 灵动岛：左侧为四芒星 + 自绘 60fps 滚字（「Muse执行 · 实时步骤」），中间避让前摄挖孔，右侧显示应用名与三色动态图标；
+ * - 任务结束或主动收尾时切为「已完成」并外圈整体闪烁 3 次后自动隐藏；点击灵动岛可居中展开实时画面。
  */
 public final class PipOverlay {
 
@@ -54,7 +55,9 @@ public final class PipOverlay {
 
     public static final class Labels {
         public String pillText = "AgentHand";
+        public String callerExecFormat = "%1$s";
         public String workingText = "Active";
+        public String completedText = "Done";
         public String loadingPreview = "Loading screen…";
         public String takeover = "Take over";
         public String handBack = "Hand back";
@@ -75,11 +78,15 @@ public final class PipOverlay {
     private static final int COLOR_HEADER_BG = 0xEE0B0D12;
     private static final int COLOR_BORDER_IDLE = 0xFF2A3038;
     private static final int COLOR_AMBER = 0xFFF0B072;
+    private static final int COLOR_COMPLETE_GLOW = 0xFF34D399;
     private static final int COLOR_TEXT = 0xFFF1F3F5;
     private static final int COLOR_TEXT_SUB = 0xEBFFFFFF;
     private static final int COLOR_TEXT_DIM = 0xFF9BA3B0;
     private static final int COLOR_BTN = 0xFF262C34;
     private static final int COLOR_BTN_ACTIVE = 0xFF1F7A31;
+
+    private static final int COMPLETION_FLASH_COUNT = 3;
+    private static final float COMPLETION_CYCLE_SEC = 0.40f;
 
     private static final int[] GEMINI_COLORS = {
             0xFF4285F4,
@@ -113,7 +120,7 @@ public final class PipOverlay {
     private FrameLayout rootView;
     private WindowManager.LayoutParams lp;
     private LinearLayout islandBar;
-    private TextView callerLabelView;
+    private MarqueeTextView tickerView;
     private View cutoutSpacer;
     private TextView appLabelView;
     private WaveBarsView waveBarsView;
@@ -137,13 +144,15 @@ public final class PipOverlay {
     private boolean needsAttention;
     private boolean manualTakeover;
     private boolean userDraggedExpanded;
+    private boolean completionFlashing;
+    private float completionElapsedSec;
 
     private Bitmap currentBitmap;
     private int logicalWidth;
     private int logicalHeight;
     private boolean hasAppliedFrameSize;
 
-    // 流光与音轨律动动画状态（仅在窗口可见时驱动）
+    // 流光、跑马灯与完成闪烁动画状态（仅在窗口可见时驱动）
     private float glowAngleDeg;
     private float wavePhase;
     private float breathPhase;
@@ -165,10 +174,27 @@ public final class PipOverlay {
             wavePhase = (wavePhase + 5.4f * dt) % (float) (Math.PI * 2.0);
             breathPhase = (breathPhase + 3.2f * dt) % (float) (Math.PI * 2.0);
 
-            int attentionAlpha = Math.round((0.55f + 0.45f * (float) Math.sin(breathPhase)) * 255);
-            borderView.setGlowState(glowAngleDeg, needsAttention, attentionAlpha);
-            if (!expanded && waveBarsView != null) {
-                waveBarsView.setPhase(wavePhase);
+            if (!expanded && tickerView != null) {
+                tickerView.advance(dt);
+            }
+
+            if (completionFlashing) {
+                completionElapsedSec += dt;
+                float total = COMPLETION_FLASH_COUNT * COMPLETION_CYCLE_SEC;
+                if (completionElapsedSec >= total) {
+                    hideImmediatelyOnMain();
+                    return;
+                }
+                float intensity = PipPhysics.completionFlashIntensity(
+                        completionElapsedSec, COMPLETION_FLASH_COUNT, COMPLETION_CYCLE_SEC);
+                borderView.setCompletionFlash(true, intensity);
+            } else {
+                int attentionAlpha = Math.round((0.55f + 0.45f * (float) Math.sin(breathPhase)) * 255);
+                borderView.setCompletionFlash(false, 0f);
+                borderView.setGlowState(glowAngleDeg, needsAttention, attentionAlpha);
+                if (!expanded && waveBarsView != null) {
+                    waveBarsView.setPhase(wavePhase);
+                }
             }
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -200,6 +226,7 @@ public final class PipOverlay {
 
     public void show() {
         mainHandler.post(() -> {
+            cancelCompletionFlashIfActive();
             if (shown) {
                 updateControlsState();
                 if (expanded && (currentBitmap == null || currentBitmap.isRecycled())) {
@@ -228,31 +255,70 @@ public final class PipOverlay {
     }
 
     public void hide() {
+        mainHandler.post(this::hideImmediatelyOnMain);
+    }
+
+    /** 任务完成时收起为灵动岛胶囊，显示「已完成」并外圈整体闪烁 3 次后自动隐藏。 */
+    public void flashCompletionAndHide() {
         mainHandler.post(() -> {
-            stopAnim();
-            if (manualTakeover) {
-                setTakeoverInternal(false);
-            }
-            if (shown && wm != null && rootView != null) {
-                try {
-                    wm.removeViewImmediate(rootView);
-                } catch (Throwable ignored) {
+            if (!shown) return;
+            if (completionFlashing) return;
+            if (expanded) {
+                expanded = false;
+                userDraggedExpanded = false;
+                if (manualTakeover) {
+                    manualTakeover = false;
+                    VirtualDisplayController.get().setManualTakeover(false);
                 }
+                VirtualDisplayController.get().setPipExpanded(false);
+                VirtualDisplayController.get().setInteractiveQuality(false);
             }
-            shown = false;
-            expanded = false;
-            userDraggedExpanded = false;
-            hasAppliedFrameSize = false;
-            VirtualDisplayController.get().setPipExpanded(false);
-            VirtualDisplayController.get().setInteractiveQuality(false);
-            if (currentBitmap != null) {
-                currentBitmap.recycle();
-                currentBitmap = null;
-            }
-            if (frameView != null) {
-                frameView.setBitmap(null);
-            }
+            completionFlashing = true;
+            completionElapsedSec = 0f;
+            updateControlsState();
+            updateLayoutSizeAndSnap(true);
+            startAnimIfNeeded();
         });
+    }
+
+    private void hideImmediatelyOnMain() {
+        stopAnim();
+        completionFlashing = false;
+        completionElapsedSec = 0f;
+        if (borderView != null) {
+            borderView.setCompletionFlash(false, 0f);
+        }
+        if (manualTakeover) {
+            setTakeoverInternal(false);
+        }
+        if (shown && wm != null && rootView != null) {
+            try {
+                wm.removeViewImmediate(rootView);
+            } catch (Throwable ignored) {
+            }
+        }
+        shown = false;
+        expanded = false;
+        userDraggedExpanded = false;
+        hasAppliedFrameSize = false;
+        VirtualDisplayController.get().setPipExpanded(false);
+        VirtualDisplayController.get().setInteractiveQuality(false);
+        if (currentBitmap != null) {
+            currentBitmap.recycle();
+            currentBitmap = null;
+        }
+        if (frameView != null) {
+            frameView.setBitmap(null);
+        }
+    }
+
+    private void cancelCompletionFlashIfActive() {
+        if (!completionFlashing) return;
+        completionFlashing = false;
+        completionElapsedSec = 0f;
+        if (borderView != null) {
+            borderView.setCompletionFlash(false, 0f);
+        }
     }
 
     public void setNeedsAttention(boolean attention) {
@@ -269,6 +335,7 @@ public final class PipOverlay {
 
     public void showWithFrame(Bitmap bitmap, int lw, int lh) {
         mainHandler.post(() -> {
+            cancelCompletionFlashIfActive();
             if (shown) {
                 applyFrameOnMain(bitmap, lw, lh);
                 return;
@@ -370,13 +437,16 @@ public final class PipOverlay {
         });
         rootView.setClipToOutline(true);
 
-        // 1. 顶部居中灵动岛胶囊态
+        // 1. 顶部居中灵动岛胶囊态（方案 B：左侧星星 + 滚字、中间前摄、右侧应用名 + 律动条）
         islandBar = new LinearLayout(service);
         islandBar.setOrientation(LinearLayout.HORIZONTAL);
         islandBar.setGravity(Gravity.CENTER_VERTICAL);
         islandBar.setBackgroundColor(COLOR_ISLAND_BG);
         islandBar.setPadding(dp(10), dp(4), dp(10), dp(4));
-        islandBar.setOnClickListener(v -> setExpanded(true));
+        islandBar.setOnClickListener(v -> {
+            cancelCompletionFlashIfActive();
+            setExpanded(true);
+        });
 
         LinearLayout leftSlot = new LinearLayout(service);
         leftSlot.setOrientation(LinearLayout.HORIZONTAL);
@@ -386,14 +456,9 @@ public final class PipOverlay {
         pillSparkLp.rightMargin = dp(5);
         leftSlot.addView(pillSpark, pillSparkLp);
 
-        callerLabelView = new TextView(service);
-        callerLabelView.setTextColor(COLOR_TEXT);
-        callerLabelView.setTextSize(11.5f);
-        callerLabelView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        callerLabelView.setSingleLine(true);
-        callerLabelView.setEllipsize(TextUtils.TruncateAt.END);
-        leftSlot.addView(callerLabelView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        tickerView = new MarqueeTextView(service, density);
+        leftSlot.addView(tickerView, new LinearLayout.LayoutParams(
+                0, dp(20), 1f));
         islandBar.addView(leftSlot, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         cutoutSpacer = new View(service);
@@ -522,7 +587,7 @@ public final class PipOverlay {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         lp = new WindowManager.LayoutParams(
-                dp(198),
+                dp(236),
                 dp(30),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -684,18 +749,25 @@ public final class PipOverlay {
         }
 
         VirtualDisplayController vd = VirtualDisplayController.get();
-        String callerText = PipPhysics.formatDisplayName(vd.getActiveCallerName(), labels.pillText, 10);
+        String callerName = PipPhysics.stripCallerDetails(vd.getActiveCallerName(), labels.pillText, 10);
+        String callerExecPrefix = labels.callerExecFormat.contains("%1$s")
+                ? labels.callerExecFormat.replace("%1$s", callerName)
+                : callerName;
         String pkg = vd.getActivePackage();
         String appText = PipPhysics.formatDisplayName(resolveAppLabel(pkg), labels.workingText, 8);
+        String stepText = completionFlashing
+                ? labels.completedText
+                : PipPhysics.formatDisplayName(vd.getActiveStepText(), appText, 24);
+        String ticker = PipPhysics.buildIslandTicker(callerExecPrefix, stepText);
 
-        if (callerLabelView != null) {
-            callerLabelView.setText(callerText);
+        if (tickerView != null) {
+            tickerView.setText(ticker);
         }
         if (appLabelView != null) {
             appLabelView.setText(appText);
         }
         if (expandedTitleView != null) {
-            String title = callerText.equals(appText) ? callerText : (callerText + " · " + appText);
+            String title = callerName.equals(appText) ? callerName : (callerName + " · " + appText);
             expandedTitleView.setText(title);
         }
 
@@ -709,10 +781,6 @@ public final class PipOverlay {
 
         updateBorderStyle();
         rootView.invalidateOutline();
-
-        if (shown && !expanded) {
-            updateLayoutSizeAndSnap(false);
-        }
     }
 
     private String resolveAppLabel(String pkg) {
@@ -748,8 +816,15 @@ public final class PipOverlay {
         if (rootView == null || borderView == null) return;
         float radius = expanded ? dp(EXPANDED_RADIUS_DP) : (lp != null ? Math.min(lp.width, lp.height) / 2f : dp(15));
         borderView.setStyle(radius, dp(2));
-        int attentionAlpha = Math.round((0.55f + 0.45f * (float) Math.sin(breathPhase)) * 255);
-        borderView.setGlowState(glowAngleDeg, needsAttention, attentionAlpha);
+        if (completionFlashing) {
+            float intensity = PipPhysics.completionFlashIntensity(
+                    completionElapsedSec, COMPLETION_FLASH_COUNT, COMPLETION_CYCLE_SEC);
+            borderView.setCompletionFlash(true, intensity);
+        } else {
+            int attentionAlpha = Math.round((0.55f + 0.45f * (float) Math.sin(breathPhase)) * 255);
+            borderView.setCompletionFlash(false, 0f);
+            borderView.setGlowState(glowAngleDeg, needsAttention, attentionAlpha);
+        }
     }
 
     private void startAnimIfNeeded() {
@@ -784,12 +859,7 @@ public final class PipOverlay {
         if (!expanded) {
             Rect cutout = topCutoutRect();
             int cutoutW = cutout.width() > 0 ? cutout.width() : 0;
-            float leftTextW = callerLabelView != null ? callerLabelView.getPaint().measureText(
-                    String.valueOf(callerLabelView.getText())) : dp(36);
-            float rightTextW = appLabelView != null ? appLabelView.getPaint().measureText(
-                    String.valueOf(appLabelView.getText())) : dp(42);
-            int halfMax = Math.round(Math.max(leftTextW, rightTextW));
-            int desiredW = Math.round(clamp(halfMax * 2 + dp(68) + cutoutW, dp(172), dp(248)));
+            int desiredW = Math.round(clamp(dp(236) + cutoutW / 2f, dp(210), dp(260)));
 
             PipPhysics.IslandLayout layout = PipPhysics.computeIslandLayout(
                     scr[0],
@@ -797,7 +867,7 @@ public final class PipOverlay {
                     desiredW,
                     dp(30),
                     dp(4),
-                    dp(62),
+                    dp(58),
                     dp(18));
 
             if (cutoutSpacer != null && cutoutSpacer.getLayoutParams() != null
@@ -946,6 +1016,96 @@ public final class PipOverlay {
         return Math.max(min, Math.min(max, v));
     }
 
+    /**
+     * 自绘 60fps 平滑跑马灯文本控件：
+     * 不依赖 Android 系统 animator_duration_scale，开着极速模式也能流畅横向滚动显示长步骤。
+     */
+    private static final class MarqueeTextView extends View {
+        private static final float PAUSE_SEC = 0.55f;
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float speedPxPerSec;
+        private final float gapPx;
+        private String text = "";
+        private float textWidth;
+        private float scrollOffset;
+        private float pauseElapsed;
+
+        MarqueeTextView(Context ctx, float density) {
+            super(ctx);
+            paint.setColor(COLOR_TEXT);
+            paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            paint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 11.5f, ctx.getResources().getDisplayMetrics()));
+            this.speedPxPerSec = 34f * density;
+            this.gapPx = 24f * density;
+        }
+
+        void setText(String newText) {
+            String clean = newText == null ? "" : newText;
+            if (clean.equals(this.text)) return;
+            this.text = clean;
+            this.textWidth = paint.measureText(clean);
+            this.scrollOffset = 0f;
+            this.pauseElapsed = 0f;
+            invalidate();
+        }
+
+        void advance(float dtSec) {
+            if (text.isEmpty() || getWidth() <= 0) return;
+            int avail = getWidth() - getPaddingLeft() - getPaddingRight();
+            if (avail <= 0 || textWidth <= avail) {
+                if (scrollOffset != 0f) {
+                    scrollOffset = 0f;
+                    invalidate();
+                }
+                return;
+            }
+            if (pauseElapsed < PAUSE_SEC) {
+                pauseElapsed += dtSec;
+                return;
+            }
+            float period = textWidth + gapPx;
+            scrollOffset += speedPxPerSec * dtSec;
+            if (scrollOffset >= period) {
+                scrollOffset = 0f;
+                pauseElapsed = 0f;
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (text.isEmpty()) return;
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int left = getPaddingLeft();
+            int right = w - getPaddingRight();
+            if (right <= left) return;
+
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            float baseline = h / 2f - (fm.ascent + fm.descent) / 2f;
+
+            canvas.save();
+            canvas.clipRect(left, 0, right, h);
+            int avail = right - left;
+            if (textWidth <= avail) {
+                canvas.drawText(text, left, baseline, paint);
+            } else {
+                float x1 = left - scrollOffset;
+                canvas.drawText(text, x1, baseline, paint);
+                float period = textWidth + gapPx;
+                float x2 = x1 + period;
+                if (x2 < right) {
+                    canvas.drawText(text, x2, baseline, paint);
+                }
+            }
+            canvas.restore();
+        }
+    }
+
     /** 原生绘制 Gemini 四芒星微标，不引入额外图片资源。 */
     private static final class SparkIconView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1059,7 +1219,11 @@ public final class PipOverlay {
         }
     }
 
-    /** 在最外沿绘制旋转的 Gemini 四色流光边框，注意态自动切换为琥珀色脉冲呼吸边框。 */
+    /**
+     * 在最外沿绘制旋转的 Gemini 四色流光边框：
+     * - 注意态切换为琥珀色脉冲呼吸边框；
+     * - 任务完成闪烁态切换为全周翡翠绿高亮 3 次脉冲提示。
+     */
     private static final class BorderOverlayView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Matrix shaderMatrix = new Matrix();
@@ -1071,6 +1235,8 @@ public final class PipOverlay {
         private float angleDeg;
         private boolean attention;
         private int attentionAlpha = 230;
+        private boolean completionFlashing;
+        private float completionIntensity;
 
         BorderOverlayView(Context ctx) {
             super(ctx);
@@ -1081,7 +1247,6 @@ public final class PipOverlay {
             if (this.radiusPx != radiusPx || this.strokePx != strokePx) {
                 this.radiusPx = radiusPx;
                 this.strokePx = strokePx;
-                paint.setStrokeWidth(strokePx);
                 invalidate();
             }
         }
@@ -1093,6 +1258,12 @@ public final class PipOverlay {
             invalidate();
         }
 
+        void setCompletionFlash(boolean active, float intensity) {
+            this.completionFlashing = active;
+            this.completionIntensity = intensity;
+            invalidate();
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
@@ -1101,9 +1272,15 @@ public final class PipOverlay {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
+            float drawStroke = strokePx;
             float cx = w / 2f;
             float cy = h / 2f;
-            if (attention) {
+            if (completionFlashing) {
+                drawStroke = strokePx * (1f + 0.65f * completionIntensity);
+                int alpha = Math.round((0.12f + 0.88f * completionIntensity) * 255);
+                paint.setShader(null);
+                paint.setColor((COLOR_COMPLETE_GLOW & 0x00FFFFFF) | ((alpha & 0xFF) << 24));
+            } else if (attention) {
                 paint.setShader(null);
                 paint.setColor((COLOR_AMBER & 0x00FFFFFF) | ((attentionAlpha & 0xFF) << 24));
             } else {
@@ -1118,7 +1295,8 @@ public final class PipOverlay {
                 paint.setShader(gradient);
             }
 
-            float inset = strokePx / 2f;
+            paint.setStrokeWidth(drawStroke);
+            float inset = drawStroke / 2f;
             float r = Math.max(0f, radiusPx - inset);
             canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, paint);
         }

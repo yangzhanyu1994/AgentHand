@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import me.hyunseob.droidpod.display.PipPhysics;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
 import me.hyunseob.droidpod.shell.ShellManager;
@@ -97,7 +99,7 @@ final class RpcDispatcher {
             return BridgeException.guarded("paused", "AgentHand is paused on the phone.").toJson(true);
         }
         if (!mutating) {
-            boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName);
+            boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName, p);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
             JSONObject result;
             try {
@@ -134,7 +136,7 @@ final class RpcDispatcher {
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
                 wasVirtualActive = VirtualDisplayController.get().isActive();
-                usingVirtual = prepareVirtualForAction(action, true, ax, callerName);
+                usingVirtual = prepareVirtualForAction(action, true, ax, callerName, p);
                 overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                 if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
                 try {
@@ -179,7 +181,7 @@ final class RpcDispatcher {
     }
 
     private boolean prepareVirtualForAction(String action, boolean mutating, PhoneAccessibilityService ax,
-                                            String callerName) {
+                                            String callerName, JSONObject p) {
         if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return false;
         if (!Prefs.virtualDisplayEnabled(ctx)) return false;
         if (!ShellManager.get().ensureReady(ctx, 2000L)) return false;
@@ -188,6 +190,10 @@ final class RpcDispatcher {
         if (!ShellPolicy.shouldUseVirtualDisplay(action, vd.isActive())) return false;
         if (callerName != null && !callerName.trim().isEmpty()) {
             vd.setActiveCallerName(callerName.trim());
+        }
+        String stepText = describeStep(action, p, vd.getActivePackage());
+        if (!stepText.isEmpty()) {
+            vd.setActiveStepText(stepText);
         }
         boolean pipAllowed = ax != null && ax.isScreenOn() && !ax.isLocked();
         if (pipAllowed) {
@@ -211,6 +217,93 @@ final class RpcDispatcher {
             if (mutating) ax.beginVirtualStep();
         }
         return true;
+    }
+
+    /** 将当前动作实时转换为简短安全的灵动岛状态文案（输入正文严格脱敏）。 */
+    private String describeStep(String action, JSONObject p, String activePkg) {
+        switch (action) {
+            case "open_app": {
+                String raw = p != null ? p.optString("app", "").trim() : "";
+                String label = raw.contains(".") ? resolveAppLabelQuick(raw) : "";
+                String appName = PipPhysics.formatDisplayName(label.isEmpty() ? raw : label, "", 8);
+                return appName.isEmpty()
+                        ? ctx.getString(R.string.pip_step_working)
+                        : ctx.getString(R.string.pip_step_open_app, appName);
+            }
+            case "open_url":
+                return ctx.getString(R.string.pip_step_open_url);
+            case "click": {
+                boolean longClick = p != null && p.optBoolean("long_click", false);
+                String target = "";
+                if (p != null) {
+                    target = PipPhysics.formatDisplayName(p.optString("text", ""), "", 10);
+                    if (target.isEmpty()) {
+                        target = PipPhysics.formatDisplayName(p.optString("desc", ""), "", 10);
+                    }
+                }
+                if (!target.isEmpty()) {
+                    return ctx.getString(
+                            longClick ? R.string.pip_step_long_click_target : R.string.pip_step_click_target,
+                            target);
+                }
+                return ctx.getString(longClick ? R.string.pip_step_long_click : R.string.pip_step_click);
+            }
+            case "type":
+                return ctx.getString(p != null && p.optBoolean("submit", false)
+                        ? R.string.pip_step_type_submit
+                        : R.string.pip_step_type);
+            case "scroll": {
+                String until = p != null ? PipPhysics.formatDisplayName(p.optString("until_text", ""), "", 10) : "";
+                if (!until.isEmpty()) {
+                    return ctx.getString(R.string.pip_step_find_target, until);
+                }
+                String dir = p != null ? p.optString("direction", "down").toLowerCase() : "down";
+                if ("up".equals(dir)) return ctx.getString(R.string.pip_step_scroll_up);
+                if ("left".equals(dir)) return ctx.getString(R.string.pip_step_scroll_left);
+                if ("right".equals(dir)) return ctx.getString(R.string.pip_step_scroll_right);
+                return ctx.getString(R.string.pip_step_scroll_down);
+            }
+            case "read_list":
+                return ctx.getString(R.string.pip_step_read_list);
+            case "wait":
+                return ctx.getString(R.string.pip_step_wait);
+            case "get_tree":
+            case "find":
+            case "screenshot": {
+                String appName = resolveAppLabelQuick(activePkg);
+                return appName.isEmpty()
+                        ? ctx.getString(R.string.pip_step_view)
+                        : ctx.getString(R.string.pip_step_view_app, appName);
+            }
+            case "global_action": {
+                String act = p != null ? p.optString("action", "").toLowerCase() : "";
+                if ("back".equals(act)) return ctx.getString(R.string.pip_step_back);
+                if ("home".equals(act)) return ctx.getString(R.string.pip_step_done);
+                if ("wake".equals(act)) return ctx.getString(R.string.pip_step_wake);
+                return ctx.getString(R.string.pip_step_working);
+            }
+            default:
+                return ctx.getString(R.string.pip_step_working);
+        }
+    }
+
+    private String resolveAppLabelQuick(String pkg) {
+        if (pkg == null || pkg.isEmpty()
+                || "android".equals(pkg)
+                || "com.android.systemui".equals(pkg)
+                || ctx.getPackageName().equals(pkg)) {
+            return "";
+        }
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            CharSequence cs = pm.getApplicationLabel(ai);
+            if (cs != null) {
+                return PipPhysics.formatDisplayName(cs.toString(), "", 8);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     /**
@@ -679,6 +772,10 @@ final class RpcDispatcher {
         ShellBridge bridge = ShellManager.get().bridge();
         int displayId = vd.getDisplayId();
         vd.setActivePackage(targetPkg);
+        String appName = resolveAppLabelQuick(targetPkg);
+        if (!appName.isEmpty()) {
+            vd.setActiveStepText(ctx.getString(R.string.pip_step_open_app, appName));
+        }
         if (ax != null) ax.refreshPipOverlay();
         vd.muteForAgentIfAllowed(targetPkg);
         if (bridge != null && displayId > 0) {

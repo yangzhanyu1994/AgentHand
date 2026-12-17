@@ -59,6 +59,8 @@ public final class VirtualDisplayController {
 
         void onPipIdleHide();
 
+        void onTaskCompleted();
+
         void onDisplayReleased();
     }
 
@@ -111,6 +113,7 @@ public final class VirtualDisplayController {
     private volatile boolean displayTrusted;
     private volatile String activeCallerName = "";
     private volatile String activePackage = "";
+    private volatile String activeStepText = "";
     private volatile FrameListener frameListener;
     private ScheduledFuture<?> pipHideFuture;
     private ScheduledFuture<?> idleFuture;
@@ -170,6 +173,14 @@ public final class VirtualDisplayController {
 
     public void setActivePackage(String pkg) {
         this.activePackage = pkg == null ? "" : pkg;
+    }
+
+    public String getActiveStepText() {
+        return activeStepText;
+    }
+
+    public void setActiveStepText(String stepText) {
+        this.activeStepText = stepText == null ? "" : stepText;
     }
 
     public boolean isManualTakeover() {
@@ -546,6 +557,7 @@ public final class VirtualDisplayController {
         interactiveQuality = false;
         activeCallerName = "";
         activePackage = "";
+        activeStepText = "";
         synchronized (idleTimerLock) {
             inFlightActions = 0;
             lastActionEndUptimeMs = 0L;
@@ -579,6 +591,15 @@ public final class VirtualDisplayController {
     }
 
     public void release() {
+        releaseInternal(false);
+    }
+
+    /** 释放后台虚拟屏并回调任务完成事件，由灵动岛闪烁提示后自动隐藏。 */
+    public void finishAndRelease() {
+        releaseInternal(true);
+    }
+
+    private void releaseInternal(boolean completed) {
         int idToRelease;
         synchronized (lifecycleLock) {
             idToRelease = displayId;
@@ -609,7 +630,10 @@ public final class VirtualDisplayController {
         }
         ShellManager.get().restoreAnimations();
         FrameListener l = frameListener;
-        if (l != null) l.onDisplayReleased();
+        if (l != null) {
+            if (completed) l.onTaskCompleted();
+            else l.onDisplayReleased();
+        }
     }
 
     private void cleanupLocalLocked() {
