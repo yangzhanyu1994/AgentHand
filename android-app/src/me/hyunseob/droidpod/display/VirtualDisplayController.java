@@ -50,7 +50,7 @@ public final class VirtualDisplayController {
     private static final int INTERACTIVE_SHORT_SIDE = 720;
     private static final long NORMAL_INTERVAL_MS = 100L;
     private static final long INTERACTIVE_INTERVAL_MS = 33L;
-    private static final long RELEASE_GRACE_AFTER_HIDE_MS = 10_000L;
+    private static final long RELEASE_GRACE_AFTER_HIDE_MS = ShellPolicy.VIRTUAL_DISPLAY_IDLE_RELEASE_GRACE_MS;
     private static final long MAX_TRACKED_GAP_MS = 60_000L;
     private static final long CPU_WAKE_LOCK_TIMEOUT_MS = 60_000L;
 
@@ -118,6 +118,7 @@ public final class VirtualDisplayController {
     private volatile String activeCallerName = "";
     private volatile String activePackage = "";
     private volatile String lastAppPackage = "";
+    private volatile long lastRebuildAtMs = 0L;
     private volatile long lastAppPackageAtUptimeMs;
     private volatile String activeStepText = "";
     private volatile FrameListener frameListener;
@@ -628,6 +629,16 @@ public final class VirtualDisplayController {
         }
     }
 
+    /** 判断当前是否已过重建冷却窗口，避免短时间连续摧毁重开虚拟屏。 */
+    public boolean canRebuildNow() {
+        return ShellPolicy.canRebuildVirtualDisplay(SystemClock.uptimeMillis(), lastRebuildAtMs);
+    }
+
+    /** 记录本次重建时间戳用于冷却防抖；由调用方在触发重建时调用。 */
+    public void markRebuiltNow() {
+        lastRebuildAtMs = SystemClock.uptimeMillis();
+    }
+
     public void release() {
         releaseInternal(false);
     }
@@ -641,6 +652,7 @@ public final class VirtualDisplayController {
         if (completed) {
             lastAppPackage = "";
             lastAppPackageAtUptimeMs = 0L;
+            lastRebuildAtMs = 0L;
         }
         int idToRelease;
         synchronized (lifecycleLock) {

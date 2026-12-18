@@ -193,8 +193,8 @@ final class RpcDispatcher {
                             && !result.has("error_code")) {
                         boolean changed = didVirtualScreenChange(result, vd, beforeLuma, beforeFrameTs);
                         vd.recordInputOutcome(changed);
-                        if (vd.isPossiblyFrozen() && hasRecoverablePackage(vd)) {
-                            // 仅重建虚拟屏并重拉当前应用，严禁对已送达的 click/scroll/type 重复点击
+                        if (vd.isPossiblyFrozen() && hasRecoverablePackage(vd) && vd.canRebuildNow()) {
+                            // 仅在超过防抖冷却时重建虚拟屏并重拉当前应用，严禁对已送达的 click/scroll/type 重复点击
                             if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
                                 try {
                                     result.put("virtual_display_rebuilt", true);
@@ -205,7 +205,7 @@ final class RpcDispatcher {
                     }
                     if (!finishNow && usingVirtual
                             && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
-                            && (!wasVirtualActive || !vd.hasVisibleFrame())) {
+                            && !wasVirtualActive) {
                         vd.release();
                     } else if (!finishNow && usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
                             && !ax.isPipShown()) {
@@ -877,7 +877,7 @@ final class RpcDispatcher {
         if (ax != null) {
             boolean ok = ax.waitForForeground(targetPkg, 3500);
             if (bridge != null && displayId > 0) pullBackMainArrivals(bridge, displayId, watchSince);
-            boolean launched = ok || ax.waitForForeground(targetPkg, 1200);
+            boolean launched = ok || ax.waitForVirtualWindowReady(targetPkg, 1500L);
             out.put("launched", launched);
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p, launched ? 300L : 600L);
         }
@@ -1115,21 +1115,26 @@ final class RpcDispatcher {
     }
 
     /**
-     * 在虚拟屏场景遇到 no_active_window / screenshot_failed / 黑帧冻结时，
-     * 重建虚拟屏并重新拉起原应用后安全重试一次（绝不重复执行可能已送达的写入操作）。
+     * 在虚拟屏场景遇到 no_active_window / screenshot_failed / 渲染冻结时，
+     * 优先在现有 displayId 原地等待并尝试唤醒恢复（保留应用页面状态），仅在确实冻结且冷却已过时才重建虚拟屏。
      */
     private JSONObject executeWithVirtualFreezeRecovery(
             String action, JSONObject p, long deadline, boolean mutating,
             boolean usingVirtual, VirtualDisplayController vd,
             PhoneAccessibilityService ax, String callerName) throws Exception {
-        if (!usingVirtual || !hasRecoverablePackage(vd)) {
+        if (!usingVirtual) {
             return dispatchInner(action, p, deadline);
         }
         boolean allowRetry = !mutating || "read_list".equals(action);
+        String pkg = vd.getRecoverablePackage();
         try {
             JSONObject res = dispatchInner(action, p, deadline);
             if (shouldRebuildAfterResult(action, res, vd)) {
-                if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
+                if (isNoActiveWindowResult(action, res) && tryRecoverInPlaceOnVirtualDisplay(vd, ax, pkg)) {
+                    return dispatchInner(action, p, deadline);
+                }
+                if (hasRecoverablePackage(vd) && vd.canRebuildNow()
+                        && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
                     JSONObject retried = dispatchInner(action, p, deadline);
                     if (retried != null) retried.put("virtual_display_rebuilt", true);
                     return retried;
@@ -1141,26 +1146,67 @@ final class RpcDispatcher {
                     || "screenshot_failed".equals(e.code);
             boolean safeNotSent = allowRetry
                     || BridgeException.NOT_SENT.equals(e.outcome);
-            if (recoverable && safeNotSent && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
-                JSONObject retried = dispatchInner(action, p, deadline);
-                if (retried != null) retried.put("virtual_display_rebuilt", true);
-                return retried;
+            if (recoverable && safeNotSent) {
+                if ("no_active_window".equals(e.code) && tryRecoverInPlaceOnVirtualDisplay(vd, ax, pkg)) {
+                    return dispatchInner(action, p, deadline);
+                }
+                if (hasRecoverablePackage(vd) && vd.canRebuildNow()
+                        && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
+                    JSONObject retried = dispatchInner(action, p, deadline);
+                    if (retried != null) retried.put("virtual_display_rebuilt", true);
+                    return retried;
+                }
             }
             throw e;
         }
     }
 
-    private boolean shouldRebuildAfterResult(String action, JSONObject res, VirtualDisplayController vd) {
-        if (res != null && "get_tree".equals(action)) {
-            JSONObject screen = res.optJSONObject("screen");
-            if (screen != null && "no_active_window".equals(screen.optString("error"))) {
-                return true;
+    private static boolean isNoActiveWindowResult(String action, JSONObject res) {
+        if (res == null || !"get_tree".equals(action)) return false;
+        JSONObject screen = res.optJSONObject("screen");
+        return screen != null && "no_active_window".equals(screen.optString("error"));
+    }
+
+    /**
+     * 先在原虚拟屏原地等待窗口稳定，若仍为空窗再尝试在原 displayId 上拉起目标应用，
+     * 尽量保持 displayId 与应用页面堆栈不被销毁。
+     */
+    private boolean tryRecoverInPlaceOnVirtualDisplay(VirtualDisplayController vd,
+                                                      PhoneAccessibilityService ax,
+                                                      String pkg) {
+        if (ax != null && ax.waitForVirtualWindowReady(pkg, 1200L)) {
+            return true;
+        }
+        int existingDid = vd.getDisplayId();
+        if (existingDid <= 0 || !ShellPolicy.isRecoverableAppPackage(pkg, ctx.getPackageName())) {
+            return false;
+        }
+        ShellBridge bridge = ShellManager.get().bridge();
+        if (bridge == null) return false;
+        try {
+            long watchSince = SystemClock.uptimeMillis();
+            bridge.watchMainScreen(2000);
+            int code = bridge.startApp(existingDid, pkg);
+            if (code == ShellBridge.START_OK) {
+                vd.setActivePackage(pkg);
+                pullBackMainArrivals(bridge, existingDid, watchSince);
+                if (ax != null && ax.waitForVirtualWindowReady(pkg, 2500L)) {
+                    ax.refreshPipOverlay();
+                    return true;
+                }
             }
+        } catch (Throwable t) {
+            Log.w(TAG, "In-place virtual display recovery failed on display " + existingDid, t);
+        }
+        return false;
+    }
+
+    private boolean shouldRebuildAfterResult(String action, JSONObject res, VirtualDisplayController vd) {
+        if (isNoActiveWindowResult(action, res)) {
+            return true;
         }
         if ("screenshot".equals(action) && res != null && !res.has("error_code")) {
-            return !vd.hasVisibleFrame()
-                    || (vd.getConsecutiveStuckInputs() >= 2
-                    && vd.lastFrameAgeMs() >= ShellPolicy.VIRTUAL_DISPLAY_STALE_FRAME_MS);
+            return vd.isPossiblyFrozen();
         }
         return false;
     }
@@ -1173,6 +1219,7 @@ final class RpcDispatcher {
                                                      PhoneAccessibilityService ax,
                                                      String callerName,
                                                      boolean keepActionRef) {
+        vd.markRebuiltNow();
         String pkg = vd.getRecoverablePackage();
         Log.w(TAG, "Rebuilding frozen virtual display and relaunching pkg=" + pkg);
         vd.release();
@@ -1205,7 +1252,7 @@ final class RpcDispatcher {
                         vd.muteForAgentIfAllowed(pkg);
                         pullBackMainArrivals(bridge, newDid, watchSince);
                         if (ax != null) {
-                            ax.waitForForeground(pkg, 3000L);
+                            ax.waitForVirtualWindowReady(pkg, 4000L);
                             ax.refreshPipOverlay();
                         }
                     }

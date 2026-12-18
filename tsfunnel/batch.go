@@ -43,12 +43,58 @@ var retryableBatchCodes = map[string]bool{
 	"busy":             true,
 }
 
+func hasExplicitNodeID(params map[string]any) bool {
+	if params == nil {
+		return false
+	}
+	v, ok := params["node_id"]
+	if !ok || v == nil {
+		return false
+	}
+	if s, isStr := v.(string); isStr {
+		return strings.TrimSpace(s) != ""
+	}
+	return true
+}
+
 func isRetryableBatchError(mutating bool, outcome, code string) bool {
 	// 严禁对 outcome=unknown 或已送达动作重试，避免重复支付/点击
 	if mutating && outcome != outcomeNotSent {
 		return false
 	}
 	return retryableBatchCodes[code]
+}
+
+func isRetryableBatchErrorForStep(mutating bool, params map[string]any, outcome, code string) bool {
+	if !isRetryableBatchError(mutating, outcome, code) {
+		return false
+	}
+	// 硬编码旧 node_id 跨屏/失效时重放同一 node_id 无意义且不能盲点，直接返回最新树给模型重选
+	if code == "stale_node" && hasExplicitNodeID(params) {
+		return false
+	}
+	return true
+}
+
+func autoRetryLimitForCode(configured int, mutating bool, params map[string]any, outcome, code string) int {
+	if !isRetryableBatchErrorForStep(mutating, params, outcome, code) {
+		return 0
+	}
+	if configured > 0 {
+		return configured
+	}
+	// 瞬态空窗或基于语义选择器的 stale_node 在安全未送达时内置 1 次短延迟自愈重试
+	if code == "no_active_window" || (code == "stale_node" && !hasExplicitNodeID(params)) {
+		return 1
+	}
+	return 0
+}
+
+func retryDelayForAttempt(step parsedBatchStep) int64 {
+	if step.retries == 0 && step.retryDelayMs == defaultRetryDelayMs {
+		return 350
+	}
+	return step.retryDelayMs
 }
 
 type parsedBatchStep struct {
@@ -327,7 +373,7 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 			fatalOutcome string
 			aborted      bool
 		)
-		for attempts = 1; attempts <= 1+step.retries; attempts++ {
+		for attempts = 1; ; attempts++ {
 			if a.isPaused() {
 				termCode, termErr, failedStep, aborted = "paused", pausedMessage, i, true
 				break
@@ -354,8 +400,9 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 				if errors.As(err, &pe) {
 					code, msg, outc = pe.Code, pe.Msg, pe.Outcome
 				}
-				if attempts <= step.retries && isRetryableBatchError(spec.mutating, outc, code) {
-					if waitErr := sleepBatchDelay(ctx, step.retryDelayMs); waitErr != nil {
+				limit := autoRetryLimitForCode(step.retries, spec.mutating, step.params, outc, code)
+				if attempts <= limit {
+					if waitErr := sleepBatchDelay(ctx, retryDelayForAttempt(step)); waitErr != nil {
 						termCode, termErr, failedStep, aborted = "request_cancelled", "request was cancelled", i, true
 						break
 					}
@@ -375,13 +422,23 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 			if stepOut == "" {
 				stepOut = "ok"
 			}
-			code, _ := m["error_code"].(string)
-			if code != "" && attempts <= step.retries && isRetryableBatchError(spec.mutating, stepOut, code) {
-				if waitErr := sleepBatchDelay(ctx, step.retryDelayMs); waitErr != nil {
-					termCode, termErr, failedStep, aborted = "request_cancelled", "request was cancelled", i, true
-					break
+			retryCode, _ := m["error_code"].(string)
+			if retryCode == "" && step.action == "get_tree" {
+				if sc, ok := m["screen"].(map[string]any); ok {
+					if se, _ := sc["error"].(string); se == "no_active_window" {
+						retryCode = "no_active_window"
+					}
 				}
-				continue
+			}
+			if retryCode != "" {
+				limit := autoRetryLimitForCode(step.retries, spec.mutating, step.params, stepOut, retryCode)
+				if attempts <= limit {
+					if waitErr := sleepBatchDelay(ctx, retryDelayForAttempt(step)); waitErr != nil {
+						termCode, termErr, failedStep, aborted = "request_cancelled", "request was cancelled", i, true
+						break
+					}
+					continue
+				}
 			}
 			break
 		}

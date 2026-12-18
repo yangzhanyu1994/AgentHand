@@ -91,18 +91,30 @@ public final class ShellPolicy {
         return hasVisibilityField ? isVisible : (index == 0);
     }
 
-    // 虚拟屏冻结检测阈值：连续 3 次操控画面与无障碍树均零变化，或长久停滞
+    // 虚拟屏后台空闲释放宽限与重建防抖冷却（毫秒）：浮窗隐藏后后台继续保活 3 分钟，防止多轮思考期间销毁重开丢状态
+    public static final long VIRTUAL_DISPLAY_IDLE_RELEASE_GRACE_MS = 180_000L;
+    public static final long VIRTUAL_DISPLAY_REBUILD_COOLDOWN_MS = 15_000L;
+
+    // 虚拟屏冻结检测阈值：连续 3 次操控画面与无障碍树均零变化，或无可用帧连续 2 次停滞
     public static final int VIRTUAL_DISPLAY_STUCK_INPUT_THRESHOLD = 3;
     public static final long VIRTUAL_DISPLAY_STALE_FRAME_MS = 15_000L;
 
     /**
      * 判断虚拟屏是否进入渲染假死/冻结状态：
-     * 仅在发生有效操控无响应时触发，避免误伤静态阅读页面。
+     * 仅在发生多次有效操控无响应时触发，避免切页瞬态无非黑帧误杀拆屏。
      */
     public static boolean isVirtualDisplayFrozen(int consecutiveStuckInputs, long lastFrameAgeMs, boolean hasVisibleFrame) {
         if (consecutiveStuckInputs >= VIRTUAL_DISPLAY_STUCK_INPUT_THRESHOLD) return true;
-        if (!hasVisibleFrame && consecutiveStuckInputs >= 1) return true;
+        if (!hasVisibleFrame && consecutiveStuckInputs >= 2) return true;
         return consecutiveStuckInputs >= 2 && lastFrameAgeMs >= VIRTUAL_DISPLAY_STALE_FRAME_MS;
+    }
+
+    /**
+     * 判断当前是否允许执行破坏性重建虚拟屏，避免短时间连续拆建导致 displayId 递增、应用退回首页。
+     */
+    public static boolean canRebuildVirtualDisplay(long nowMs, long lastRebuildMs) {
+        if (lastRebuildMs <= 0L) return true;
+        return nowMs - lastRebuildMs >= VIRTUAL_DISPLAY_REBUILD_COOLDOWN_MS;
     }
 
     /**

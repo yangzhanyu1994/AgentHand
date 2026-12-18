@@ -892,6 +892,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return foregroundPackageOnWindows(windowsOnDisplay(targetDisplayId()), null, true);
     }
 
+    /** 仅从窗口树读取当前窗口列表里的真实应用包名，找不到时返回空串（不回落缓存）。 */
+    private static String realForegroundPackageOnWindows(List<AccessibilityWindowInfo> ws) {
+        for (int pass = 0; pass < 3; pass++) {
+            for (AccessibilityWindowInfo w : ws) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                if (pass == 0 && !w.isActive()) continue;
+                if (pass == 1 && !w.isFocused()) continue;
+                String pkg = windowPackage(w);
+                if (pkg != null && !pkg.isEmpty()) return pkg;
+            }
+        }
+        return "";
+    }
+
+    /** 读取虚拟屏窗口树中的真实前台应用包名，不回落到 activePackage 缓存。 */
+    private String realVirtualForegroundPackage() {
+        if (!isVirtualMode()) return "";
+        return realForegroundPackageOnWindows(windowsOnDisplay(targetDisplayId()));
+    }
+
     private static String windowTypeName(int type) {
         switch (type) {
             case AccessibilityWindowInfo.TYPE_APPLICATION:
@@ -1256,13 +1276,50 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** Polls until pkg is the foreground app. */
+    /** 等待目标应用真正出现在前台窗口；虚拟屏下要求真实窗口与根节点均已就绪，杜绝缓存假返回。 */
     public boolean waitForForeground(String pkg, long maxMs) {
+        if (pkg == null || pkg.isEmpty()) return false;
         long end = now() + maxMs;
         while (true) {
-            if (pkg.equals(foregroundPackage())) return true;
+            if (isVirtualMode()) {
+                if (pkg.equals(realVirtualForegroundPackage()) && getActiveRoot() != null) {
+                    return true;
+                }
+            } else {
+                if (pkg.equals(foregroundPackage())) return true;
+            }
             if (now() >= end) return false;
-            sleep(35);
+            sleep(50);
+        }
+    }
+
+    /**
+     * 等待后台虚拟屏出现可交互窗口根节点，避免重建或启动瞬态读树返回 no_active_window (nodes=0)。
+     */
+    public boolean waitForVirtualWindowReady(String expectedPkg, long maxMs) {
+        if (!isVirtualMode()) return getActiveRoot() != null;
+        long start = now();
+        long end = start + Math.max(0L, maxMs);
+        String want = expectedPkg == null ? "" : expectedPkg.trim();
+        while (true) {
+            List<AccessibilityWindowInfo> ws = windowsOnDisplay(targetDisplayId());
+            AccessibilityNodeInfo root = getActiveRoot();
+            if (root != null) {
+                boolean hasKids = root.getChildCount() > 0 || (now() - start >= 350L);
+                if (want.isEmpty()) {
+                    if (hasKids) return true;
+                } else {
+                    String fg = realForegroundPackageOnWindows(ws);
+                    String rootPkg = str(root.getPackageName());
+                    if ((want.equals(fg) || want.equals(rootPkg)) && hasKids) {
+                        return true;
+                    }
+                }
+            }
+            if (now() >= end) {
+                return getActiveRoot() != null;
+            }
+            sleep(60);
         }
     }
 
@@ -1505,6 +1562,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
         List<AccessibilityWindowInfo> ws = windowsSafe();
         Map<Integer, String> pkgCache = new HashMap<>(ws.size());
         AccessibilityNodeInfo root = getActiveRoot();
+        if (isVirtualMode() && root == null && sensitiveOnScreen(ws, pkgCache) == null) {
+            // 虚拟屏页面切换或弹窗过渡期短等待 1 秒，消化瞬态空窗
+            long waitEnd = now() + 1000L;
+            while (now() < waitEnd) {
+                sleep(80);
+                ws = windowsSafe();
+                pkgCache.clear();
+                if (sensitiveOnScreen(ws, pkgCache) != null) break;
+                root = getActiveRoot();
+                if (root != null) break;
+            }
+        }
         Capture cap = new Capture();
         cap.snap = snapshot(ws, root, pkgCache);
         if (isVirtualMode() && ShellPolicy.isRecoverableAppPackage(cap.snap.fgPkg, getPackageName())) {

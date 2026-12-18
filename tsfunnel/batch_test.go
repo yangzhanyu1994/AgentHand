@@ -238,3 +238,78 @@ func TestPhoneBatchNeverRetriesUnknownOutcome(t *testing.T) {
 		t.Fatalf("outcome=unknown must NEVER be retried, got %d attempts", attempts)
 	}
 }
+
+func TestPhoneBatchAutoRetriesTransientNoActiveWindowAndSelectorStale(t *testing.T) {
+	clickAttempts := 0
+	treeAttempts := 0
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		switch req.Action {
+		case "click":
+			clickAttempts++
+			if clickAttempts == 1 {
+				return map[string]any{"outcome": outcomeNotSent, "error_code": "stale_node", "error": "transient stale"}
+			}
+			return map[string]any{"outcome": outcomeSent}
+		case "get_tree":
+			treeAttempts++
+			if treeAttempts == 1 {
+				return map[string]any{
+					"outcome": outcomeSent,
+					"screen": map[string]any{
+						"format":     "compact",
+						"package":    "com.wudaokou.hippo",
+						"node_count": 0,
+						"error":      "no_active_window",
+						"tree":       "",
+					},
+				}
+			}
+			return map[string]any{"outcome": outcomeSent, "screen": screenFixture("compact")}
+		}
+		return map[string]any{"outcome": outcomeSent}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"steps": []any{
+			map[string]any{"action": "click", "text": "加入购物车"},
+			map[string]any{"action": "get_tree"},
+		},
+	})
+	if isErr {
+		t.Fatalf("expected auto-retry recovery without explicit retries, got: %s", text)
+	}
+	if clickAttempts != 2 || treeAttempts != 2 {
+		t.Fatalf("expected 2 click attempts and 2 get_tree attempts, got click=%d tree=%d", clickAttempts, treeAttempts)
+	}
+}
+
+func TestPhoneBatchDoesNotRetryExplicitNodeIDStaleNode(t *testing.T) {
+	attempts := 0
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			attempts++
+			return map[string]any{
+				"outcome":    outcomeNotSent,
+				"error_code": "stale_node",
+				"error":      "node_id belongs to display 173 while current display is 174",
+				"screen":     screenFixture("compact"),
+			}
+		}
+		return map[string]any{}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"default_retries": 2,
+		"steps": []any{
+			map[string]any{"action": "click", "node_id": 42, "retry_delay_ms": 10},
+		},
+	})
+	if !isErr {
+		t.Fatalf("expected explicit node_id stale_node error, got: %s", text)
+	}
+	if attempts != 1 {
+		t.Fatalf("explicit node_id stale_node must not retry blindly, got %d attempts", attempts)
+	}
+}
