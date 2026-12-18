@@ -1020,43 +1020,60 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
      */
     @Override
     public boolean enableAccessibilityService(String componentFlat) {
-        if (componentFlat == null || componentFlat.trim().isEmpty()) return false;
+        return enableAccessibilityServiceStatus(componentFlat) == ACC_ENABLE_OK;
+    }
+
+    @Override
+    public int enableAccessibilityServiceStatus(String componentFlat) {
+        if (componentFlat == null || componentFlat.trim().isEmpty()) return ACC_ENABLE_BAD_ARG;
         String comp = componentFlat.trim();
         int slash = comp.indexOf('/');
-        if (slash <= 0 || slash >= comp.length() - 1) return false;
+        if (slash <= 0 || slash >= comp.length() - 1) return ACC_ENABLE_BAD_ARG;
         String pkg = comp.substring(0, slash);
         String rawCls = comp.substring(slash + 1);
         String fullCls = rawCls.startsWith(".") ? pkg + rawCls : rawCls;
-        if (!isValidPackage(pkg) || !isValidPackage(fullCls)) return false;
+        if (!isValidPackage(pkg) || !isValidPackage(fullCls)) return ACC_ENABLE_BAD_ARG;
 
         String current = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         if (current == null) {
-            return false;
+            return ACC_ENABLE_READ_FAILED;
         }
         if (ShellPolicy.containsAccessibilityService(current, pkg, fullCls)) {
-            return rebindAccessibilityService(comp);
+            String accOn = readSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED);
+            if (!"1".equals(accOn)) {
+                boolean enabledOk = writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+                return enabledOk ? ACC_ENABLE_OK : ACC_ENABLE_WRITE_FAILED;
+            }
+            return rebindAccessibilityService(comp) ? ACC_ENABLE_OK : ACC_ENABLE_REBIND_FAILED;
         }
         String added = ShellPolicy.addAccessibilityService(current, pkg + "/" + fullCls);
         boolean ok = writeSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
         // 回读校验，兼容部分 ROM ContentResolver 返回 true 但未实际落盘的情况
         String verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         if (!ok || !ShellPolicy.containsAccessibilityService(verify, pkg, fullCls)) {
-            exec("settings", "put", "secure", "--user", "current",
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
+            exec(ShellPolicy.buildSettingsCommand("put", "current", "secure",
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added));
             verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             if (!ShellPolicy.containsAccessibilityService(verify, pkg, fullCls)) {
-                exec("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
+                exec(ShellPolicy.buildSettingsCommand("put", "0", "secure",
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added));
                 verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             }
-            ok = ShellPolicy.containsAccessibilityService(verify, pkg, fullCls);
+            if (!ShellPolicy.containsAccessibilityService(verify, pkg, fullCls)) {
+                exec(ShellPolicy.buildSettingsCommand("put", null, "secure",
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added));
+                verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            }
+            if (!ShellPolicy.containsAccessibilityService(verify, pkg, fullCls)) {
+                Log.w(TAG, "enableAccessibilityService verify failed ok=" + ok + " verify=" + verify);
+                return ok ? ACC_ENABLE_VERIFY_FAILED : ACC_ENABLE_WRITE_FAILED;
+            }
         }
-        if (ok) {
-            writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
-            SystemClock.sleep(150L);
-            writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
-        }
-        Log.i(TAG, "enableAccessibilityService comp=" + comp + " ok=" + ok + " verify=" + (verify != null));
-        return ok;
+        writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+        SystemClock.sleep(150L);
+        writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+        Log.i(TAG, "enableAccessibilityService comp=" + comp + " ok=true");
+        return ACC_ENABLE_OK;
     }
 
     private String readSecureSetting(String key) {
@@ -1067,9 +1084,12 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             }
         } catch (Throwable ignored) {
         }
-        String[] res = sh("settings", "get", "secure", "--user", "current", key);
+        String[] res = sh(ShellPolicy.buildSettingsCommand("get", "current", "secure", key, null));
         if (!"0".equals(res[0])) {
-            res = sh("settings", "get", "secure", key);
+            res = sh(ShellPolicy.buildSettingsCommand("get", "0", "secure", key, null));
+        }
+        if (!"0".equals(res[0])) {
+            res = sh(ShellPolicy.buildSettingsCommand("get", null, "secure", key, null));
         }
         if (!"0".equals(res[0])) return null;
         String v = res[1].trim();
@@ -1084,11 +1104,13 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         } catch (Throwable ignored) {
         }
         if (value == null || value.isEmpty()) {
-            return exec("settings", "delete", "secure", "--user", "current", key) == 0
-                    || exec("settings", "delete", "secure", key) == 0;
+            return exec(ShellPolicy.buildSettingsCommand("delete", "current", "secure", key, null)) == 0
+                    || exec(ShellPolicy.buildSettingsCommand("delete", "0", "secure", key, null)) == 0
+                    || exec(ShellPolicy.buildSettingsCommand("delete", null, "secure", key, null)) == 0;
         }
-        return exec("settings", "put", "secure", "--user", "current", key, value) == 0
-                || exec("settings", "put", "secure", key, value) == 0;
+        return exec(ShellPolicy.buildSettingsCommand("put", "current", "secure", key, value)) == 0
+                || exec(ShellPolicy.buildSettingsCommand("put", "0", "secure", key, value)) == 0
+                || exec(ShellPolicy.buildSettingsCommand("put", null, "secure", key, value)) == 0;
     }
 
     @Override

@@ -81,7 +81,17 @@ public interface ShellBridge extends IInterface {
 
     byte[] captureDisplayJpeg(int displayId, int quality) throws RemoteException;
 
+    int ACC_ENABLE_UNKNOWN_FALSE = 0;
+    int ACC_ENABLE_OK = 1;
+    int ACC_ENABLE_BAD_ARG = 2;
+    int ACC_ENABLE_READ_FAILED = 3;
+    int ACC_ENABLE_WRITE_FAILED = 4;
+    int ACC_ENABLE_VERIFY_FAILED = 5;
+    int ACC_ENABLE_REBIND_FAILED = 6;
+
     boolean enableAccessibilityService(String componentFlat) throws RemoteException;
+
+    int enableAccessibilityServiceStatus(String componentFlat) throws RemoteException;
 
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
@@ -117,6 +127,7 @@ public interface ShellBridge extends IInterface {
         static final int TX_REBIND_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 23;
         static final int TX_CAPTURE_DISPLAY_JPEG = FIRST_CALL_TRANSACTION + 24;
         static final int TX_ENABLE_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 25;
+        static final int TX_ENABLE_ACCESSIBILITY_STATUS = FIRST_CALL_TRANSACTION + 26;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -375,6 +386,13 @@ public interface ShellBridge extends IInterface {
                     boolean res = enableAccessibilityService(componentFlat);
                     reply.writeNoException();
                     reply.writeInt(res ? 1 : 0);
+                    return true;
+                }
+                case TX_ENABLE_ACCESSIBILITY_STATUS: {
+                    String componentFlat = data.readString();
+                    int res = enableAccessibilityServiceStatus(componentFlat);
+                    reply.writeNoException();
+                    reply.writeInt(res);
                     return true;
                 }
                 default:
@@ -830,6 +848,22 @@ public interface ShellBridge extends IInterface {
                 remote.transact(Stub.TX_ENABLE_ACCESSIBILITY, data, reply, 0);
                 reply.readException();
                 return reply.readInt() != 0;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public int enableAccessibilityServiceStatus(String componentFlat) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(componentFlat);
+                remote.transact(Stub.TX_ENABLE_ACCESSIBILITY_STATUS, data, reply, 0);
+                reply.readException();
+                return reply.readInt();
             } finally {
                 reply.recycle();
                 data.recycle();

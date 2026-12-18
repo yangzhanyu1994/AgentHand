@@ -467,6 +467,7 @@
     <string name="settings_auto_heal_acc_desc">Vuelve a activar la accesibilidad de AgentHand mediante Shizuku si Android la desactiva por la noche. Desactiva esto antes de apagarla manualmente.</string>
     <string name="alert_acc_off_title">Accesibilidad desactivada</string>
     <string name="alert_acc_off_body">La restauración automática no pudo reactivar AgentHand porque el asistente Shell está desconectado. Abre AgentHand o Shizuku para restaurarla.</string>
+    <string name="alert_acc_off_retry_body">La restauración automática no pudo reactivar la accesibilidad de AgentHand. Abre AgentHand o los ajustes de Accesibilidad.</string>
     <string name="settings_shell_shizuku_connect">Conectar Shizuku</string>
     <string name="settings_shell_shizuku_open">Abrir Shizuku</string>
     <string name="settings_shell_shizuku_connected">Shizuku conectado</string>

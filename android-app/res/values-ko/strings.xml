@@ -459,6 +459,7 @@
     <string name="settings_auto_heal_acc_desc">시스템이 야간에 접근성을 끄면 백그라운드 감시자가 Shizuku로 다시 켭니다. 수동으로 끄기 전에 이 스위치를 먼저 끄세요.</string>
     <string name="alert_acc_off_title">접근성이 꺼졌습니다</string>
     <string name="alert_acc_off_body">Shell 도우미가 연결되지 않아 AgentHand 접근성을 자동 복구하지 못했습니다. AgentHand 또는 Shizuku를 열어 복구하세요.</string>
+    <string name="alert_acc_off_retry_body">AgentHand 접근성을 자동으로 다시 켜지 못했습니다. AgentHand 또는 접근성 설정을 확인하세요.</string>
     <string name="settings_shell_shizuku_connect">Shizuku 연결</string>
     <string name="settings_shell_shizuku_open">Shizuku 열기</string>
     <string name="settings_shell_shizuku_connected">Shizuku 연결됨</string>

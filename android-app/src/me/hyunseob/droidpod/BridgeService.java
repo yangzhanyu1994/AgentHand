@@ -461,7 +461,8 @@ public class BridgeService extends Service {
     private void postAccessibilityAlert(NotificationManager nm, String reason) {
         PendingIntent shizukuPi = launchShizukuPendingIntent(this);
         PendingIntent openAppPi = launchMainIntent(this);
-        String body = getString(R.string.alert_acc_off_body);
+        boolean shellMissing = "shell_not_ready".equals(reason) || "bridge_null".equals(reason);
+        String body = getString(shellMissing ? R.string.alert_acc_off_body : R.string.alert_acc_off_retry_body);
         if (reason != null && !reason.isEmpty()) {
             body = body + " (" + reason + ")";
         }

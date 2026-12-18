@@ -259,5 +259,19 @@ final class ShellPolicyTest {
                 "disabled toggle does not auto-enable without opt-in");
         Check.that(ShellPolicy.shouldAttemptAccessibilityHeal(false, false, true),
                 "disabled toggle auto-enables when opt-in is enabled");
+
+        // 14. Android settings CLI 参数顺序校验（--user 必须位于 namespace 之前）
+        String[] getWithUser = ShellPolicy.buildSettingsCommand(
+                "get", "current", "secure", "enabled_accessibility_services", null);
+        Check.eq("settings get --user current secure enabled_accessibility_services",
+                String.join(" ", getWithUser), "settings get places --user before namespace");
+        String[] putWithUser = ShellPolicy.buildSettingsCommand(
+                "put", "0", "secure", "accessibility_enabled", "1");
+        Check.eq("settings put --user 0 secure accessibility_enabled 1",
+                String.join(" ", putWithUser), "settings put places --user before namespace");
+        String[] delNoUser = ShellPolicy.buildSettingsCommand(
+                "delete", null, "secure", "enabled_accessibility_services", null);
+        Check.eq("settings delete secure enabled_accessibility_services",
+                String.join(" ", delNoUser), "settings delete omits --user when null");
     }
 }

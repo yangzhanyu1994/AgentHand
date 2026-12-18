@@ -176,4 +176,9 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public boolean enableAccessibilityService(String componentFlat) {
         return delegate.enableAccessibilityService(componentFlat);
     }
+
+    @Override
+    public int enableAccessibilityServiceStatus(String componentFlat) {
+        return delegate.enableAccessibilityServiceStatus(componentFlat);
+    }
 }

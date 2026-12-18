@@ -470,6 +470,7 @@
     <string name="settings_auto_heal_acc_desc">Re-enable AgentHand accessibility via Shizuku if Android turns it off overnight. Turn this off before disabling accessibility manually.</string>
     <string name="alert_acc_off_title">Accessibility is turned off</string>
     <string name="alert_acc_off_body">Auto-restore could not turn AgentHand accessibility back on because the shell helper is disconnected. Open AgentHand or Shizuku to restore it.</string>
+    <string name="alert_acc_off_retry_body">Auto-restore could not re-enable AgentHand accessibility automatically. Open AgentHand or Accessibility settings to check.</string>
     <string name="settings_shell_shizuku_connect">Connect Shizuku</string>
     <string name="settings_shell_shizuku_open">Open Shizuku</string>
     <string name="settings_shell_shizuku_connected">Shizuku connected</string>

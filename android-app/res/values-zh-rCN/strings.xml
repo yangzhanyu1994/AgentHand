@@ -462,6 +462,7 @@
     <string name="settings_auto_heal_acc_desc">系统夜间自动关闭无障碍开关时，由后台看门狗通过 Shizuku 自动重新开启；手动关闭无障碍前请先关掉此开关。</string>
     <string name="alert_acc_off_title">无障碍已关闭</string>
     <string name="alert_acc_off_body">Shizuku 助手当前未连接，自动恢复未能重新开启 AgentHand 无障碍。请打开 AgentHand 或 Shizuku 恢复。</string>
+    <string name="alert_acc_off_retry_body">自动恢复未能重新开启 AgentHand 无障碍，请打开 AgentHand 或系统无障碍设置排查。</string>
     <string name="settings_shell_shizuku_connect">连接 / 授权 Shizuku</string>
     <string name="settings_shell_shizuku_open">打开 Shizuku</string>
     <string name="settings_shell_shizuku_connected">Shizuku 已连接</string>

@@ -510,12 +510,20 @@ public final class ShellManager {
         }
         try {
             String comp = accessibilityComponentFlat(targetCtx);
-            boolean ok = settingEnabled
-                    ? b.rebindAccessibilityService(comp)
-                    : b.enableAccessibilityService(comp);
-            Log.i(TAG, "tryHealAccessibility settingEnabled=" + settingEnabled + " allowEnable=" + allowEnable + " ok=" + ok);
+            boolean ok;
+            if (settingEnabled) {
+                ok = b.rebindAccessibilityService(comp);
+                if (!ok) lastHealError = "rebind_returned_false";
+            } else {
+                int status = b.enableAccessibilityServiceStatus(comp);
+                ok = status == ShellBridge.ACC_ENABLE_OK;
+                if (!ok) {
+                    lastHealError = enableStatusName(status);
+                }
+            }
+            Log.i(TAG, "tryHealAccessibility settingEnabled=" + settingEnabled
+                    + " allowEnable=" + allowEnable + " ok=" + ok + " err=" + lastHealError);
             if (!ok) {
-                lastHealError = settingEnabled ? "rebind_returned_false" : "enable_returned_false";
                 if (!settingEnabled && allowEnable && activeMode == Mode.SHIZUKU) {
                     // 兼容升级后 Shizuku 进程残留旧版 UserService：强解绑以便下轮重绑新版
                     forceRebindShizukuUserService(targetCtx);
@@ -533,6 +541,17 @@ public final class ShellManager {
         PhoneAccessibilityService bound = PhoneAccessibilityService.waitForBound(maxWaitMs);
         lastHealError = bound != null ? "" : "service_bind_timeout";
         return bound;
+    }
+
+    private static String enableStatusName(int status) {
+        switch (status) {
+            case ShellBridge.ACC_ENABLE_BAD_ARG: return "enable_bad_arg";
+            case ShellBridge.ACC_ENABLE_READ_FAILED: return "enable_read_failed";
+            case ShellBridge.ACC_ENABLE_WRITE_FAILED: return "enable_write_failed";
+            case ShellBridge.ACC_ENABLE_VERIFY_FAILED: return "enable_verify_failed";
+            case ShellBridge.ACC_ENABLE_REBIND_FAILED: return "enable_rebind_failed";
+            default: return "enable_unknown_or_old_helper";
+        }
     }
 
     private void forceRebindShizukuUserService(Context ctx) {

@@ -264,6 +264,30 @@ public final class ShellPolicy {
         return base.isEmpty() ? comp : (base + ":" + comp);
     }
 
+    /**
+     * 生成标准 Android settings 命令参数（--user 必须放在 namespace 之前）。
+     * {@code user} 为空或 null 时省略 --user 参数以兼容旧版系统。
+     */
+    public static String[] buildSettingsCommand(String verb, String user, String namespace, String key, String value) {
+        boolean hasUser = user != null && !user.trim().isEmpty();
+        boolean hasValue = value != null;
+        int len = 4 + (hasUser ? 2 : 0) + (hasValue ? 1 : 0);
+        String[] cmd = new String[len];
+        int i = 0;
+        cmd[i++] = "settings";
+        cmd[i++] = verb;
+        if (hasUser) {
+            cmd[i++] = "--user";
+            cmd[i++] = user.trim();
+        }
+        cmd[i++] = namespace;
+        cmd[i++] = key;
+        if (hasValue) {
+            cmd[i] = value;
+        }
+        return cmd;
+    }
+
     private static boolean matchesAccessibilityComponent(String item, String pkg, String fullClassName) {
         int slash = item.indexOf('/');
         if (slash <= 0 || slash >= item.length() - 1) return false;
