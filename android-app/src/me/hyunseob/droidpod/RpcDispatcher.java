@@ -1174,7 +1174,7 @@ final class RpcDispatcher {
     private boolean tryRecoverInPlaceOnVirtualDisplay(VirtualDisplayController vd,
                                                       PhoneAccessibilityService ax,
                                                       String pkg) {
-        if (ax != null && ax.waitForVirtualWindowReady(pkg, 1200L)) {
+        if (ax != null && ax.waitForVirtualWindowReady(pkg, 2000L)) {
             return true;
         }
         int existingDid = vd.getDisplayId();

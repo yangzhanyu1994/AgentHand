@@ -185,5 +185,21 @@ final class ShellPolicyTest {
         Check.that(!ShellPolicy.isRecoverableAppPackage(pkg, pkg), "self package not recoverable");
         Check.that(ShellPolicy.isSameDisplayScope(100, 100), "same virtual display matches");
         Check.that(!ShellPolicy.isSameDisplayScope(0, 100), "main vs virtual display rejected");
+
+        // 9. 虚拟屏唯一非密码输入框自动选中与顶部任务防重拉策略
+        Check.that(ShellPolicy.shouldAutoSelectSingleEditable(true, 1, false),
+                "single visible editable in virtual mode is auto-selected");
+        Check.that(!ShellPolicy.shouldAutoSelectSingleEditable(false, 1, false),
+                "main screen never auto-selects unfocused editable");
+        Check.that(!ShellPolicy.shouldAutoSelectSingleEditable(true, 0, false),
+                "zero editables cannot be auto-selected");
+        Check.that(!ShellPolicy.shouldAutoSelectSingleEditable(true, 2, false),
+                "ambiguous multiple editables cannot be auto-selected");
+        Check.that(!ShellPolicy.shouldAutoSelectSingleEditable(true, 1, true),
+                "password screen never auto-selects editable");
+        Check.that(!ShellPolicy.shouldRelaunchOnVirtualDisplay(true),
+                "top task already on virtual display is not relaunched to home");
+        Check.that(ShellPolicy.shouldRelaunchOnVirtualDisplay(false),
+                "missing top task on virtual display allows launch");
     }
 }

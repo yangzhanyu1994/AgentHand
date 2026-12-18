@@ -306,7 +306,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 return START_ERROR;
             }
             moveBackgroundTaskToDisplay(packageName, displayId);
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            if (!ShellPolicy.shouldRelaunchOnVirtualDisplay(isTopTaskPackage(displayId, packageName))) {
+                beforeUse(displayId);
+                return START_OK;
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             beforeUse(displayId);
             Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
             boolean ok = startActivityDirect(launch, null, options);
@@ -533,6 +537,16 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             if (isTaskVisible(t, i)) return true;
         }
         return false;
+    }
+
+    private boolean isTopTaskPackage(int displayId, String packageName) {
+        if (packageName == null || packageName.isEmpty()) return false;
+        try {
+            List<Object> tasks = tasksOn(displayId);
+            return !tasks.isEmpty() && taskHasPackage(tasks.get(0), packageName);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private boolean taskHasPackage(Object task, String pkg) throws IllegalAccessException {

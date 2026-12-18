@@ -39,6 +39,7 @@ var retryableBatchCodes = map[string]bool{
 	"stale_node":       true,
 	"wait_timeout":     true,
 	"no_active_window": true,
+	"no_focused_field": true,
 	"screenshot_failed": true,
 	"busy":             true,
 }
@@ -83,8 +84,8 @@ func autoRetryLimitForCode(configured int, mutating bool, params map[string]any,
 	if configured > 0 {
 		return configured
 	}
-	// 瞬态空窗或基于语义选择器的 stale_node 在安全未送达时内置 1 次短延迟自愈重试
-	if code == "no_active_window" || (code == "stale_node" && !hasExplicitNodeID(params)) {
+	// 瞬态空窗、刚切页尚未获得焦点或基于语义选择器的 stale_node 在安全未送达时内置 1 次短延迟自愈重试
+	if code == "no_active_window" || code == "no_focused_field" || (code == "stale_node" && !hasExplicitNodeID(params)) {
 		return 1
 	}
 	return 0

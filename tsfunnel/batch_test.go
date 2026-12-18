@@ -313,3 +313,35 @@ func TestPhoneBatchDoesNotRetryExplicitNodeIDStaleNode(t *testing.T) {
 		t.Fatalf("explicit node_id stale_node must not retry blindly, got %d attempts", attempts)
 	}
 }
+
+func TestPhoneBatchAutoRetriesTransientNoFocusedField(t *testing.T) {
+	typeAttempts := 0
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action == "type" {
+			typeAttempts++
+			if typeAttempts == 1 {
+				return map[string]any{
+					"outcome":    outcomeNotSent,
+					"error_code": "no_focused_field",
+					"error":      "No input field is focused.",
+				}
+			}
+			return map[string]any{"outcome": outcomeSent, "value": "苹果汁", "value_matches": true}
+		}
+		return map[string]any{"outcome": outcomeSent}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"steps": []any{
+			map[string]any{"action": "click", "text": "搜索"},
+			map[string]any{"action": "type", "text": "苹果汁", "submit": true},
+		},
+	})
+	if isErr {
+		t.Fatalf("expected auto-retry on transient no_focused_field, got: %s", text)
+	}
+	if typeAttempts != 2 {
+		t.Fatalf("expected 2 type attempts after transient no_focused_field, got %d", typeAttempts)
+	}
+}

@@ -118,6 +118,21 @@ public final class ShellPolicy {
     }
 
     /**
+     * 虚拟屏多屏共存下输入焦点可能暂时留在主屏，仅当虚拟屏可见且唯一启用了非密码输入框时，
+     * 允许自动选中该唯一输入框，避免直接误报 no_focused_field。
+     */
+    public static boolean shouldAutoSelectSingleEditable(boolean virtualMode, int visibleEditableCount, boolean hasPasswordField) {
+        return virtualMode && visibleEditableCount == 1 && !hasPasswordField;
+    }
+
+    /**
+     * 目标应用已在目标虚拟屏顶部运行时不重复发送 Launcher Intent，防止把搜索页或详情页重置回首页。
+     */
+    public static boolean shouldRelaunchOnVirtualDisplay(boolean alreadyTopTaskOnDisplay) {
+        return !alreadyTopTaskOnDisplay;
+    }
+
+    /**
      * 判断包名是否为可拉起恢复的用户业务应用（排除系统框架、SystemUI 与自身）。
      */
     public static boolean isRecoverableAppPackage(String pkg, String selfPkg) {

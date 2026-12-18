@@ -2840,6 +2840,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo focusedInput() {
+        if (isVirtualMode()) {
+            // 虚拟屏模式下严禁调用全局 findFocus(FOCUS_INPUT)，防止串取主屏应用焦点
+            AccessibilityNodeInfo root = getActiveRoot();
+            if (root != null) {
+                AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && f.isEditable() && f.isVisibleToUser() && f.isEnabled()) return f;
+            }
+            for (AccessibilityWindowInfo w : windowsSafe()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo wr = null;
+                try {
+                    wr = w.getRoot();
+                } catch (Exception ignored) {
+                }
+                if (wr == null) continue;
+                AccessibilityNodeInfo f = wr.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && f.isEditable() && f.isVisibleToUser() && f.isEnabled()) return f;
+            }
+            return null;
+        }
         AccessibilityNodeInfo f = null;
         try {
             f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -2850,6 +2870,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (root != null) f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         }
         return f != null && f.isEditable() && f.isVisibleToUser() ? f : null;
+    }
+
+    private boolean focusVirtualTargetForTyping(AccessibilityNodeInfo target) {
+        if (target.isFocused()) return true;
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        if (waitFocused(target, 180)) return true;
+        Rect r = new Rect();
+        target.getBoundsInScreen(r);
+        int[] size = screenSize();
+        if (r.intersect(0, 0, size[0], size[1]) && r.width() >= 4 && r.height() >= 4) {
+            try {
+                requireCompleted(tap(r.centerX(), r.centerY(), false));
+            } catch (Throwable ignored) {
+            }
+            if (waitFocused(target, 350)) return true;
+        }
+        target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        return waitFocused(target, 250);
     }
 
     private static boolean waitFocused(AccessibilityNodeInfo n, long maxMs) {
@@ -2895,41 +2933,59 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Typing into whichever field happens to come first would put text
             // in the wrong place without anyone noticing.
             target = focusedInput();
+            if (target == null && isVirtualMode()) {
+                long focusEnd = now() + 250L;
+                while (target == null && now() < focusEnd) {
+                    sleep(50);
+                    target = focusedInput();
+                }
+            }
             if (target == null) {
                 JSONArray candidates = new JSONArray();
                 List<AccessibilityNodeInfo> editables = new ArrayList<>();
+                List<AccessibilityNodeInfo> visibleEnabledEditables = new ArrayList<>();
                 AccessibilityNodeInfo root = getActiveRoot();
                 ImeEditor editor = currentEditor;
                 boolean[] passwordVisible = {false};
                 boolean complete = walk(root, n -> {
                     if (isPasswordNode(n)) passwordVisible[0] = true;
-                    if (n.isEditable()) editables.add(n);
+                    if (n.isEditable()) {
+                        editables.add(n);
+                        if (n.isVisibleToUser() && n.isEnabled() && !isPasswordNode(n)) {
+                            visibleEnabledEditables.add(n);
+                        }
+                    }
                     return editables.size() < 8;
                 }, deadline);
-                if (Build.VERSION.SDK_INT >= 33 && Boolean.TRUE.equals(p.opt("ime_fallback"))
-                        && !p.has("node_id") && !p.has("target") && text != null && complete && editables.isEmpty()
-                        && !passwordVisible[0] && editor != null && editorWindow(editor, root.getWindowId(), true)
-                        && editor.pkg.equals(str(root.getPackageName()))) {
-                    return typeDirect(p, editor, root.getWindowId(), text, append, submit, deadline);
-                }
-                JSONObject screen = captureScreen(p);
-                for (AccessibilityNodeInfo e : editables) candidates.put(candidateJson(e, null));
-                String hint = "Tap the intended field and check the keyboard and app before typing.";
-                if (!editables.isEmpty()) {
-                    hint = "Use a candidate's node_id only if it is the intended field. Otherwise tap the intended field.";
-                } else if (Build.VERSION.SDK_INT >= 33 && complete && !passwordVisible[0]
-                        && screen.optBoolean("ime_visible")) {
-                    if (text == null) {
-                        hint = "Direct input requires text. To submit an existing draft, check it and tap the app's action button.";
-                    } else if (!Boolean.TRUE.equals(p.opt("ime_fallback"))) {
-                        hint = "Confirm the intended non-password field and keyboard are active, then try ime_fallback:true with text and no node_id or target.";
-                    } else {
-                        hint = "No unambiguous editor session. Check the app, dismiss overlapping windows and tap the intended field.";
+                if (ShellPolicy.shouldAutoSelectSingleEditable(
+                        isVirtualMode(), visibleEnabledEditables.size(), passwordVisible[0])) {
+                    target = visibleEnabledEditables.get(0);
+                } else {
+                    if (Build.VERSION.SDK_INT >= 33 && Boolean.TRUE.equals(p.opt("ime_fallback"))
+                            && !p.has("node_id") && !p.has("target") && text != null && complete && editables.isEmpty()
+                            && !passwordVisible[0] && editor != null && editorWindow(editor, root.getWindowId(), true)
+                            && editor.pkg.equals(str(root.getPackageName()))) {
+                        return typeDirect(p, editor, root.getWindowId(), text, append, submit, deadline);
                     }
+                    JSONObject screen = captureScreen(p);
+                    for (AccessibilityNodeInfo e : editables) candidates.put(candidateJson(e, null));
+                    String hint = "Tap the intended field and check the keyboard and app before typing.";
+                    if (!editables.isEmpty()) {
+                        hint = "Use a candidate's node_id only if it is the intended field. Otherwise tap the intended field.";
+                    } else if (Build.VERSION.SDK_INT >= 33 && complete && !passwordVisible[0]
+                            && screen.optBoolean("ime_visible")) {
+                        if (text == null) {
+                            hint = "Direct input requires text. To submit an existing draft, check it and tap the app's action button.";
+                        } else if (!Boolean.TRUE.equals(p.opt("ime_fallback"))) {
+                            hint = "Confirm the intended non-password field and keyboard are active, then try ime_fallback:true with text and no node_id or target.";
+                        } else {
+                            hint = "No unambiguous editor session. Check the app, dismiss overlapping windows and tap the intended field.";
+                        }
+                    }
+                    throw BridgeException.notSent("no_focused_field", "No input field is focused.")
+                            .put("hint", hint).put("candidates", candidates)
+                            .put("screen", screen);
                 }
-                throw BridgeException.notSent("no_focused_field", "No input field is focused.")
-                        .put("hint", hint).put("candidates", candidates)
-                        .put("screen", screen);
             }
         }
         if (!target.isEnabled()) {
@@ -2952,10 +3008,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Never use the previous field's session, even within the same package.
         ImeEditor previous = target.isFocused() ? null : currentEditor;
         if (!target.isFocused()) {
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-            if (!waitFocused(target, 300)) {
-                target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                waitFocused(target, 400);
+            if (isVirtualMode()) {
+                if (text == null || !hasAction(target, AccessibilityAction.ACTION_SET_TEXT.getId())) {
+                    focusVirtualTargetForTyping(target);
+                } else {
+                    target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                    waitFocused(target, 150);
+                }
+            } else {
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                if (!waitFocused(target, 300)) {
+                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    waitFocused(target, 400);
+                }
             }
         }
 
@@ -2982,12 +3047,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             "The app took " + took + "ms to refuse the text; it may still have been set.")
                             .withScreen();
                 }
+                if (isVirtualMode() && !target.isFocused()) {
+                    focusVirtualTargetForTyping(target);
+                    ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                }
+            }
+            if (!ok) {
                 at = now();
                 ImeEditor editor = password ? null : editorFor(target, previous, 400);
                 if (editor != null && !editor.password && target.isFocused()) {
                     int windowId = target.getWindowId();
+                    final AccessibilityNodeInfo checkTarget = target;
                     editor.write(text, append, valueBefore,
-                            () -> checkEditor(editor, windowId, target, deadline, false));
+                            () -> checkEditor(editor, windowId, checkTarget, deadline, false));
                     ok = true;
                     method = "ime_commit";
                 }
@@ -3009,6 +3081,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     }
                     if (!ok) {
                         try {
+                            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
                             if (b.setClipText(finalText) == ShellBridge.CLIP_SET) {
                                 boolean pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
                                 b.restoreClip();
@@ -3086,10 +3159,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 boolean real = ime != null
                         ? isRealImeAction(ime.action) && !ime.noEnter
                         : imeEnter && !target.isMultiLine();
-                if (!real) reason = "no_ime_action";
-                else if (imeEnter) method = "ime_enter";
-                else if (ime != null) method = "editor_action";
-                else reason = "no_ime_action";
+                if (real) {
+                    if (imeEnter) method = "ime_enter";
+                    else if (ime != null) method = "editor_action";
+                } else if (isVirtualMode() && !target.isMultiLine()
+                        && ShellManager.get().bridge() != null && targetDisplayId() > Display.DEFAULT_DISPLAY) {
+                    method = "shell_enter";
+                } else {
+                    reason = "no_ime_action";
+                }
             }
             if (ime != null) {
                 out.put("ime_action", imeActionName(ime.action));
@@ -3110,6 +3188,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 boolean ok;
                 if ("ime_enter".equals(method)) {
                     ok = target.performAction(AccessibilityAction.ACTION_IME_ENTER.getId());
+                } else if ("shell_enter".equals(method)) {
+                    ShellBridge b = ShellManager.get().bridge();
+                    int did = targetDisplayId();
+                    ok = b != null && did > Display.DEFAULT_DISPLAY && b.injectKey(did, KeyEvent.KEYCODE_ENTER);
                 } else {
                     try {
                         checkEditor(ime, target.getWindowId(), target, deadline, true);
