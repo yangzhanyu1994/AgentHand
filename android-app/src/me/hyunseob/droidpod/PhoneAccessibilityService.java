@@ -2493,10 +2493,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return scaled;
     }
 
-    private Bitmap captureVirtualByAccessibility(int displayId) {
-        if (Build.VERSION.SDK_INT < 30 || displayId <= Display.DEFAULT_DISPLAY) return null;
+    private static final class AxCaptureResult {
+        Bitmap bitmap;
+        String status = "null";
+    }
+
+    private AxCaptureResult captureVirtualByAccessibility(int displayId) {
+        AxCaptureResult res = new AxCaptureResult();
+        if (Build.VERSION.SDK_INT < 30 || displayId <= Display.DEFAULT_DISPLAY) {
+            res.status = "unsupported";
+            return res;
+        }
         CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<Bitmap> ref = new AtomicReference<>();
         try {
             takeScreenshot(displayId, SHOT_EXECUTOR, new TakeScreenshotCallback() {
                 @Override
@@ -2506,9 +2514,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     try {
                         hw = Bitmap.wrapHardwareBuffer(hb, screenshot.getColorSpace());
                         if (hw != null) {
-                            ref.set(hw.copy(Bitmap.Config.ARGB_8888, false));
+                            res.bitmap = hw.copy(Bitmap.Config.ARGB_8888, false);
+                            res.status = res.bitmap != null ? "ok" : "copy_null";
+                        } else {
+                            res.status = "wrap_null";
                         }
-                    } catch (Throwable ignored) {
+                    } catch (Throwable t) {
+                        res.status = "err:" + t.getClass().getSimpleName();
                     } finally {
                         if (hw != null) hw.recycle();
                         hb.close();
@@ -2518,13 +2530,44 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 @Override
                 public void onFailure(int errorCode) {
+                    res.status = "error_" + errorCode;
                     latch.countDown();
                 }
             });
-            latch.await(2500, TimeUnit.MILLISECONDS);
-        } catch (Throwable ignored) {
+            if (!latch.await(2500, TimeUnit.MILLISECONDS)) {
+                res.status = "timeout";
+            }
+        } catch (Throwable t) {
+            res.status = "err:" + t.getClass().getSimpleName();
         }
-        return ref.get();
+        return res;
+    }
+
+    private static final class ShellCaptureResult {
+        Bitmap bitmap;
+        String status = "no_bridge";
+    }
+
+    private static ShellCaptureResult captureVirtualByShell(ShellBridge b, int displayId, int targetW, int targetH) {
+        ShellCaptureResult res = new ShellCaptureResult();
+        if (b == null) return res;
+        try {
+            byte[] jpg = b.captureDisplayJpeg(displayId, 80);
+            if (jpg == null || jpg.length == 0) {
+                res.status = "empty";
+                return res;
+            }
+            Bitmap bmp = normalizeVirtualBitmapSize(BitmapFactory.decodeByteArray(jpg, 0, jpg.length), targetW, targetH);
+            if (bmp == null) {
+                res.status = "decode_failed";
+                return res;
+            }
+            res.bitmap = bmp;
+            res.status = "ok";
+        } catch (Throwable t) {
+            res.status = "err:" + t.getClass().getSimpleName();
+        }
+        return res;
     }
 
     private JSONObject takeVirtualScreenshotBase64(JSONObject p) throws Exception {
@@ -2532,56 +2575,74 @@ public class PhoneAccessibilityService extends AccessibilityService {
         int did = targetDisplayId();
         Bitmap soft = vd.latestFrameBitmap();
         if (soft == null) {
-            long end = now() + 1000L;
+            long end = now() + 1200L;
             while (soft == null && now() < end) {
-                sleep(30);
+                sleep(40);
                 soft = vd.latestFrameBitmap();
             }
         }
         String captureMethod = "image_reader";
+        String axStatus = "";
+        String shellStatus = "";
+        boolean wakeAttempted = false;
+        boolean wakeOk = false;
         int[] size = screenSize();
         if (did > Display.DEFAULT_DISPLAY && (soft == null || isBitmapBlank(soft))) {
-            // 锁屏/熄屏下 ImageReader 可能暂无帧或全黑，依次尝试系统按 displayId 截图与 Shell screencap -d 兜底
-            Bitmap alt = normalizeVirtualBitmapSize(captureVirtualByAccessibility(did), size[0], size[1]);
+            // 先短等一轮，消化刚重建虚拟屏或刚切 App 的首帧黑屏过渡
+            long settleEnd = now() + 500L;
+            while (now() < settleEnd && (soft == null || isBitmapBlank(soft))) {
+                sleep(80);
+                Bitmap fresh = vd.latestFrameBitmap();
+                if (fresh != null && !isBitmapBlank(fresh)) {
+                    if (soft != null) soft.recycle();
+                    soft = fresh;
+                    break;
+                }
+                if (fresh != null) fresh.recycle();
+            }
+        }
+        if (did > Display.DEFAULT_DISPLAY && (soft == null || isBitmapBlank(soft))) {
+            // 静默通道兜底 1：系统按虚拟屏 displayId 截图
+            AxCaptureResult axRes = captureVirtualByAccessibility(did);
+            Bitmap alt = normalizeVirtualBitmapSize(axRes.bitmap, size[0], size[1]);
+            axStatus = axRes.status;
             if (alt != null && !isBitmapBlank(alt)) {
                 if (soft != null) soft.recycle();
                 soft = alt;
                 captureMethod = "accessibility_display";
             } else {
+                if (alt != null) axStatus = "ok_blank";
                 if (soft == null) soft = alt;
                 else if (alt != null) alt.recycle();
 
-                ShellBridge b = ShellManager.get().bridge();
-                if (b != null) {
-                    try {
-                        byte[] jpg = b.captureDisplayJpeg(did, 80);
-                        if (jpg != null && jpg.length > 0) {
-                            Bitmap shellBmp = normalizeVirtualBitmapSize(
-                                    BitmapFactory.decodeByteArray(jpg, 0, jpg.length), size[0], size[1]);
-                            if (shellBmp != null && !isBitmapBlank(shellBmp)) {
-                                if (soft != null) soft.recycle();
-                                soft = shellBmp;
-                                captureMethod = "shell_screencap";
-                            } else if (soft == null) {
-                                soft = shellBmp;
-                                if (soft != null) captureMethod = "shell_screencap";
-                            } else if (shellBmp != null) {
-                                shellBmp.recycle();
-                            }
-                        }
-                    } catch (Throwable ignored) {
+                // 静默通道兜底 2：Shizuku screencap -d
+                ShellCaptureResult shRes = captureVirtualByShell(ShellManager.get().bridge(), did, size[0], size[1]);
+                shellStatus = shRes.status;
+                if (shRes.bitmap != null && !isBitmapBlank(shRes.bitmap)) {
+                    if (soft != null) soft.recycle();
+                    soft = shRes.bitmap;
+                    captureMethod = "shell_screencap";
+                } else {
+                    if (shRes.bitmap != null) shellStatus = "ok_blank";
+                    if (soft == null) {
+                        soft = shRes.bitmap;
+                        if (soft != null) captureMethod = "shell_screencap";
+                    } else if (shRes.bitmap != null) {
+                        shRes.bitmap.recycle();
                     }
                 }
             }
-            // 三条静默抓图路径仍全黑且物理主屏熄灭时，仅本次截图按需短暂点亮锁屏界面（不解锁）触发 SurfaceFlinger 合成
+            // 三条静默路径仍全黑且物理主屏熄灭时，短暂点亮锁屏界面（不解锁），等待最多 2.2s 并重跑三通道
             if (ShellPolicy.shouldWakeScreenForBlankScreenshot(true, isScreenOn(), isBitmapBlank(soft))) {
+                wakeAttempted = true;
                 ShellBridge wakeBridge = ShellManager.get().bridge();
                 if (wakeBridge != null) {
                     try {
-                        if (wakeBridge.wakeMainScreen()) {
-                            long wakeEnd = now() + 1200L;
+                        wakeOk = wakeBridge.wakeMainScreen();
+                        if (wakeOk) {
+                            long wakeEnd = now() + 2200L;
                             while (now() < wakeEnd) {
-                                sleep(80);
+                                sleep(100);
                                 Bitmap woken = normalizeVirtualBitmapSize(vd.latestFrameBitmap(), size[0], size[1]);
                                 if (woken != null && !isBitmapBlank(woken)) {
                                     if (soft != null) soft.recycle();
@@ -2592,13 +2653,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
                                 if (woken != null) woken.recycle();
                             }
                             if (isBitmapBlank(soft)) {
-                                Bitmap wokenAx = normalizeVirtualBitmapSize(captureVirtualByAccessibility(did), size[0], size[1]);
-                                if (wokenAx != null && !isBitmapBlank(wokenAx)) {
+                                AxCaptureResult wokenAx = captureVirtualByAccessibility(did);
+                                Bitmap wokenAxBmp = normalizeVirtualBitmapSize(wokenAx.bitmap, size[0], size[1]);
+                                axStatus = wokenAxBmp != null && isBitmapBlank(wokenAxBmp) ? "ok_blank" : wokenAx.status;
+                                if (wokenAxBmp != null && !isBitmapBlank(wokenAxBmp)) {
                                     if (soft != null) soft.recycle();
-                                    soft = wokenAx;
+                                    soft = wokenAxBmp;
                                     captureMethod = "accessibility_display_woken";
-                                } else if (wokenAx != null) {
-                                    wokenAx.recycle();
+                                } else if (wokenAxBmp != null) {
+                                    wokenAxBmp.recycle();
+                                }
+                            }
+                            if (isBitmapBlank(soft)) {
+                                ShellCaptureResult wokenSh = captureVirtualByShell(wakeBridge, did, size[0], size[1]);
+                                shellStatus = wokenSh.bitmap != null && isBitmapBlank(wokenSh.bitmap) ? "ok_blank" : wokenSh.status;
+                                if (wokenSh.bitmap != null && !isBitmapBlank(wokenSh.bitmap)) {
+                                    if (soft != null) soft.recycle();
+                                    soft = wokenSh.bitmap;
+                                    captureMethod = "shell_screencap_woken";
+                                } else if (wokenSh.bitmap != null) {
+                                    wokenSh.bitmap.recycle();
                                 }
                             }
                         }
@@ -2624,6 +2698,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             out.put("capture_method", captureMethod);
             if (blank) {
                 out.put("blank_frame", true);
+                out.put("display_id", did);
+                if (!axStatus.isEmpty()) out.put("ax_error", axStatus);
+                if (!shellStatus.isEmpty()) out.put("shell_result", shellStatus);
+                if (wakeAttempted) {
+                    out.put("wake_attempted", true);
+                    out.put("wake_ok", wakeOk);
+                }
                 out.put("hint", "Virtual display produced a blank/black frame (common while the device is locked or on a FLAG_SECURE screen). Use phone_get_tree to read UI text instead.");
             }
             return out;

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "1.2.11"
+const serverVersion = "1.2.12"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -320,6 +320,7 @@ func screenshotContent(raw json.RawMessage) (image, meta map[string]any) {
 		"screen_width", "screen_height", "image_width", "image_height",
 		"screenshot_id", "grid", "grid_step", "crop",
 		"capture_method", "blank_frame", "hint",
+		"display_id", "ax_error", "shell_result", "wake_attempted", "wake_ok",
 	} {
 		if v, ok := shot[k]; ok {
 			meta[k] = v

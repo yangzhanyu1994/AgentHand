@@ -801,13 +801,16 @@ func TestScreenshotBlankFrameMetadataForwarded(t *testing.T) {
 			"base64": "QUJD", "screenshot_id": "s-blank", "image_width": 540, "image_height": 1200,
 			"screen_width": 1080, "screen_height": 2400,
 			"capture_method": "shell_screencap", "blank_frame": true,
+			"display_id": 191, "ax_error": "ok_blank", "shell_result": "empty",
+			"wake_attempted": true, "wake_ok": true,
 			"hint": "Use phone_get_tree to read UI text instead.",
 		}
 	})
 	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call", "params": map[string]any{"name": "phone_screenshot", "arguments": map[string]any{}}})
 	content := resp["result"].(map[string]any)["content"].([]map[string]any)
 	meta := decode(t, content[1]["text"].(string))
-	if meta["capture_method"] != "shell_screencap" || meta["blank_frame"] != true || meta["hint"] == nil {
+	if meta["capture_method"] != "shell_screencap" || meta["blank_frame"] != true || meta["hint"] == nil ||
+		meta["ax_error"] != "ok_blank" || meta["shell_result"] != "empty" || meta["wake_attempted"] != true || meta["wake_ok"] != true {
 		t.Errorf("blank_frame metadata should be forwarded to MCP client: %v", meta)
 	}
 }
