@@ -201,5 +201,17 @@ final class ShellPolicyTest {
                 "top task already on virtual display is not relaunched to home");
         Check.that(ShellPolicy.shouldRelaunchOnVirtualDisplay(false),
                 "missing top task on virtual display allows launch");
+
+        // 10. 输入后虚拟屏重建守卫（防止局部文字/按钮变化较小误杀正在输入的页面）
+        Check.that(!ShellPolicy.shouldRebuildAfterTrackedInput(false, false, false, Long.MAX_VALUE),
+                "not frozen never triggers input rebuild");
+        Check.that(!ShellPolicy.shouldRebuildAfterTrackedInput(true, true, true, 5_000L),
+                "active window with fresh visible frame blocks destructive rebuild");
+        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, false, true, 1_000L),
+                "missing active window allows rebuild when frozen");
+        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, true, false, Long.MAX_VALUE),
+                "missing visible frame allows rebuild when frozen");
+        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, true, true, 15_000L),
+                "stale frame past threshold allows rebuild when frozen");
     }
 }

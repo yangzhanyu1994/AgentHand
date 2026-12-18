@@ -1323,6 +1323,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** 判断当前虚拟屏是否存在可访问的活跃窗口根节点（零副作用，供防误杀守卫使用）。 */
+    public boolean hasActiveVirtualWindow() {
+        return isVirtualMode() && getActiveRoot() != null;
+    }
+
     /** Polls until the active window or foreground app differs from before. */
     public boolean waitForChange(Snapshot before, long maxMs) {
         long end = now() + maxMs;

@@ -119,6 +119,8 @@ public final class VirtualDisplayController {
     private volatile String activePackage = "";
     private volatile String lastAppPackage = "";
     private volatile long lastRebuildAtMs = 0L;
+    private volatile int rebuildCount = 0;
+    private volatile String lastRebuildReason = "";
     private volatile long lastAppPackageAtUptimeMs;
     private volatile String activeStepText = "";
     private volatile FrameListener frameListener;
@@ -634,9 +636,23 @@ public final class VirtualDisplayController {
         return ShellPolicy.canRebuildVirtualDisplay(SystemClock.uptimeMillis(), lastRebuildAtMs);
     }
 
-    /** 记录本次重建时间戳用于冷却防抖；由调用方在触发重建时调用。 */
+    /** 记录本次重建时间戳与原因用于冷却防抖及诊断；由调用方在触发重建时调用。 */
     public void markRebuiltNow() {
+        markRebuiltNow("");
+    }
+
+    public void markRebuiltNow(String reason) {
         lastRebuildAtMs = SystemClock.uptimeMillis();
+        rebuildCount++;
+        lastRebuildReason = reason != null ? reason : "";
+    }
+
+    public int getRebuildCount() {
+        return rebuildCount;
+    }
+
+    public String getLastRebuildReason() {
+        return lastRebuildReason;
     }
 
     public void release() {
@@ -653,6 +669,8 @@ public final class VirtualDisplayController {
             lastAppPackage = "";
             lastAppPackageAtUptimeMs = 0L;
             lastRebuildAtMs = 0L;
+            rebuildCount = 0;
+            lastRebuildReason = "";
         }
         int idToRelease;
         synchronized (lifecycleLock) {

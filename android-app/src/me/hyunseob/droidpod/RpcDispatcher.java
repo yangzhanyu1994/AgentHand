@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
-import me.hyunseob.droidpod.display.FrameMath;
 import me.hyunseob.droidpod.display.PipPhysics;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
@@ -164,7 +163,6 @@ final class RpcDispatcher {
                     usingVirtual = prepareVirtualForAction(action, true, ax, callerName, p);
                     overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                     if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
-                    int[] beforeLuma = usingVirtual ? vd.latestLumaGrid() : null;
                     long beforeFrameTs = usingVirtual ? vd.lastFrameNanos() : 0L;
                     try {
                         result = executeWithVirtualFreezeRecovery(
@@ -187,17 +185,26 @@ final class RpcDispatcher {
                         } catch (Throwable ignored) {
                         }
                         vd.finishAndRelease();
+                    } else if (usingVirtual && "type".equals(action)
+                            && result != null && BridgeException.SENT.equals(result.optString("outcome"))
+                            && !result.has("error_code")) {
+                        // 成功输入后绝不触发拆屏，并清零此前点击积累的连续停滞计数
+                        vd.resetStuckCounter();
                     } else if (usingVirtual && result != null && !result.optBoolean("virtual_display_rebuilt", false)
                             && isFreezeTrackedInput(action)
                             && BridgeException.SENT.equals(result.optString("outcome"))
                             && !result.has("error_code")) {
-                        boolean changed = didVirtualScreenChange(result, vd, beforeLuma, beforeFrameTs);
+                        boolean changed = didVirtualScreenChange(result, vd, beforeFrameTs);
                         vd.recordInputOutcome(changed);
-                        if (vd.isPossiblyFrozen() && hasRecoverablePackage(vd) && vd.canRebuildNow()) {
-                            // 仅在超过防抖冷却时重建虚拟屏并重拉当前应用，严禁对已送达的 click/scroll/type 重复点击
-                            if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
+                        boolean hasActiveWin = ax != null && ax.hasActiveVirtualWindow();
+                        if (ShellPolicy.shouldRebuildAfterTrackedInput(
+                                vd.isPossiblyFrozen(), hasActiveWin, vd.hasVisibleFrame(), vd.lastFrameAgeMs())
+                                && hasRecoverablePackage(vd) && vd.canRebuildNow()) {
+                            // 仅在失去活跃窗口或长时间无新鲜帧且超过防抖冷却时才重建，严禁对已送达操作重放点击
+                            if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true, "frozen_input")) {
                                 try {
                                     result.put("virtual_display_rebuilt", true);
+                                    result.put("virtual_display_rebuild_reason", "frozen_input");
                                 } catch (Throwable ignored) {
                                 }
                             }
@@ -577,9 +584,16 @@ final class RpcDispatcher {
                 out.put("execution_mode", "virtual_display");
                 out.put("virtual_display_id", vActive ? VirtualDisplayController.get().getDisplayId() : -1);
                 if (vActive) {
-                    out.put("virtual_display_trusted", VirtualDisplayController.get().isDisplayTrusted());
-                    int stuck = VirtualDisplayController.get().getConsecutiveStuckInputs();
+                    VirtualDisplayController statusVd = VirtualDisplayController.get();
+                    out.put("virtual_display_trusted", statusVd.isDisplayTrusted());
+                    int stuck = statusVd.getConsecutiveStuckInputs();
                     if (stuck > 0) out.put("virtual_display_stuck_inputs", stuck);
+                    int rebuilds = statusVd.getRebuildCount();
+                    if (rebuilds > 0) {
+                        out.put("virtual_display_rebuild_count", rebuilds);
+                        String lastReason = statusVd.getLastRebuildReason();
+                        if (!lastReason.isEmpty()) out.put("virtual_display_last_rebuild_reason", lastReason);
+                    }
                 }
                 out.put("shell_helper", ShellManager.get().getMode().wireName);
                 out.put("fast_mode", Prefs.fastModeEnabled(ctx));
@@ -1057,7 +1071,7 @@ final class RpcDispatcher {
     }
 
     private boolean isFreezeTrackedInput(String action) {
-        return "click".equals(action) || "scroll".equals(action) || "type".equals(action);
+        return "click".equals(action) || "scroll".equals(action);
     }
 
     private boolean hasRecoverablePackage(VirtualDisplayController vd) {
@@ -1086,7 +1100,7 @@ final class RpcDispatcher {
                     "Background virtual display is enabled, but the shell helper is disconnected. "
                             + "Open Shizuku/AgentHand to reconnect, or switch execution mode to main_screen.");
         }
-        if (hasRecoverablePackage(vd) && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, false) && vd.isActive()) {
+        if (hasRecoverablePackage(vd) && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, false, "session_inactive") && vd.isActive()) {
             return null;
         }
         return BridgeException.notSent("virtual_display_not_active",
@@ -1094,10 +1108,12 @@ final class RpcDispatcher {
                         + "Call phone_open_app to start an app on the virtual display, or switch execution mode to main_screen.");
     }
 
-    private boolean didVirtualScreenChange(JSONObject result, VirtualDisplayController vd,
-                                           int[] beforeLuma, long beforeFrameTs) {
+    private boolean didVirtualScreenChange(JSONObject result, VirtualDisplayController vd, long beforeFrameTs) {
         if (result != null) {
-            if (result.optBoolean("window_changed", false) || result.optBoolean("app_changed", false)) {
+            if (result.optBoolean("window_changed", false)
+                    || result.optBoolean("app_changed", false)
+                    || result.optBoolean("value_matches", false)
+                    || result.optBoolean("submit_sent", false)) {
                 return true;
             }
             JSONObject screen = result.optJSONObject("screen");
@@ -1105,13 +1121,8 @@ final class RpcDispatcher {
                 return true;
             }
         }
-        if (vd.lastFrameNanos() != beforeFrameTs && vd.hasVisibleFrame()) {
-            int[] afterLuma = vd.latestLumaGrid();
-            if (beforeLuma == null || afterLuma == null || FrameMath.differs(beforeLuma, afterLuma)) {
-                return true;
-            }
-        }
-        return false;
+        // SurfaceFlinger 已向虚拟屏推送全新非黑帧即证明渲染管线活着，不再因 8x8 稀疏采样漏掉局部变化而误判冻结
+        return vd.lastFrameNanos() != beforeFrameTs && vd.hasVisibleFrame();
     }
 
     /**
@@ -1133,10 +1144,14 @@ final class RpcDispatcher {
                 if (isNoActiveWindowResult(action, res) && tryRecoverInPlaceOnVirtualDisplay(vd, ax, pkg)) {
                     return dispatchInner(action, p, deadline);
                 }
+                String reason = "screenshot".equals(action) ? "screenshot_frozen" : "no_active_window_result";
                 if (hasRecoverablePackage(vd) && vd.canRebuildNow()
-                        && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
+                        && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true, reason)) {
                     JSONObject retried = dispatchInner(action, p, deadline);
-                    if (retried != null) retried.put("virtual_display_rebuilt", true);
+                    if (retried != null) {
+                        retried.put("virtual_display_rebuilt", true);
+                        retried.put("virtual_display_rebuild_reason", reason);
+                    }
                     return retried;
                 }
             }
@@ -1150,10 +1165,14 @@ final class RpcDispatcher {
                 if ("no_active_window".equals(e.code) && tryRecoverInPlaceOnVirtualDisplay(vd, ax, pkg)) {
                     return dispatchInner(action, p, deadline);
                 }
+                String reason = "bridge_error:" + e.code;
                 if (hasRecoverablePackage(vd) && vd.canRebuildNow()
-                        && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
+                        && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true, reason)) {
                     JSONObject retried = dispatchInner(action, p, deadline);
-                    if (retried != null) retried.put("virtual_display_rebuilt", true);
+                    if (retried != null) {
+                        retried.put("virtual_display_rebuilt", true);
+                        retried.put("virtual_display_rebuild_reason", reason);
+                    }
                     return retried;
                 }
             }
@@ -1218,10 +1237,11 @@ final class RpcDispatcher {
     private boolean rebuildVirtualDisplayAndRelaunch(VirtualDisplayController vd,
                                                      PhoneAccessibilityService ax,
                                                      String callerName,
-                                                     boolean keepActionRef) {
-        vd.markRebuiltNow();
+                                                     boolean keepActionRef,
+                                                     String reason) {
+        vd.markRebuiltNow(reason);
         String pkg = vd.getRecoverablePackage();
-        Log.w(TAG, "Rebuilding frozen virtual display and relaunching pkg=" + pkg);
+        Log.w(TAG, "Rebuilding frozen virtual display (" + reason + ") and relaunching pkg=" + pkg);
         vd.release();
         if (callerName != null && !callerName.trim().isEmpty()) {
             vd.setActiveCallerName(callerName.trim());

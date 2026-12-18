@@ -133,6 +133,17 @@ public final class ShellPolicy {
     }
 
     /**
+     * 输入完成后是否允许触发破坏性虚拟屏重建：
+     * 只要虚拟屏仍存在有效活跃窗口且近期有新鲜非黑帧，就绝不因局部文字或按钮变化较小而拆屏重置页面。
+     */
+    public static boolean shouldRebuildAfterTrackedInput(
+            boolean possiblyFrozen, boolean hasActiveWindow, boolean hasVisibleFrame, long lastFrameAgeMs) {
+        if (!possiblyFrozen) return false;
+        if (!hasActiveWindow || !hasVisibleFrame) return true;
+        return lastFrameAgeMs >= VIRTUAL_DISPLAY_STALE_FRAME_MS;
+    }
+
+    /**
      * 判断包名是否为可拉起恢复的用户业务应用（排除系统框架、SystemUI 与自身）。
      */
     public static boolean isRecoverableAppPackage(String pkg, String selfPkg) {
