@@ -49,6 +49,8 @@ var errorHints = map[string]string{
 	"manual_takeover":                "The user is manually controlling the virtual display. Wait until they hand control back.",
 	"app_in_use_on_main":             "The target app is currently open on the user's main screen. Ask the user or operate it only when not foregrounded on main.",
 	"virtual_display_unavailable":    "Nothing was sent. Background virtual display is enabled, but the shell helper (Shizuku/Root/ADB) is disconnected. Ask the user to open AgentHand and reconnect it, or disable Background Virtual Display in Settings.",
+	"confirmation_required":          "Nothing was sent. This high-risk action requires the phone owner's confirmation. Show approval_url to the user and retry with approval_id after they approve.",
+	"approval_required":              "Nothing was sent. Switching execution mode requires the phone owner's confirmation. Show approval_url to the user and retry with approval_id after they approve.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a
@@ -171,6 +173,9 @@ func renderScreen(sc map[string]any) string {
 	fmt.Fprintf(&b, " screen_on=%s is_locked=%s ime_visible=%s truncated=%s nodes=%s",
 		field(sc["screen_on"]), field(sc["is_locked"]), field(sc["ime_visible"]),
 		field(sc["truncated"]), field(sc["node_count"]))
+	if dm, _ := sc["display_mode"].(string); dm != "" {
+		fmt.Fprintf(&b, " display_mode=%s", dm)
+	}
 	if om, ok := sc["omitted"]; ok {
 		fmt.Fprintf(&b, " omitted=%s", field(om))
 	}

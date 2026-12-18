@@ -164,3 +164,77 @@ func TestPhoneBatchForwardsFinishToLastStep(t *testing.T) {
 		t.Errorf("last non-sleep step should receive finish=true: %+v", seen[1].Params)
 	}
 }
+
+func TestPhoneBatchWaitForRetryAndFullTreeMode(t *testing.T) {
+	clickAttempts := 0
+	var seen []bridgeRequest
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		seen = append(seen, req)
+		if req.Action == "click" && req.Params["text"] == "加载后出现" {
+			clickAttempts++
+			if clickAttempts == 1 {
+				return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "not ready"}
+			}
+			return map[string]any{"outcome": outcomeSent, "screen": screenFixture("compact")}
+		}
+		if req.Action == "wait" {
+			return map[string]any{"matched": true}
+		}
+		return map[string]any{"outcome": outcomeSent}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	// 第一次点击建立 screenDiff 基线，随后验证 tree_mode="full" 不会被折成 diff
+	_, _ = callTool(t, app, ctx, "phone_get_tree", map[string]any{})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"tree_mode": "full",
+		"steps": []any{
+			map[string]any{"action": "wait_for", "text": "完成", "timeout": 1200},
+			map[string]any{"action": "click", "text": "加载后出现", "retries": 1, "retry_delay_ms": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("phone_batch retry unexpectedly failed: %s", text)
+	}
+	if clickAttempts != 2 {
+		t.Fatalf("expected click to retry once (2 attempts), got %d", clickAttempts)
+	}
+	if seen[1].Action != "wait" || seen[1].Params["timeout_ms"] != float64(1200) {
+		t.Errorf("wait_for did not map cleanly to wait/timeout_ms: %+v", seen[1])
+	}
+	if !strings.Contains(text, "\nscreen: ") || strings.Contains(text, "\nscreen_diff: ") {
+		t.Errorf("tree_mode=full should force full screen instead of screen_diff:\n%s", text)
+	}
+	firstLine := strings.SplitN(text, "\n", 2)[0]
+	res := decode(t, firstLine)
+	step1 := res["results"].([]any)[1].(map[string]any)
+	if step1["attempts"] != float64(2) {
+		t.Errorf("expected attempts=2 in retried step summary: %+v", step1)
+	}
+}
+
+func TestPhoneBatchNeverRetriesUnknownOutcome(t *testing.T) {
+	attempts := 0
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			attempts++
+			return map[string]any{"outcome": outcomeUnknown, "error_code": "busy", "error": "uncertain"}
+		}
+		return map[string]any{}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"default_retries": 2,
+		"steps": []any{
+			map[string]any{"action": "click", "text": "确认"},
+		},
+	})
+	if !isErr {
+		t.Fatalf("expected unknown outcome error, got: %s", text)
+	}
+	if attempts != 1 {
+		t.Fatalf("outcome=unknown must NEVER be retried, got %d attempts", attempts)
+	}
+}

@@ -207,8 +207,11 @@ func (c *screenDiffCache) renderScreen(clientID string, sc map[string]any, m map
 
 func shouldUseScreenDiff(name string, args map[string]any) bool {
 	if args != nil {
-		if args["full"] == true {
+		if args["full"] == true || args["tree_mode"] == "full" {
 			return false
+		}
+		if args["tree_mode"] == "diff" {
+			return true
 		}
 		if name == "phone_get_tree" {
 			return args["diff"] == true

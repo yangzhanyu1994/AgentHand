@@ -43,6 +43,20 @@ final class StatusIssues {
             boolean batteryOptIgnored,
             boolean postNotifsGranted,
             long nowSeconds) {
+        return collect(st, accessibilityEnabled, accessibilitySettingEnabled, notifListenerEnabled,
+                batteryOptIgnored, postNotifsGranted, false, nowSeconds);
+    }
+
+    /** 完整收集状态告警，包含无障碍掉绑定与虚拟屏助手（Shizuku）离线提示。 */
+    static List<Issue> collect(
+            BridgeState st,
+            boolean accessibilityEnabled,
+            boolean accessibilitySettingEnabled,
+            boolean notifListenerEnabled,
+            boolean batteryOptIgnored,
+            boolean postNotifsGranted,
+            boolean virtualDisplayUnavailable,
+            long nowSeconds) {
         List<Issue> issues = new ArrayList<>();
         if (!accessibilityEnabled) {
             if (accessibilitySettingEnabled) {
@@ -75,6 +89,10 @@ final class StatusIssues {
         if (!postNotifsGranted) {
             issues.add(new Issue("post_notifications_denied",
                     "Allow notifications for AgentHand under Settings > Apps > AgentHand > Notifications so the foreground service status stays visible."));
+        }
+        if (virtualDisplayUnavailable) {
+            issues.add(new Issue("virtual_display_unavailable",
+                    "Background virtual display is enabled, but Shizuku or the shell helper is stopped. Open Shizuku to restart it, or switch execution mode to main_screen."));
         }
         if (!st.setupError.isEmpty()) {
             issues.add(new Issue("tailscale_setup_incomplete",

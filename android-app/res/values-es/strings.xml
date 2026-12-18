@@ -310,6 +310,9 @@
     <string name="alert_bg_kill_title">Android detuvo AgentHand</string>
     <string name="alert_shell_offline_title">Pantalla virtual en segundo plano desconectada</string>
     <string name="alert_shell_offline_body">Shizuku o el asistente Shell se detuvieron. Abre AgentHand para reconectar antes de las tareas programadas.</string>
+    <string name="alert_approval_switch_mode_title">Confirmar cambio de modo de ejecución</string>
+    <string name="alert_approval_high_risk_title">Confirmar acción sensible del teléfono</string>
+    <string name="alert_approval_body">Toca para revisar y aprobar o rechazar en la página de confirmación de AgentHand.</string>
 
     <!-- Scripts & Owner Sessions -->
     <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
@@ -379,6 +382,7 @@
     <string name="activity_tool_read_list">Leyó una lista</string>
     <string name="activity_tool_run_script">Ejecutó un script</string>
     <string name="activity_tool_batch">Ejecutó acciones en lote</string>
+    <string name="activity_tool_set_execution_mode">Solicitó cambio de modo</string>
     <string name="activity_tool_save_script">Guardó un script</string>
     <string name="activity_tool_delete_script">Eliminó un script</string>
     <string name="activity_tool_read_scripts">Consultó los scripts guardados</string>
@@ -400,6 +404,12 @@
     <string name="activity_event_script_disabled">Script desactivado</string>
     <string name="activity_event_script_deleted">Script eliminado</string>
     <string name="activity_event_script_policy">Política de scripts cambiada a %1$s</string>
+    <string name="activity_event_mode_changed">Modo de ejecución cambiado a %1$s</string>
+    <string name="activity_event_high_risk_requested">Confirmación sensible solicitada</string>
+    <string name="activity_event_high_risk_approved">Acción sensible aprobada</string>
+    <string name="activity_event_high_risk_denied">Acción sensible rechazada</string>
+    <string name="activity_mode_virtual">pantalla virtual en segundo plano</string>
+    <string name="activity_mode_main">pantalla principal</string>
     <string name="activity_event_other">Ajuste de acceso cambiado</string>
     <string name="activity_policy_temp_full">Acceso completo por tiempo limitado</string>
     <string name="activity_result_done">Hecho</string>

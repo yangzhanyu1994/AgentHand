@@ -124,6 +124,8 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_run_script);
             case "phone_batch":
                 return ctx.getString(R.string.activity_tool_batch);
+            case "phone_set_execution_mode":
+                return ctx.getString(R.string.activity_tool_set_execution_mode);
             case "phone_scripts":
                 if ("save".equals(e.detail)) return ctx.getString(R.string.activity_tool_save_script);
                 if ("delete".equals(e.detail)) return ctx.getString(R.string.activity_tool_delete_script);
@@ -168,9 +170,23 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_event_script_deleted);
             case "script_policy_changed":
                 return ctx.getString(R.string.activity_event_script_policy, policyText(ctx, e.detail));
+            case "execution_mode_changed":
+                return ctx.getString(R.string.activity_event_mode_changed, modeText(ctx, e.detail));
+            case "high_risk_requested":
+                return ctx.getString(R.string.activity_event_high_risk_requested);
+            case "high_risk_approved":
+                return ctx.getString(R.string.activity_event_high_risk_approved);
+            case "high_risk_denied":
+                return ctx.getString(R.string.activity_event_high_risk_denied);
             default:
                 return ctx.getString(R.string.activity_event_other);
         }
+    }
+
+    private static String modeText(Context ctx, String mode) {
+        return "virtual_display".equals(mode)
+                ? ctx.getString(R.string.activity_mode_virtual)
+                : ctx.getString(R.string.activity_mode_main);
     }
 
     private static String policyText(Context ctx, String policy) {

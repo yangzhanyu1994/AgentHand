@@ -539,10 +539,15 @@ final class RpcDispatcher {
             boolean mainIsLocked = km != null && km.isKeyguardLocked();
             boolean vReady = vEnabled && shellReady;
             boolean vActive = VirtualDisplayController.get().isActive();
-            out.put("screen_on", vReady || vActive || mainScreenOn);
-            out.put("is_locked", !(vReady || vActive) && mainIsLocked);
+            // 真屏与虚拟屏状态彻底拆清：screen_on / is_locked 严格反映物理主屏状态，不再被虚拟屏覆盖
+            out.put("screen_on", mainScreenOn);
+            out.put("is_locked", mainIsLocked);
             out.put("main_screen_on", mainScreenOn);
             out.put("main_is_locked", mainIsLocked);
+            out.put("virtual_display_enabled", vEnabled);
+            out.put("virtual_display_ready", vReady);
+            out.put("virtual_display_active", vActive);
+            out.put("can_operate_while_locked", vReady || vActive);
             if (ax != null) {
                 ax.fillStatus(out);
             } else {
@@ -557,8 +562,6 @@ final class RpcDispatcher {
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
             if (vReady || vActive) {
                 out.put("execution_mode", "virtual_display");
-                out.put("virtual_display_ready", vReady);
-                out.put("can_operate_while_locked", true);
                 out.put("virtual_display_id", vActive ? VirtualDisplayController.get().getDisplayId() : -1);
                 if (vActive) {
                     out.put("virtual_display_trusted", VirtualDisplayController.get().isDisplayTrusted());
@@ -567,20 +570,21 @@ final class RpcDispatcher {
                 }
                 out.put("shell_helper", ShellManager.get().getMode().wireName);
                 out.put("fast_mode", Prefs.fastModeEnabled(ctx));
-            } else if (Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(ctx)) {
+            } else if (vEnabled) {
                 ShellManager mgr = ShellManager.get();
                 out.put("execution_mode", "main_screen_fallback");
-                out.put("virtual_display_enabled", true);
-                out.put("virtual_display_ready", false);
                 out.put("shizuku_running", mgr.isShizukuRunning());
                 out.put("shizuku_granted", mgr.isShizukuPermissionGranted());
                 String err = mgr.getLastError();
                 if (err != null && !err.isEmpty()) out.put("shell_last_error", err);
+            } else {
+                out.put("execution_mode", "main_screen");
             }
 
+            boolean virtualDisplayUnavailable = vEnabled && !shellReady;
             JSONArray issues = collectStatusIssues(
                     accessibilityEnabled, accessibilitySettingEnabled,
-                    notifListenerEnabled, batteryOptIgnored, postNotifsGranted);
+                    notifListenerEnabled, batteryOptIgnored, postNotifsGranted, virtualDisplayUnavailable);
             if (issues.length() > 0) out.put("issues", issues);
 
             out.put("last_actions", journalJson());
@@ -592,6 +596,10 @@ final class RpcDispatcher {
 
         if ("list_apps".equals(action)) {
             return listApps(p.optString("query", ""));
+        }
+
+        if ("set_execution_mode".equals(action)) {
+            return setExecutionMode(p.optString("mode", ""));
         }
 
         if ("open_app".equals(action)) {
@@ -992,16 +1000,44 @@ final class RpcDispatcher {
         return nm == null || nm.areNotificationsEnabled();
     }
 
+    private JSONObject setExecutionMode(String rawMode) throws Exception {
+        String mode = rawMode == null ? "" : rawMode.trim();
+        if (!"virtual_display".equals(mode) && !"main_screen".equals(mode)) {
+            throw BridgeException.notSent("invalid_args", "mode must be \"virtual_display\" or \"main_screen\".");
+        }
+        if ("virtual_display".equals(mode) && Build.VERSION.SDK_INT < 30) {
+            throw BridgeException.notSent("unsupported", "Background virtual display requires Android 11+ (SDK 30+).");
+        }
+        boolean enableVirtual = "virtual_display".equals(mode);
+        Prefs.setVirtualDisplayEnabled(ctx, enableVirtual);
+        if (!enableVirtual) {
+            VirtualDisplayController.get().release();
+            return new JSONObject()
+                    .put("outcome", BridgeException.SENT)
+                    .put("execution_mode", "main_screen")
+                    .put("virtual_display_enabled", false)
+                    .put("virtual_display_ready", false);
+        }
+        boolean ready = ShellManager.get().ensureReady(ctx, 1500L);
+        return new JSONObject()
+                .put("outcome", BridgeException.SENT)
+                .put("execution_mode", ready ? "virtual_display" : "main_screen_fallback")
+                .put("virtual_display_enabled", true)
+                .put("virtual_display_ready", ready);
+    }
+
     private static JSONArray collectStatusIssues(
             boolean accessibilityEnabled,
             boolean accessibilitySettingEnabled,
             boolean notifListenerEnabled,
             boolean batteryOptIgnored,
-            boolean postNotifsGranted) throws Exception {
+            boolean postNotifsGranted,
+            boolean virtualDisplayUnavailable) throws Exception {
         JSONArray issues = new JSONArray();
         for (StatusIssues.Issue issue : StatusIssues.collect(
                 BridgeState.get(), accessibilityEnabled, accessibilitySettingEnabled,
-                notifListenerEnabled, batteryOptIgnored, postNotifsGranted, System.currentTimeMillis() / 1000L)) {
+                notifListenerEnabled, batteryOptIgnored, postNotifsGranted, virtualDisplayUnavailable,
+                System.currentTimeMillis() / 1000L)) {
             issues.put(new JSONObject().put("code", issue.code).put("user_action", issue.userAction));
         }
         return issues;

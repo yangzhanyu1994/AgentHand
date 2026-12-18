@@ -65,8 +65,12 @@ const (
 	activityScriptWithdrawn = "script_withdrawn"
 	activityScriptEnabled   = "script_enabled"
 	activityScriptDisabled  = "script_disabled"
-	activityScriptDeleted   = "script_deleted"
-	activityScriptPolicy    = "script_policy_changed"
+	activityScriptDeleted     = "script_deleted"
+	activityScriptPolicy      = "script_policy_changed"
+	activityModeChanged       = "execution_mode_changed"
+	activityHighRiskRequested = "high_risk_requested"
+	activityHighRiskApproved  = "high_risk_approved"
+	activityHighRiskDenied    = "high_risk_denied"
 )
 
 // activityTempFull is the detail of a temporary elevation to full scripting.
@@ -93,6 +97,10 @@ var activityDetails = map[string][]string{
 	activityScriptDeleted:   nil,
 	activityScriptPolicy: {scriptPolicyOff, scriptPolicySavedOnly, scriptPolicyRunApproveSave,
 		scriptPolicyFull, activityTempFull},
+	activityModeChanged:       {"virtual_display", "main_screen"},
+	activityHighRiskRequested: {"payment", "delete", "send_message", "explicit"},
+	activityHighRiskApproved:  {"payment", "delete", "send_message", "explicit"},
+	activityHighRiskDenied:    {"payment", "delete", "send_message", "explicit"},
 }
 
 // How a call ended: the outcome of an input, or ok / failed for a call where
@@ -121,9 +129,9 @@ var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
 		"accessibility_disabled", "accessibility_not_bound", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_in_use_on_main", "app_not_found",
-		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",
+		"append_unsupported", "approval_denied", "approval_pending", "approval_required", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
-		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "deep_link_not_allowed",
+		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "confirmation_required", "deep_link_not_allowed",
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",
 		"ime_text_unavailable", "ime_unsupported", "ime_unverified", "in_flight", "insufficient_scope", "internal_error",
@@ -595,8 +603,19 @@ func (a *App) recordPaired(clientID, clientName, scope string) {
 	a.recordEvent(activityPaired, clientID, clientName, "", detail)
 }
 
-// recordDecision adds what the owner decided on a script request.
+// recordDecision adds what the owner decided on a request.
 func (a *App) recordDecision(req *approvalRequest, status, policy string) {
+	if req.Kind == approvalSwitchMode {
+		return
+	}
+	if req.Kind == approvalHighRisk {
+		kind := activityHighRiskApproved
+		if status == approvalDenied {
+			kind = activityHighRiskDenied
+		}
+		a.recordEvent(kind, req.ClientID, req.ClientName, "", "")
+		return
+	}
 	script := req.ScriptName
 	if _, saved := a.scripts.get(script); req.Kind == approvalSaveScript && !saved {
 		// A name nothing was saved under is just text the agent sent.

@@ -343,6 +343,9 @@
     <string name="alert_bg_kill_title">AgentHand 已被 Android 停止</string>
     <string name="alert_shell_offline_title">后台虚拟屏助手已断开</string>
     <string name="alert_shell_offline_body">Shizuku 或 Shell 助手已停止运行，请打开 AgentHand 重新连接，以免影响预约任务。</string>
+    <string name="alert_approval_switch_mode_title">请确认切换执行模式</string>
+    <string name="alert_approval_high_risk_title">请确认高风险手机操作</string>
+    <string name="alert_approval_body">点击查看详情并选择允许或拒绝本次操作。</string>
     <string name="keep_screen_on_title">操控时保持屏幕常亮</string>
     <string name="keep_screen_on_detail">每次操控操作后保持已解锁的屏幕常亮最长 30 秒。读取操作不会延长。暂停会立即释放。</string>
 
@@ -374,6 +377,7 @@
     <string name="activity_tool_read_list">读取列表</string>
     <string name="activity_tool_run_script">运行脚本</string>
     <string name="activity_tool_batch">执行了批量操作</string>
+    <string name="activity_tool_set_execution_mode">请求切换执行模式</string>
     <string name="activity_tool_save_script">保存脚本</string>
     <string name="activity_tool_delete_script">删除脚本</string>
     <string name="activity_tool_read_scripts">查看已保存的脚本</string>
@@ -395,6 +399,12 @@
     <string name="activity_event_script_disabled">脚本已停用</string>
     <string name="activity_event_script_deleted">脚本已删除</string>
     <string name="activity_event_script_policy">脚本策略已改为：%1$s</string>
+    <string name="activity_event_mode_changed">执行模式已切换为：%1$s</string>
+    <string name="activity_event_high_risk_requested">已发起高风险操作二次确认</string>
+    <string name="activity_event_high_risk_approved">已批准高风险操作</string>
+    <string name="activity_event_high_risk_denied">已拒绝高风险操作</string>
+    <string name="activity_mode_virtual">后台虚拟屏</string>
+    <string name="activity_mode_main">主屏模式</string>
     <string name="activity_event_other">访问设置已更改</string>
     <string name="activity_policy_temp_full">限时完全允许</string>
     <string name="activity_result_done">完成</string>

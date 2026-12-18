@@ -38,6 +38,7 @@ var toolActions = map[string]toolSpec{
 	"phone_run_script":         {"", false, screenControl, true},
 	"phone_scripts":            {"", false, screenNone, true},
 	"phone_batch":              {"", false, screenControl, true},
+	"phone_set_execution_mode": {"", true, screenNone, true},
 }
 
 // readOnlyTools is the tool list for a token without the control scope.
@@ -107,7 +108,7 @@ var scriptArgsProp = map[string]any{"type": "object", "description": "Values the
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_status",
-		"description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), queue (active operation and waiting high/normal tasks), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"description": "Phone state: physical main screen state (screen_on, is_locked, main_screen_on, main_is_locked), execution_mode (virtual_display, main_screen_fallback, or main_screen), virtual_display_enabled/ready/active, can_operate_while_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when user attention is needed), sensitive_app_active, screen_lease, queue (active operation and waiting high/normal tasks), scripts, and last_actions.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -333,29 +334,41 @@ var mcpTools = []map[string]any{
 				"type":        "array",
 				"minItems":    1,
 				"maxItems":    20,
-				"description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep) plus that action's fields (e.g. text, node_id, direction, ms).",
+				"description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep) plus that action's fields (and optional retries 0..2, retry_delay_ms 0..2000).",
 				"items": map[string]any{
 					"type": "object",
 					"required": []string{"action"},
 					"properties": map[string]any{
-						"action": prop("string", "Action name: open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep."),
+						"action":         prop("string", "Action name: open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep."),
+						"retries":        map[string]any{"type": "integer", "minimum": 0, "maximum": 2, "description": "Auto-retries (0-2) on not_sent/read transient failures (never retries outcome=unknown)."},
+						"retry_delay_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": 2000, "description": "Wait milliseconds before retrying (default 400)."},
 					},
 				},
 			},
-			"stop_on_error": prop("boolean", "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals)."),
-			"return_tree":   prop("boolean", "Default true: attach the settled screen from the final step."),
-			"full":          fullTreeProp,
-			"finish":        finishVirtualProp,
+			"stop_on_error":   prop("boolean", "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals)."),
+			"default_retries": map[string]any{"type": "integer", "minimum": 0, "maximum": 2, "description": "Default retry count (0-2) per step when step.retries is omitted."},
+			"return_tree":     prop("boolean", "Default true: attach the settled screen from the final step."),
+			"tree_mode":       enumProp("Screen tree format for this batch: diff (default incremental when available) or full (complete tree).", "diff", "full"),
+			"full":            fullTreeProp,
+			"finish":          finishVirtualProp,
+		}),
+	},
+	{
+		"name":        "phone_set_execution_mode",
+		"description": "Switch AgentHand execution mode between virtual_display (background virtual display) and main_screen (foreground physical display). Requires one-time confirmation by the phone owner via approval_url / approval_id.",
+		"inputSchema": schema([]string{"mode"}, map[string]any{
+			"mode":        enumProp("Target execution mode.", "virtual_display", "main_screen"),
+			"approval_id": prop("string", "One-time approval_id obtained after the phone owner confirms on approval_url."),
 		}),
 	},
 }
 
 func init() {
-	// 为所有操控型工具统一注入可选的 priority 与 wait_ms 排队参数，避免重复定义。
+	// 为所有操控型工具统一注入可选排队参数与高风险确认令牌参数，避免重复定义。
 	for _, tool := range mcpTools {
 		name, _ := tool["name"].(string)
 		spec, ok := toolActions[name]
-		if !ok || spec.screen != screenControl {
+		if !ok {
 			continue
 		}
 		sch, _ := tool["inputSchema"].(map[string]any)
@@ -363,12 +376,18 @@ func init() {
 		if props == nil {
 			continue
 		}
-		props["priority"] = enumProp("Queue priority when operations contend: normal (default) or high (jumps ahead of normal).", "normal", "high")
-		props["wait_ms"] = map[string]any{
-			"type":        "integer",
-			"minimum":     0,
-			"maximum":     60000,
-			"description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+		if spec.screen == screenControl {
+			props["priority"] = enumProp("Queue priority when operations contend: normal (default) or high (jumps ahead of normal).", "normal", "high")
+			props["wait_ms"] = map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"maximum":     60000,
+				"description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+			}
+		}
+		if (spec.mutating && spec.screen == screenControl) || name == "phone_batch" || name == "phone_reply_notification" {
+			props["approval_id"] = prop("string", "One-time confirmation token from approval_url when an action requires owner confirmation.")
+			props["require_confirmation"] = prop("boolean", "Force phone-owner confirmation before executing this action.")
 		}
 	}
 }

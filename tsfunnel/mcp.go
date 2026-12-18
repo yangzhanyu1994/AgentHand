@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 )
 
-const serverVersion = "1.1.1"
+const serverVersion = "1.2.0"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -202,7 +203,29 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			if name == "phone_batch" {
 				return a.handleBatchTool(ctx, id, args, caller, hasCaller)
 			}
+			if name == "phone_set_execution_mode" {
+				return a.handleSetExecutionMode(ctx, id, args, caller, hasCaller)
+			}
 			return a.handleScriptTool(ctx, id, name, args, caller, hasCaller)
+		}
+		var consumeApproval func()
+		if spec.mutating {
+			cleanApproval, approvalID, reqConfirm, errMsg := extractApprovalArgs(args)
+			if errMsg != "" {
+				return errorResult(id, true, &phoneError{outcomeNotSent, "invalid_args", errMsg})
+			}
+			args = cleanApproval
+			if riskCat, kw, hit := detectHighRiskAction(name, args, reqConfirm); hit {
+				desc := fmt.Sprintf("Allow high-risk action %s (%s: %s)", name, riskCat, kw)
+				c, errResp := a.checkOwnerConfirmation(
+					id, caller, approvalHighRisk, "confirmation_required",
+					name, desc, name+":"+riskCat+":"+kw, args, approvalID, riskCat,
+				)
+				if errResp != nil {
+					return errResp
+				}
+				consumeApproval = c
+			}
 		}
 		var leaseTTLMs int64
 		if spec.screen != screenNone {
@@ -229,6 +252,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		res, err := a.callPhoneRPCWithMeta(ctx, spec.action, args, caller, leaseTTLMs)
 		if err != nil {
 			return errorResult(id, spec.mutating, err)
+		}
+		if consumeApproval != nil {
+			consumeApproval()
 		}
 		if name == "phone_get_tree" {
 			noteScreenError(ctx, res)

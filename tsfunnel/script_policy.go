@@ -219,7 +219,13 @@ const (
 	approvalRunScript    = "run_script"
 	approvalSaveScript   = "save_script"
 	approvalDeleteScript = "delete_script"
+	approvalSwitchMode   = "switch_mode"
+	approvalHighRisk     = "high_risk_action"
 )
+
+func isScriptApprovalKind(kind string) bool {
+	return kind == approvalRunScript || kind == approvalSaveScript || kind == approvalDeleteScript
+}
 
 // Where a request stands.
 const (
@@ -379,8 +385,8 @@ func (a *App) usableApprovalLocked(id string, req approvalRequest) *approvalRequ
 	if !ok || !a.now().Before(r.ExpiresAt) || r.Used || r.Status != approvalApprovedOnce || !r.sameRequest(req) {
 		return nil
 	}
-	// Off is strict: a one-time approval granted earlier does not lift it.
-	if a.scriptPolicyLocked().EffectivePolicy == scriptPolicyOff {
+	// Off is strict: a one-time approval granted earlier does not lift it for script actions.
+	if isScriptApprovalKind(r.Kind) && a.scriptPolicyLocked().EffectivePolicy == scriptPolicyOff {
 		return nil
 	}
 	return r

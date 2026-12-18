@@ -353,6 +353,9 @@
     <string name="alert_bg_kill_title">AgentHand was stopped by Android</string>
     <string name="alert_shell_offline_title">Background virtual display disconnected</string>
     <string name="alert_shell_offline_body">Shizuku or the shell helper stopped. Open AgentHand to reconnect before scheduled tasks run.</string>
+    <string name="alert_approval_switch_mode_title">Confirm execution mode switch</string>
+    <string name="alert_approval_high_risk_title">Confirm high-risk phone action</string>
+    <string name="alert_approval_body">Tap to review and approve or decline on the AgentHand confirmation page.</string>
 
     <!-- Recent Activity -->
     <string name="activity_title">Recent activity</string>
@@ -382,6 +385,7 @@
     <string name="activity_tool_read_list">Read a list</string>
     <string name="activity_tool_run_script">Ran a script</string>
     <string name="activity_tool_batch">Ran batch actions</string>
+    <string name="activity_tool_set_execution_mode">Requested mode switch</string>
     <string name="activity_tool_save_script">Saved a script</string>
     <string name="activity_tool_delete_script">Deleted a script</string>
     <string name="activity_tool_read_scripts">Viewed saved scripts</string>
@@ -403,6 +407,12 @@
     <string name="activity_event_script_disabled">Script switched off</string>
     <string name="activity_event_script_deleted">Script deleted</string>
     <string name="activity_event_script_policy">Script policy set to %1$s</string>
+    <string name="activity_event_mode_changed">Execution mode switched to %1$s</string>
+    <string name="activity_event_high_risk_requested">High-risk confirmation requested</string>
+    <string name="activity_event_high_risk_approved">High-risk action approved</string>
+    <string name="activity_event_high_risk_denied">High-risk action declined</string>
+    <string name="activity_mode_virtual">background virtual display</string>
+    <string name="activity_mode_main">main screen</string>
     <string name="activity_event_other">Access setting changed</string>
     <string name="activity_policy_temp_full">Full access for a limited time</string>
     <string name="activity_result_done">Done</string>

@@ -16,6 +16,7 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.drawable.Icon;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -48,6 +49,7 @@ public class BridgeService extends Service {
     public static final String ALERT_CHANNEL_ID = "droidpod_alerts";
     private static final int ALERT_NOTIFICATION_ID = 2;
     private static final int SHELL_ALERT_NOTIFICATION_ID = 3;
+    private static final int APPROVAL_NOTIFICATION_ID = 4;
     private static volatile boolean shellAlertPosted = false;
     static final int LOCAL_RPC_PORT = 18787;
     /** tsfunnel's loopback control API (connected clients, revoke, pause). */
@@ -546,6 +548,10 @@ public class BridgeService extends Service {
      * the state, and the status and the alert follow from that.
      */
     void handleTsEvent(String event) {
+        if (event != null && event.startsWith("OWNER_APPROVAL_NEEDED=")) {
+            postApprovalNotification(event.substring("OWNER_APPROVAL_NEEDED=".length()));
+            return;
+        }
         boolean tailnetOnly = Prefs.MODE_TAILNET.equals(Prefs.networkMode(this));
         long elapsedNow = SystemClock.elapsedRealtime();
         TsEvents.Outcome[] out = new TsEvents.Outcome[1];
@@ -553,6 +559,48 @@ public class BridgeService extends Service {
         BridgeState.update(bs -> out[0] = TsEvents.apply(bs, event, tailnetOnly, elapsedNow, strings));
         if (out[0].status != null) updateStatus(out[0].status);
         if (out[0].refreshAlert) refreshAlertNotification(this);
+    }
+
+    /** 收到需要机主二次确认的请求时（高风险动作或远程切模式），在手机端弹出直达确认页面的系统通知。 */
+    private void postApprovalNotification(String payload) {
+        if (payload == null) return;
+        int sep = payload.indexOf('|');
+        if (sep <= 0 || sep >= payload.length() - 1) return;
+        String kind = payload.substring(0, sep).trim();
+        String url = payload.substring(sep + 1).trim();
+        if (!url.startsWith("https://") || !url.contains("/approve/")) return;
+        try {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost();
+            String expectedHost = Uri.parse(BridgeState.get().mcpUrl).getHost();
+            if (host == null || host.isEmpty() || (expectedHost != null && !expectedHost.isEmpty() && !expectedHost.equalsIgnoreCase(host))) {
+                return;
+            }
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Intent view = new Intent(Intent.ACTION_VIEW, uri);
+            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent pi = PendingIntent.getActivity(this, APPROVAL_NOTIFICATION_ID, view,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            boolean switchMode = "switch_mode".equals(kind);
+            String title = getString(switchMode
+                    ? R.string.alert_approval_switch_mode_title
+                    : R.string.alert_approval_high_risk_title);
+            String body = getString(R.string.alert_approval_body);
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, ALERT_CHANNEL_ID)
+                    : new Notification.Builder(this);
+            Notification notif = b.setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(new Notification.BigTextStyle().bigText(body))
+                    .setSmallIcon(R.drawable.ic_stat_droidpod)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(APPROVAL_NOTIFICATION_ID, notif);
+        } catch (Throwable e) {
+            Log.w(TAG, "postApprovalNotification failed: " + e.getClass().getSimpleName());
+        }
     }
 
     private void createChannel() {

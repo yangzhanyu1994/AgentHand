@@ -165,6 +165,10 @@ func approvalIntroKey(r *approvalRequest) string {
 		return "approve_intro_save"
 	case approvalDeleteScript:
 		return "approve_intro_delete"
+	case approvalSwitchMode:
+		return "approve_intro_switch_mode"
+	case approvalHighRisk:
+		return "approve_intro_high_risk"
 	}
 	if r.ScriptName != "" {
 		return "approve_intro_run_saved"
@@ -178,6 +182,10 @@ func approvalReasonKey(reason string) string {
 		return "approve_reason_not_approved"
 	case "script_disabled":
 		return "approve_reason_disabled"
+	case "approval_required":
+		return "approve_reason_switch_mode"
+	case "confirmation_required":
+		return "approve_reason_high_risk"
 	}
 	return "approve_reason_policy"
 }
@@ -209,11 +217,13 @@ func (a *App) renderApproval(w http.ResponseWriter, status int, cat *catalog, r 
 	if r.Description != "" {
 		b.WriteString("<dt>" + esc(cat.T("label_description")) + "</dt><dd>" + esc(r.Description) + "</dd>\n")
 	}
-	if r.Kind == approvalRunScript && r.ArgsJSON != "" {
+	if (r.Kind == approvalRunScript || r.Kind == approvalHighRisk || r.Kind == approvalSwitchMode) && r.ArgsJSON != "" {
 		// The approval holds for these args only.
 		b.WriteString("<dt>" + esc(cat.T("label_args")) + `</dt><dd><code>` + esc(r.ArgsJSON) + "</code></dd>\n")
 	}
-	b.WriteString("<dt>" + esc(cat.T("label_policy")) + "</dt><dd>" + esc(a.policySummary(cat)) + "</dd>\n")
+	if isScriptApprovalKind(r.Kind) {
+		b.WriteString("<dt>" + esc(cat.T("label_policy")) + "</dt><dd>" + esc(a.policySummary(cat)) + "</dd>\n")
+	}
 	if r.Status == approvalPending {
 		b.WriteString("<dt>" + esc(cat.T("label_expires")) + "</dt><dd>" + esc(formatWaitWith(cat, r.ExpiresAt.Sub(a.now()))) + "</dd>\n")
 	}
@@ -232,9 +242,9 @@ func (a *App) renderApproval(w http.ResponseWriter, status int, cat *catalog, r 
 	b.WriteString(`<form method="POST" action="` + esc(action) + `"><input type="hidden" name="csrf" value="` + esc(token) + `">` + "\n")
 	b.WriteString(`<div class="row">`)
 	switch r.Kind {
-	case approvalRunScript:
+	case approvalRunScript, approvalSwitchMode, approvalHighRisk:
 		b.WriteString(`<button name="action" value="allow_once">` + esc(cat.T("btn_allow_once")) + `</button>`)
-		if r.ScriptName != "" {
+		if r.Kind == approvalRunScript && r.ScriptName != "" {
 			b.WriteString(`<button class="secondary" name="action" value="approve_save">` + esc(cat.T("btn_approve_saved")) + `</button>`)
 		}
 	case approvalSaveScript:
@@ -242,18 +252,23 @@ func (a *App) renderApproval(w http.ResponseWriter, status int, cat *catalog, r 
 	case approvalDeleteScript:
 		b.WriteString(`<button class="danger" name="action" value="approve_save">` + esc(cat.T("btn_delete_script")) + `</button>`)
 	}
-	b.WriteString("</div>\n" + `<div class="row">`)
-	b.WriteString(`<button class="secondary" name="action" value="temp_full_15m">` + esc(cat.T("btn_temp_full_15")) + `</button>`)
-	b.WriteString(`<button class="secondary" name="action" value="temp_full_60m">` + esc(cat.T("btn_temp_full_60")) + `</button>`)
 	b.WriteString("</div>\n")
-	b.WriteString(`<p class="note">` + esc(cat.T("temp_full_note")) + "</p>\n")
+	if isScriptApprovalKind(r.Kind) {
+		b.WriteString(`<div class="row">`)
+		b.WriteString(`<button class="secondary" name="action" value="temp_full_15m">` + esc(cat.T("btn_temp_full_15")) + `</button>`)
+		b.WriteString(`<button class="secondary" name="action" value="temp_full_60m">` + esc(cat.T("btn_temp_full_60")) + `</button>`)
+		b.WriteString("</div>\n")
+		b.WriteString(`<p class="note">` + esc(cat.T("temp_full_note")) + "</p>\n")
+	}
 	b.WriteString(`<div class="row"><button class="danger" name="action" value="deny">` + esc(cat.T("btn_decline")) + `</button></div>` + "\n</form>\n")
 
-	b.WriteString("<h2>" + esc(cat.T("label_policy")) + "</h2>\n")
-	b.WriteString(`<form method="POST" action="` + esc(action) + `"><input type="hidden" name="csrf" value="` + esc(token) + `"><input type="hidden" name="action" value="set_policy">`)
-	b.WriteString(`<div class="row"><select name="policy" aria-label="` + esc(cat.T("label_policy")) + `">` + policyOptions(cat, a.scriptPolicy().Policy) + `</select>`)
-	b.WriteString(`<button class="secondary" type="submit">` + esc(cat.T("btn_set_policy")) + `</button></div></form>` + "\n")
-	b.WriteString(`<p class="note">` + esc(cat.T("policy_help")) + "</p>\n")
+	if isScriptApprovalKind(r.Kind) {
+		b.WriteString("<h2>" + esc(cat.T("label_policy")) + "</h2>\n")
+		b.WriteString(`<form method="POST" action="` + esc(action) + `"><input type="hidden" name="csrf" value="` + esc(token) + `"><input type="hidden" name="action" value="set_policy">`)
+		b.WriteString(`<div class="row"><select name="policy" aria-label="` + esc(cat.T("label_policy")) + `">` + policyOptions(cat, a.scriptPolicy().Policy) + `</select>`)
+		b.WriteString(`<button class="secondary" type="submit">` + esc(cat.T("btn_set_policy")) + `</button></div></form>` + "\n")
+		b.WriteString(`<p class="note">` + esc(cat.T("policy_help")) + "</p>\n")
+	}
 	writeOwnerPage(w, status, cat, cat.T("approve_heading"), b.String())
 }
 
@@ -357,16 +372,16 @@ func (a *App) decide(cat *catalog, req *approvalRequest, form url.Values) (flash
 		return "", cat.T("approve_already_decided")
 	}
 	action := form.Get("action")
-	// Off is strict: while it holds, a request can only be declined, or the
-	// policy changed.
-	if action != "deny" && action != "set_policy" && a.scriptPolicy().Policy == scriptPolicyOff {
+	// Off is strict: while it holds, a script request can only be declined, or the
+	// policy changed. Mode-switch and high-risk action gates stay independent.
+	if action != "deny" && action != "set_policy" && isScriptApprovalKind(req.Kind) && a.scriptPolicy().Policy == scriptPolicyOff {
 		return "", cat.T("owner_err_scripts_off")
 	}
 	var status string
 	var apply func() error
 	switch action {
 	case "allow_once":
-		if req.Kind != approvalRunScript {
+		if req.Kind != approvalRunScript && req.Kind != approvalSwitchMode && req.Kind != approvalHighRisk {
 			return "", cat.T("owner_err_action")
 		}
 		status = approvalApprovedOnce

@@ -1471,8 +1471,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (root != null && !cap.snap.rootPkg.isEmpty() && !cap.snap.rootPkg.equals(cap.snap.fgPkg)) {
             screen.put("tree_package", cap.snap.rootPkg);
         }
-        screen.put("screen_on", isVirtualMode() || isScreenOn());
-        screen.put("is_locked", !isVirtualMode() && isLocked());
+        screen.put("screen_on", isScreenOn());
+        screen.put("is_locked", isLocked());
+        screen.put("display_mode", isVirtualMode() ? "virtual" : "main");
         screen.put("ime_visible", imeBounds(ws) != null);
         screen.put("windows", windowsJson(ws, 5, pkgCache));
 

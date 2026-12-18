@@ -11,8 +11,11 @@ import (
 )
 
 const (
-	maxBatchSteps = 20
-	maxBatchSleep = 5000
+	maxBatchSteps       = 20
+	maxBatchSleep       = 5000
+	maxBatchRetries     = 2
+	defaultRetryDelayMs = 400
+	maxRetryDelayMs     = 2000
 )
 
 var batchActionSpecs = map[string]struct {
@@ -27,13 +30,33 @@ var batchActionSpecs = map[string]struct {
 	"global_action": {true, screenControl},
 	"read_list":     {true, screenControl},
 	"wait":          {false, screenRead},
+	"wait_for":      {false, screenRead},
 	"get_tree":      {false, screenRead},
 }
 
+var retryableBatchCodes = map[string]bool{
+	"no_match":         true,
+	"stale_node":       true,
+	"wait_timeout":     true,
+	"no_active_window": true,
+	"screenshot_failed": true,
+	"busy":             true,
+}
+
+func isRetryableBatchError(mutating bool, outcome, code string) bool {
+	// 严禁对 outcome=unknown 或已送达动作重试，避免重复支付/点击
+	if mutating && outcome != outcomeNotSent {
+		return false
+	}
+	return retryableBatchCodes[code]
+}
+
 type parsedBatchStep struct {
-	action  string
-	sleepMs int64
-	params  map[string]any
+	action       string
+	sleepMs      int64
+	retries      int
+	retryDelayMs int64
+	params       map[string]any
 }
 
 // handleBatchTool 在单次 MCP 调用内顺序执行多步手机动作，跳过中间全量抓树，减少云端往返。
@@ -44,6 +67,10 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 	args, prio, waitMs, hasWait, qErr := extractQueueOptions(args)
 	if qErr != "" {
 		return batchToolError(id, outcomeNotSent, "invalid_args", qErr)
+	}
+	args, approvalID, reqConfirm, aErr := extractApprovalArgs(args)
+	if aErr != "" {
+		return batchToolError(id, outcomeNotSent, "invalid_args", aErr)
 	}
 	stepsRaw, ok := args["steps"].([]any)
 	if !ok || len(stepsRaw) == 0 {
@@ -76,6 +103,20 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 			return batchToolError(id, outcomeNotSent, "invalid_args", "finish must be a boolean")
 		}
 		wantFinish = b
+	}
+	defaultRetries := 0
+	if v, has := args["default_retries"]; has {
+		n, ok := asInt64(v)
+		if !ok || n < 0 || n > maxBatchRetries {
+			return batchToolError(id, outcomeNotSent, "invalid_args", fmt.Sprintf("default_retries must be 0..%d", maxBatchRetries))
+		}
+		defaultRetries = int(n)
+	}
+	if v, has := args["tree_mode"]; has {
+		tm, ok := v.(string)
+		if !ok || (tm != "diff" && tm != "full") {
+			return batchToolError(id, outcomeNotSent, "invalid_args", `tree_mode must be "diff" or "full"`)
+		}
 	}
 
 	parsed := make([]parsedBatchStep, 0, len(stepsRaw))
@@ -125,12 +166,60 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 			}
 			params[k] = v
 		}
-		parsed = append(parsed, parsedBatchStep{action: action, params: params})
+		if action == "wait_for" {
+			action = "wait"
+			if _, hasMs := params["timeout_ms"]; !hasMs {
+				if tVal, hasT := params["timeout"]; hasT {
+					params["timeout_ms"] = tVal
+				}
+			}
+			delete(params, "timeout")
+		}
+		retries := defaultRetries
+		if rawRetries, hasR := params["retries"]; hasR {
+			delete(params, "retries")
+			n, ok := asInt64(rawRetries)
+			if !ok || n < 0 || n > maxBatchRetries {
+				return batchToolError(id, outcomeNotSent, "invalid_args", fmt.Sprintf("step %d retries must be 0..%d", i, maxBatchRetries))
+			}
+			retries = int(n)
+		}
+		retryDelayMs := int64(defaultRetryDelayMs)
+		if rawDelay, hasD := params["retry_delay_ms"]; hasD {
+			delete(params, "retry_delay_ms")
+			d, ok := asInt64(rawDelay)
+			if !ok || d < 0 || d > maxRetryDelayMs {
+				return batchToolError(id, outcomeNotSent, "invalid_args", fmt.Sprintf("step %d retry_delay_ms must be 0..%d", i, maxRetryDelayMs))
+			}
+			retryDelayMs = d
+		}
+		parsed = append(parsed, parsedBatchStep{
+			action:       action,
+			retries:      retries,
+			retryDelayMs: retryDelayMs,
+			params:       params,
+		})
 	}
 
 	if hasCaller && needControl && !scopeAllowsControl(caller.Scope) {
 		return batchToolError(id, outcomeNotSent, "insufficient_scope",
 			"this connection was approved for "+scopeRead+" only, so it cannot run mutating steps in phone_batch")
+	}
+
+	var consumeApproval func()
+	if needControl {
+		if riskCat, kw, hit := detectHighRiskAction("phone_batch", args, reqConfirm); hit {
+			desc := fmt.Sprintf("Allow high-risk batch action (%s: %s)", riskCat, kw)
+			c, errResp := a.checkOwnerConfirmation(
+				id, caller, approvalHighRisk, "confirmation_required",
+				"phone_batch", desc, "phone_batch:"+riskCat+":"+kw,
+				map[string]any{"steps": stepsRaw}, approvalID, riskCat,
+			)
+			if errResp != nil {
+				return errResp
+			}
+			consumeApproval = c
+		}
 	}
 
 	ctx, untrack := a.trackRun(ctx, caller.ClientID)
@@ -150,6 +239,10 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 		}
 		leaseTTLMs = ttl
 		defer release()
+	}
+	if consumeApproval != nil {
+		// 拿到槽位准备执行第 0 步前一次性核销确认令牌，防止部分执行后被重复回放
+		consumeApproval()
 	}
 
 	results := make([]map[string]any, 0, len(parsed))
@@ -222,43 +315,102 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
-		raw, err := a.callPhoneRPCWithMeta(ctx, step.action, params, caller, leaseTTLMs)
 		spec := batchActionSpecs[step.action]
-		if err != nil {
-			code, msg, outc := "bridge_error", err.Error(), outcomeNotSent
-			var pe *phoneError
-			if errors.As(err, &pe) {
-				code, msg, outc = pe.Code, pe.Msg, pe.Outcome
+		var (
+			raw          json.RawMessage
+			err          error
+			m            map[string]any
+			stepOut      string
+			attempts     int
+			fatalErrCode string
+			fatalErrMsg  string
+			fatalOutcome string
+			aborted      bool
+		)
+		for attempts = 1; attempts <= 1+step.retries; attempts++ {
+			if a.isPaused() {
+				termCode, termErr, failedStep, aborted = "paused", pausedMessage, i, true
+				break
 			}
-			if spec.mutating && outc == outcomeUnknown {
+			if a.callerRevoked(caller) {
+				termCode, termErr, failedStep, aborted = "revoked", errAccessRevoked.Error(), i, true
+				break
+			}
+			if ctx.Err() != nil {
+				termCode = "request_cancelled"
+				if revokedContext(ctx) {
+					termCode, termErr = "revoked", errAccessRevoked.Error()
+				} else {
+					termErr = "request was cancelled"
+				}
+				failedStep, aborted = i, true
+				break
+			}
+
+			raw, err = a.callPhoneRPCWithMeta(ctx, step.action, params, caller, leaseTTLMs)
+			if err != nil {
+				code, msg, outc := "bridge_error", err.Error(), outcomeNotSent
+				var pe *phoneError
+				if errors.As(err, &pe) {
+					code, msg, outc = pe.Code, pe.Msg, pe.Outcome
+				}
+				if attempts <= step.retries && isRetryableBatchError(spec.mutating, outc, code) {
+					if waitErr := sleepBatchDelay(ctx, step.retryDelayMs); waitErr != nil {
+						termCode, termErr, failedStep, aborted = "request_cancelled", "request was cancelled", i, true
+						break
+					}
+					continue
+				}
+				fatalErrCode, fatalErrMsg, fatalOutcome = code, msg, outc
+				break
+			}
+
+			m = nil
+			if json.Unmarshal(raw, &m) != nil || m == nil {
+				fatalErrCode, fatalErrMsg, fatalOutcome = "bridge_bad_response", "phone bridge sent an unreadable answer", outcomeUnknown
+				break
+			}
+
+			stepOut, _ = m["outcome"].(string)
+			if stepOut == "" {
+				stepOut = "ok"
+			}
+			code, _ := m["error_code"].(string)
+			if code != "" && attempts <= step.retries && isRetryableBatchError(spec.mutating, stepOut, code) {
+				if waitErr := sleepBatchDelay(ctx, step.retryDelayMs); waitErr != nil {
+					termCode, termErr, failedStep, aborted = "request_cancelled", "request was cancelled", i, true
+					break
+				}
+				continue
+			}
+			break
+		}
+		if aborted {
+			break
+		}
+
+		if fatalErrCode != "" {
+			if spec.mutating && fatalOutcome == outcomeUnknown {
 				anyUnknown = true
 			}
-			results = append(results, map[string]any{
-				"step": i, "action": step.action, "outcome": outc, "error_code": code, "error": msg,
-			})
-			if stopOnError || outc == outcomeUnknown || scriptFatalCodes[code] {
-				termCode, termErr, failedStep = code, msg, i
+			entry := map[string]any{
+				"step": i, "action": step.action, "outcome": fatalOutcome, "error_code": fatalErrCode, "error": fatalErrMsg,
+			}
+			if attempts > 1 {
+				entry["attempts"] = attempts
+			}
+			results = append(results, entry)
+			if fatalErrCode == "bridge_bad_response" {
+				termCode, termErr, failedStep = fatalErrCode, fatalErrMsg, i
+				break
+			}
+			if stopOnError || fatalOutcome == outcomeUnknown || scriptFatalCodes[fatalErrCode] {
+				termCode, termErr, failedStep = fatalErrCode, fatalErrMsg, i
 				break
 			}
 			continue
 		}
 
-		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil || m == nil {
-			if spec.mutating {
-				anyUnknown = true
-			}
-			termCode, termErr, failedStep = "bridge_bad_response", "phone bridge sent an unreadable answer", i
-			results = append(results, map[string]any{
-				"step": i, "action": step.action, "outcome": outcomeUnknown, "error_code": termCode, "error": termErr,
-			})
-			break
-		}
-
-		stepOut, _ := m["outcome"].(string)
-		if stepOut == "" {
-			stepOut = "ok"
-		}
 		if spec.mutating {
 			switch stepOut {
 			case outcomeSent:
@@ -275,6 +427,9 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 		}
 
 		summary := map[string]any{"step": i, "action": step.action, "outcome": stepOut}
+		if attempts > 1 {
+			summary["attempts"] = attempts
+		}
 		if code, _ := m["error_code"].(string); code != "" {
 			summary["error_code"] = code
 		}
@@ -366,6 +521,20 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 
 	text, isErr := a.renderResultMapForClient(caller.ClientID, "phone_batch", args, out)
 	return textResult(id, text, isErr)
+}
+
+func sleepBatchDelay(ctx context.Context, delayMs int64) error {
+	if delayMs <= 0 {
+		return nil
+	}
+	t := time.NewTimer(time.Duration(delayMs) * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 func batchToolError(id any, outcome, code, msg string) map[string]any {

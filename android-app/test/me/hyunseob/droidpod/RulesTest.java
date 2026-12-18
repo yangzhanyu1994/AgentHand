@@ -228,5 +228,8 @@ final class RulesTest {
         List<StatusIssues.Issue> disabled = StatusIssues.collect(ok, false, false, true, true, true, NOW);
         Check.eq("accessibility_disabled", codes(disabled),
                 "disabled setting still reports accessibility_disabled");
+        List<StatusIssues.Issue> shizukuDown = StatusIssues.collect(ok, true, true, true, true, true, true, NOW);
+        Check.eq("virtual_display_unavailable", codes(shizukuDown),
+                "stopped shell helper while virtual display enabled reports virtual_display_unavailable");
     }
 }

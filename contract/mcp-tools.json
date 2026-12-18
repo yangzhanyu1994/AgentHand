@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), queue (active operation and waiting high/normal tasks), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+        "description": "Phone state: physical main screen state (screen_on, is_locked, main_screen_on, main_is_locked), execution_mode (virtual_display, main_screen_fallback, or main_screen), virtual_display_enabled/ready/active, can_operate_while_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when user attention is needed), sensitive_app_active, screen_lease, queue (active operation and waiting high/normal tasks), scripts, and last_actions.",
         "inputSchema": {
           "properties": {},
           "type": "object"
@@ -143,6 +143,10 @@
         "description": "Click one target, delivered exactly once. Select by node_id (preferred), x/y, or a selector: text, desc, text_regex, res_id, class, within, index (all given keys must match). When several distinct targets match and no index is given nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
         "inputSchema": {
           "properties": {
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "class": {
               "description": "Class name, short (\"EditText\") or full.",
               "type": "string"
@@ -181,6 +185,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "res_id": {
               "description": "Resource id, short (\"send\") or full (\"pkg:id/send\").",
@@ -238,6 +246,10 @@
               "description": "Add to the existing text instead of replacing it.",
               "type": "boolean"
             },
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -257,6 +269,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
@@ -319,6 +335,10 @@
         "description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe with x1,y1,x2,y2 in screen pixels or the latest JPEG.",
         "inputSchema": {
           "properties": {
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "coord_space": {
               "description": "Swipe endpoints in screen pixels (default) or pixels local to the latest JPEG, including crops.",
               "enum": [
@@ -364,6 +384,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
@@ -474,6 +498,10 @@
               ],
               "type": "string"
             },
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -485,6 +513,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
@@ -523,6 +555,10 @@
             "app": {
               "type": "string"
             },
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -534,6 +570,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
@@ -561,6 +601,10 @@
               "description": "Allow a non-http(s) app scheme.",
               "type": "boolean"
             },
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
@@ -572,6 +616,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
@@ -621,6 +669,10 @@
               "description": "Send even if this exact message just went to the same conversation.",
               "type": "boolean"
             },
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "message": {
               "type": "string"
             },
@@ -631,6 +683,10 @@
             "reply_key": {
               "description": "From phone_notifications.",
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -645,6 +701,10 @@
         "description": "Collect the rows of a scrolling list in one call: reads the visible rows, scrolls, and merges each new screen with the last one (rows already seen are not repeated, repeated short texts in new rows are kept) until the list ends, max_scrolls or max_items is reached, a stop condition matches, or the foreground app changes (stopped_by app_changed: it never scrolls another app). Returns items[] {text, desc, res_id, class, bounds, group?} in on-screen order, count, scrolls, reached_end, stopped_by and truncated. Rows of apps protected by Sensitive App Guard are never read.",
         "inputSchema": {
           "properties": {
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
             "direction": {
               "description": "Default down.",
               "enum": [
@@ -683,6 +743,10 @@
                 "high"
               ],
               "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
             },
             "return_tree": {
               "description": "Default false. true attaches the final screen.",
@@ -835,6 +899,16 @@
         "description": "Execute up to 20 phone actions sequentially in a single round trip (no JS needed). Intermediate steps automatically skip reading the screen tree (return_tree:false) for maximum speed, returning only the settled final screen (or the screen where an error occurred).",
         "inputSchema": {
           "properties": {
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
+            "default_retries": {
+              "description": "Default retry count (0-2) per step when step.retries is omitted.",
+              "maximum": 2,
+              "minimum": 0,
+              "type": "integer"
+            },
             "finish": {
               "description": "Default false. Set true only when this batch is guaranteed to be the final step (no further reading or taps needed) to close the background virtual display immediately.",
               "type": "boolean"
@@ -851,17 +925,33 @@
               ],
               "type": "string"
             },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
+            },
             "return_tree": {
               "description": "Default true: attach the settled screen from the final step.",
               "type": "boolean"
             },
             "steps": {
-              "description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep) plus that action's fields (e.g. text, node_id, direction, ms).",
+              "description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep) plus that action's fields (and optional retries 0..2, retry_delay_ms 0..2000).",
               "items": {
                 "properties": {
                   "action": {
-                    "description": "Action name: open_app, open_url, click, type, scroll, wait, global_action, get_tree, read_list, or sleep.",
+                    "description": "Action name: open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep.",
                     "type": "string"
+                  },
+                  "retries": {
+                    "description": "Auto-retries (0-2) on not_sent/read transient failures (never retries outcome=unknown).",
+                    "maximum": 2,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "retry_delay_ms": {
+                    "description": "Wait milliseconds before retrying (default 400).",
+                    "maximum": 2000,
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -877,6 +967,14 @@
               "description": "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals).",
               "type": "boolean"
             },
+            "tree_mode": {
+              "description": "Screen tree format for this batch: diff (default incremental when available) or full (complete tree).",
+              "enum": [
+                "diff",
+                "full"
+              ],
+              "type": "string"
+            },
             "wait_ms": {
               "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
               "maximum": 60000,
@@ -890,6 +988,30 @@
           "type": "object"
         },
         "name": "phone_batch"
+      },
+      {
+        "description": "Switch AgentHand execution mode between virtual_display (background virtual display) and main_screen (foreground physical display). Requires one-time confirmation by the phone owner via approval_url / approval_id.",
+        "inputSchema": {
+          "properties": {
+            "approval_id": {
+              "description": "One-time approval_id obtained after the phone owner confirms on approval_url.",
+              "type": "string"
+            },
+            "mode": {
+              "description": "Target execution mode.",
+              "enum": [
+                "virtual_display",
+                "main_screen"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        "name": "phone_set_execution_mode"
       }
     ]
   }
