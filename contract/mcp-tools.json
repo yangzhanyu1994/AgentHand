@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Phone state: physical main screen state (screen_on, is_locked, main_screen_on, main_is_locked), execution_mode (virtual_display, main_screen_fallback, or main_screen), virtual_display_enabled/ready/active, can_operate_while_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when user attention is needed), sensitive_app_active, screen_lease, queue (active operation and waiting high/normal tasks), scripts, and last_actions.",
+        "description": "Phone state: physical main screen state (screen_on, is_locked, main_screen_on, main_is_locked), execution_mode (virtual_display, main_screen_fallback, or main_screen), virtual_display_enabled/ready/active, can_operate_while_locked, ime_visible, screen_size, foreground_package, main_foreground_package, virtual_foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when user attention is needed), sensitive_app_active, screen_lease, queue (active operation and waiting high/normal tasks), scripts, and last_actions.",
         "inputSchema": {
           "properties": {},
           "type": "object"

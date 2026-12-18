@@ -166,5 +166,14 @@ final class ShellPolicyTest {
                 "add deduplicates short-name duplicate");
         Check.eq("", ShellPolicy.removeAccessibilityService(flat, pkg, cls),
                 "single service removed yields empty string");
+
+        // 8. 可恢复应用包名与跨屏作用域校验
+        Check.that(ShellPolicy.isRecoverableAppPackage("com.wudaokou.hippo", pkg),
+                "business app package is recoverable");
+        Check.that(!ShellPolicy.isRecoverableAppPackage("", pkg), "empty package not recoverable");
+        Check.that(!ShellPolicy.isRecoverableAppPackage("com.android.systemui", pkg), "systemui not recoverable");
+        Check.that(!ShellPolicy.isRecoverableAppPackage(pkg, pkg), "self package not recoverable");
+        Check.that(ShellPolicy.isSameDisplayScope(100, 100), "same virtual display matches");
+        Check.that(!ShellPolicy.isSameDisplayScope(0, 100), "main vs virtual display rejected");
     }
 }

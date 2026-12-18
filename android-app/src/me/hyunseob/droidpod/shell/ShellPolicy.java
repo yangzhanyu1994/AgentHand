@@ -106,6 +106,24 @@ public final class ShellPolicy {
     }
 
     /**
+     * 判断包名是否为可拉起恢复的用户业务应用（排除系统框架、SystemUI 与自身）。
+     */
+    public static boolean isRecoverableAppPackage(String pkg, String selfPkg) {
+        if (pkg == null) return false;
+        String trimmed = pkg.trim();
+        if (trimmed.isEmpty()) return false;
+        if ("android".equals(trimmed) || "com.android.systemui".equals(trimmed)) return false;
+        return selfPkg == null || !selfPkg.equals(trimmed);
+    }
+
+    /**
+     * 校验上次捕获的节点/截图作用域 displayId 与当前操作目标 displayId 是否一致，防止跨屏误点。
+     */
+    public static boolean isSameDisplayScope(int capturedDisplayId, int currentDisplayId) {
+        return capturedDisplayId == currentDisplayId;
+    }
+
+    /**
      * 判断系统 enabled_accessibility_services 字符串（冒号分隔）中是否包含指定无障碍服务，
      * 兼容 "pkg/pkg.Cls" 与 "pkg/.Cls" 两种常见格式。
      */

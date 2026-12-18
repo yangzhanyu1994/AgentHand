@@ -112,6 +112,10 @@ final class RpcDispatcher {
         // Capture before checking pause so a quick pause/resume also invalidates this request.
         long ticket = hold == null ? 0 : hold.generation();
         if (!mutating) {
+            BridgeException guardErr = ensureVirtualSessionOrReject(action, p, ax, callerName);
+            if (guardErr != null) {
+                return guardErr.toJson(false);
+            }
             boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName, p);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
             VirtualDisplayController vd = VirtualDisplayController.get();
@@ -152,58 +156,63 @@ final class RpcDispatcher {
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
                 VirtualDisplayController vd = VirtualDisplayController.get();
-                wasVirtualActive = vd.isActive();
-                usingVirtual = prepareVirtualForAction(action, true, ax, callerName, p);
-                overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
-                if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
-                int[] beforeLuma = usingVirtual ? vd.latestLumaGrid() : null;
-                long beforeFrameTs = usingVirtual ? vd.lastFrameNanos() : 0L;
-                try {
-                    result = executeWithVirtualFreezeRecovery(
-                            action, p, deadline, true, usingVirtual, vd, ax, callerName);
-                } catch (BridgeException e) {
-                    result = failure(e, p, true);
-                } catch (Throwable t) {
-                    // An unexpected failure mid-action says nothing about delivery.
-                    Log.e(TAG, "RPC " + action + " failed", t);
-                    result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
-                }
-                boolean allowFinish = !"open_app".equals(action) && !"open_url".equals(action);
-                if (usingVirtual && allowFinish && p.optBoolean("finish", false)
-                        && result != null && BridgeException.SENT.equals(result.optString("outcome"))
-                        && !result.has("error_code")
-                        && vd.isActive()) {
-                    finishNow = true;
+                BridgeException guardErr = ensureVirtualSessionOrReject(action, p, ax, callerName);
+                if (guardErr != null) {
+                    result = guardErr.toJson(true);
+                } else {
+                    wasVirtualActive = vd.isActive();
+                    usingVirtual = prepareVirtualForAction(action, true, ax, callerName, p);
+                    overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
+                    if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
+                    int[] beforeLuma = usingVirtual ? vd.latestLumaGrid() : null;
+                    long beforeFrameTs = usingVirtual ? vd.lastFrameNanos() : 0L;
                     try {
-                        result.put("virtual_display_closed", true);
-                    } catch (Throwable ignored) {
+                        result = executeWithVirtualFreezeRecovery(
+                                action, p, deadline, true, usingVirtual, vd, ax, callerName);
+                    } catch (BridgeException e) {
+                        result = failure(e, p, true);
+                    } catch (Throwable t) {
+                        // An unexpected failure mid-action says nothing about delivery.
+                        Log.e(TAG, "RPC " + action + " failed", t);
+                        result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
                     }
-                    vd.finishAndRelease();
-                } else if (usingVirtual && result != null && !result.optBoolean("virtual_display_rebuilt", false)
-                        && isFreezeTrackedInput(action)
-                        && BridgeException.SENT.equals(result.optString("outcome"))
-                        && !result.has("error_code")) {
-                    boolean changed = didVirtualScreenChange(result, vd, beforeLuma, beforeFrameTs);
-                    vd.recordInputOutcome(changed);
-                    if (vd.isPossiblyFrozen() && hasRecoverablePackage(vd)) {
-                        // 仅重建虚拟屏并重拉当前应用，严禁对已送达的 click/scroll/type 重复点击
-                        if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName)) {
-                            try {
-                                result.put("virtual_display_rebuilt", true);
-                            } catch (Throwable ignored) {
+                    boolean allowFinish = !"open_app".equals(action) && !"open_url".equals(action);
+                    if (usingVirtual && allowFinish && p.optBoolean("finish", false)
+                            && result != null && BridgeException.SENT.equals(result.optString("outcome"))
+                            && !result.has("error_code")
+                            && vd.isActive()) {
+                        finishNow = true;
+                        try {
+                            result.put("virtual_display_closed", true);
+                        } catch (Throwable ignored) {
+                        }
+                        vd.finishAndRelease();
+                    } else if (usingVirtual && result != null && !result.optBoolean("virtual_display_rebuilt", false)
+                            && isFreezeTrackedInput(action)
+                            && BridgeException.SENT.equals(result.optString("outcome"))
+                            && !result.has("error_code")) {
+                        boolean changed = didVirtualScreenChange(result, vd, beforeLuma, beforeFrameTs);
+                        vd.recordInputOutcome(changed);
+                        if (vd.isPossiblyFrozen() && hasRecoverablePackage(vd)) {
+                            // 仅重建虚拟屏并重拉当前应用，严禁对已送达的 click/scroll/type 重复点击
+                            if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
+                                try {
+                                    result.put("virtual_display_rebuilt", true);
+                                } catch (Throwable ignored) {
+                                }
                             }
                         }
                     }
-                }
-                if (!finishNow && usingVirtual
-                        && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
-                        && (!wasVirtualActive || !vd.hasVisibleFrame())) {
-                    vd.release();
-                } else if (!finishNow && usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
-                        && !ax.isPipShown()) {
-                    ax.showPipOverlay();
-                    if (vd.hasVisibleFrame()) {
-                        vd.pushCachedPreview();
+                    if (!finishNow && usingVirtual
+                            && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
+                            && (!wasVirtualActive || !vd.hasVisibleFrame())) {
+                        vd.release();
+                    } else if (!finishNow && usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
+                            && !ax.isPipShown()) {
+                        ax.showPipOverlay();
+                        if (vd.hasVisibleFrame()) {
+                            vd.pushCachedPreview();
+                        }
                     }
                 }
             }
@@ -551,7 +560,11 @@ final class RpcDispatcher {
             if (ax != null) {
                 ax.fillStatus(out);
             } else {
-                out.put("foreground_package", PhoneAccessibilityService.lastPackage);
+                String mainFg = PhoneAccessibilityService.lastPackage;
+                String virtualFg = vActive ? VirtualDisplayController.get().getActivePackage() : "";
+                out.put("main_foreground_package", mainFg);
+                out.put("virtual_foreground_package", virtualFg);
+                out.put("foreground_package", (vReady || vActive || vEnabled) ? virtualFg : mainFg);
             }
             boolean guard = Prefs.sensitiveGuardEnabled(ctx);
             out.put("sensitive_guard", guard);
@@ -1048,12 +1061,37 @@ final class RpcDispatcher {
     }
 
     private boolean hasRecoverablePackage(VirtualDisplayController vd) {
-        if (vd == null) return false;
-        String pkg = vd.getActivePackage();
-        return pkg != null && !pkg.isEmpty()
-                && !"android".equals(pkg)
-                && !"com.android.systemui".equals(pkg)
-                && !ctx.getPackageName().equals(pkg);
+        return vd != null && !vd.getRecoverablePackage().isEmpty();
+    }
+
+    /**
+     * 虚拟屏强隔离守卫：当用户已配置启用后台虚拟屏且动作需要操作现有界面时（非 open_app/open_url），
+     * 若虚拟屏尚未建立或刚掉线，先尝试基于记忆自动重建恢复；绝不允许静默滑落到真主屏操作/截屏抖音小红书。
+     */
+    private BridgeException ensureVirtualSessionOrReject(
+            String action, JSONObject p, PhoneAccessibilityService ax, String callerName) {
+        if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return null;
+        if ("open_app".equals(action) || "open_url".equals(action)) return null;
+        if ("global_action".equals(action)) {
+            String ga = p != null ? p.optString("action", "").toLowerCase() : "";
+            if ("home".equals(ga) || "wake".equals(ga)) return null;
+        }
+        if (!Prefs.virtualDisplayEnabled(ctx) || !ShellManager.get().hasEverBeenConfigured(ctx)) {
+            return null;
+        }
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (vd.isActive()) return null;
+        if (!ShellManager.get().ensureReady(ctx, 1500L)) {
+            return BridgeException.notSent("virtual_display_unavailable",
+                    "Background virtual display is enabled, but the shell helper is disconnected. "
+                            + "Open Shizuku/AgentHand to reconnect, or switch execution mode to main_screen.");
+        }
+        if (hasRecoverablePackage(vd) && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, false) && vd.isActive()) {
+            return null;
+        }
+        return BridgeException.notSent("virtual_display_not_active",
+                "Virtual display mode is enabled, but no virtual display session is active. "
+                        + "Call phone_open_app to start an app on the virtual display, or switch execution mode to main_screen.");
     }
 
     private boolean didVirtualScreenChange(JSONObject result, VirtualDisplayController vd,
@@ -1091,7 +1129,7 @@ final class RpcDispatcher {
         try {
             JSONObject res = dispatchInner(action, p, deadline);
             if (shouldRebuildAfterResult(action, res, vd)) {
-                if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName)) {
+                if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
                     JSONObject retried = dispatchInner(action, p, deadline);
                     if (retried != null) retried.put("virtual_display_rebuilt", true);
                     return retried;
@@ -1103,7 +1141,7 @@ final class RpcDispatcher {
                     || "screenshot_failed".equals(e.code);
             boolean safeNotSent = allowRetry
                     || BridgeException.NOT_SENT.equals(e.outcome);
-            if (recoverable && safeNotSent && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName)) {
+            if (recoverable && safeNotSent && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName, true)) {
                 JSONObject retried = dispatchInner(action, p, deadline);
                 if (retried != null) retried.put("virtual_display_rebuilt", true);
                 return retried;
@@ -1127,11 +1165,15 @@ final class RpcDispatcher {
         return false;
     }
 
-    /** 释放并重建虚拟屏，恢复目标应用到前台并拉回误落入主屏的任务。 */
+    /**
+     * 释放并重建虚拟屏，恢复目标应用到前台并拉回误落入主屏的任务。
+     * @param keepActionRef true 表示外层已持有或接管 beginAction 计数；false 表示仅建屏等待后续 prepareVirtualForAction 计数。
+     */
     private boolean rebuildVirtualDisplayAndRelaunch(VirtualDisplayController vd,
                                                      PhoneAccessibilityService ax,
-                                                     String callerName) {
-        String pkg = vd.getActivePackage();
+                                                     String callerName,
+                                                     boolean keepActionRef) {
+        String pkg = vd.getRecoverablePackage();
         Log.w(TAG, "Rebuilding frozen virtual display and relaunching pkg=" + pkg);
         vd.release();
         if (callerName != null && !callerName.trim().isEmpty()) {
@@ -1140,7 +1182,9 @@ final class RpcDispatcher {
         boolean pipAllowed = ax != null && ax.isScreenOn() && !ax.isLocked();
         if (pipAllowed) vd.setPipAllowed(true);
         if (!vd.ensureDisplay(ctx)) return false;
-        vd.beginAction();
+        if (keepActionRef) {
+            vd.beginAction();
+        }
         if (Prefs.fastModeEnabled(ctx)) {
             ShellManager.get().holdAnimations();
         }
@@ -1148,10 +1192,7 @@ final class RpcDispatcher {
             vd.setPipAllowed(true);
             ax.showPipOverlay();
         }
-        if (pkg != null && !pkg.isEmpty()
-                && !"android".equals(pkg)
-                && !"com.android.systemui".equals(pkg)
-                && !ctx.getPackageName().equals(pkg)) {
+        if (ShellPolicy.isRecoverableAppPackage(pkg, ctx.getPackageName())) {
             ShellBridge bridge = ShellManager.get().bridge();
             int newDid = vd.getDisplayId();
             if (bridge != null && newDid > 0) {

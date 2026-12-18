@@ -62,6 +62,7 @@ import me.hyunseob.droidpod.display.PipOverlay;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
 import me.hyunseob.droidpod.shell.ShellManager;
+import me.hyunseob.droidpod.shell.ShellPolicy;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -122,7 +123,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private volatile long lastUiEventAt;
     private volatile long lastVirtualUiEventAt;
-    private volatile String lastAppPackage = "";
+    private volatile String lastMainAppPackage = "";
+    private volatile String lastVirtualAppPackage = "";
     private volatile AgentOverlay overlay;
     private volatile PipOverlay pipOverlay;
     private BroadcastReceiver screenOnReceiver;
@@ -324,6 +326,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private boolean isVirtualMode() {
         return Build.VERSION.SDK_INT >= 30 && targetDisplayId() > Display.DEFAULT_DISPLAY;
+    }
+
+    /** 是否已配置后台虚拟屏强隔离模式：启用后所有读写/截图/注入严禁回落到真主屏。 */
+    private boolean isVirtualDisplayStrictlyEnforced() {
+        return Build.VERSION.SDK_INT >= 30
+                && Prefs.virtualDisplayEnabled(this)
+                && ShellManager.get().hasEverBeenConfigured(this);
     }
 
     private int resolveEventDisplayId(AccessibilityEvent event) {
@@ -752,18 +761,28 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private List<AccessibilityWindowInfo> windowsSafe() {
+        if (isVirtualDisplayStrictlyEnforced() && !isVirtualMode()) {
+            // 虚拟屏模式已配置但当前无活跃虚拟屏时，绝不把真屏（抖音/小红书）窗口泄入读屏
+            return Collections.emptyList();
+        }
+        return windowsOnDisplay(targetDisplayId());
+    }
+
+    private List<AccessibilityWindowInfo> windowsOnDisplay(int displayId) {
         try {
             List<AccessibilityWindowInfo> ws;
-            if (isVirtualMode()) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 SparseArray<List<AccessibilityWindowInfo>> all = getWindowsOnAllDisplays();
-                ws = all == null ? null : all.get(targetDisplayId());
+                ws = all == null ? null : all.get(displayId);
             } else {
-                ws = getWindows();
+                ws = displayId == Display.DEFAULT_DISPLAY ? getWindows() : null;
             }
             if (ws == null || ws.isEmpty()) return Collections.emptyList();
             List<AccessibilityWindowInfo> filtered = new ArrayList<>(ws.size());
             for (AccessibilityWindowInfo w : ws) {
-                if (!isOwnOverlay(w)) filtered.add(w);
+                if (w == null || isOwnOverlay(w)) continue;
+                if (Build.VERSION.SDK_INT >= 30 && w.getDisplayId() != displayId) continue;
+                filtered.add(w);
             }
             return filtered;
         } catch (Exception e) {
@@ -830,6 +849,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private String foregroundPackage(List<AccessibilityWindowInfo> ws, Map<Integer, String> pkgCache) {
+        return foregroundPackageOnWindows(ws, pkgCache, isVirtualMode());
+    }
+
+    private String foregroundPackageOnWindows(List<AccessibilityWindowInfo> ws, Map<Integer, String> pkgCache, boolean forVirtual) {
         for (int pass = 0; pass < 3; pass++) {
             for (AccessibilityWindowInfo w : ws) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
@@ -837,21 +860,36 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (pass == 1 && !w.isFocused()) continue;
                 String pkg = cachedWindowPackage(w, pkgCache);
                 if (pkg != null) {
-                    lastAppPackage = pkg;
+                    if (forVirtual) lastVirtualAppPackage = pkg;
+                    else lastMainAppPackage = pkg;
                     return pkg;
                 }
             }
         }
         // The notification shade and the keyguard hide every app window; the
         // app underneath is still the one in the foreground.
-        if (isVirtualMode()) {
-            return VirtualDisplayController.get().getActivePackage();
+        if (forVirtual) {
+            String rec = VirtualDisplayController.get().getRecoverablePackage();
+            return !rec.isEmpty() ? rec : lastVirtualAppPackage;
         }
-        return !lastAppPackage.isEmpty() ? lastAppPackage : lastPackage;
+        return !lastMainAppPackage.isEmpty() ? lastMainAppPackage : lastPackage;
     }
 
     public String foregroundPackage() {
         return foregroundPackage(windowsSafe());
+    }
+
+    /** 单独读取物理主屏当前前台包名（不与虚拟屏混合）。 */
+    public String mainForegroundPackage() {
+        return foregroundPackageOnWindows(windowsOnDisplay(Display.DEFAULT_DISPLAY), null, false);
+    }
+
+    /** 单独读取后台虚拟屏当前前台包名（虚拟屏未激活时返回最近有效目标或空串）。 */
+    public String virtualForegroundPackage() {
+        if (!isVirtualMode()) {
+            return "";
+        }
+        return foregroundPackageOnWindows(windowsOnDisplay(targetDisplayId()), null, true);
     }
 
     private static String windowTypeName(int type) {
@@ -1197,7 +1235,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     public void fillStatus(JSONObject out) throws Exception {
         List<AccessibilityWindowInfo> ws = windowsSafe();
-        out.put("foreground_package", foregroundPackage(ws));
+        String mainFg = mainForegroundPackage();
+        String virtualFg = virtualForegroundPackage();
+        boolean virtualScope = isVirtualMode() || isVirtualDisplayStrictlyEnforced();
+        out.put("main_foreground_package", mainFg);
+        out.put("virtual_foreground_package", virtualFg);
+        out.put("foreground_package", virtualScope ? virtualFg : mainFg);
         out.put("ime_visible", imeBounds(ws) != null);
         int[] size = screenSize();
         out.put("screen_size", new JSONArray().put(size[0]).put(size[1]));
@@ -1258,6 +1301,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final class Generation {
         final int gen;
         final int windowId;
+        final int displayId;
         /** {@link #inputSeq} when the tree was taken: an input since then means a fresh tree. */
         final long inputMark;
         /** The window the tree was taken of; null for a tree with no nodes. */
@@ -1267,13 +1311,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         final Map<String, ArrayDeque<Integer>> stableIds = new HashMap<>();
         int nextSeq = 0;
 
-        Generation(int gen, int windowId) {
-            this(gen, windowId, -1, null);
+        Generation(int gen, int windowId, int displayId) {
+            this(gen, windowId, displayId, -1, null);
         }
 
-        Generation(int gen, int windowId, long inputMark, Snapshot snap) {
+        Generation(int gen, int windowId, int displayId, long inputMark, Snapshot snap) {
             this.gen = gen;
             this.windowId = windowId;
+            this.displayId = displayId;
             this.inputMark = inputMark;
             this.snap = snap;
         }
@@ -1424,6 +1469,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Generation g = current;
         Entry e = g == null ? null : g.get(nodeId);
         if (e == null) throw stale(nodeId, "it does not belong to the latest tree");
+        int curDid = targetDisplayId();
+        if (!ShellPolicy.isSameDisplayScope(g.displayId, curDid)) {
+            throw stale(nodeId, "it belongs to display " + g.displayId + " while current display is " + curDid);
+        }
         AccessibilityNodeInfo n = e.node;
         if (!n.refresh()) throw stale(nodeId, "the node is gone");
         if (!n.isVisibleToUser()) throw stale(nodeId, "the node is no longer visible");
@@ -1458,8 +1507,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = getActiveRoot();
         Capture cap = new Capture();
         cap.snap = snapshot(ws, root, pkgCache);
-        if (isVirtualMode()) {
+        if (isVirtualMode() && ShellPolicy.isRecoverableAppPackage(cap.snap.fgPkg, getPackageName())) {
             VirtualDisplayController.get().setActivePackage(cap.snap.fgPkg);
+        }
+        if (isVirtualMode()) {
             PipOverlay pip = pipOverlay;
             if (pip != null) pip.refreshControls();
         }
@@ -1485,7 +1536,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             pipOverlay.setNeedsAttention(blocked != null);
         }
         if (blocked != null) {
-            current = new Generation(nextGen(), -1);
+            current = new Generation(nextGen(), -1, targetDisplayId());
             screen.put("truncated", false);
             screen.put("node_count", 0);
             screen.put("error", "blocked_app");
@@ -1496,7 +1547,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
 
         if (root == null) {
-            current = new Generation(nextGen(), -1);
+            current = new Generation(nextGen(), -1, targetDisplayId());
             screen.put("truncated", false);
             screen.put("node_count", 0);
             screen.put("error", "no_active_window");
@@ -1523,7 +1574,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             reusable = prev.copyStableIds();
         }
 
-        Generation g = new Generation(nextGen(), root.getWindowId(), inputSeq.get(), cap.snap);
+        Generation g = new Generation(nextGen(), root.getWindowId(), targetDisplayId(), inputSeq.get(), cap.snap);
         StringBuilder lines = new StringBuilder();
         JSONArray nodes = new JSONArray();
         int count = 0;
@@ -2160,10 +2211,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private enum Gesture { COMPLETED, CANCELLED, REJECTED, TIMEOUT }
 
     private Gesture runGesture(Path path, long durationMs) {
+        boolean strictVirtual = isVirtualDisplayStrictlyEnforced();
+        int did = targetDisplayId();
+        if (strictVirtual && did <= Display.DEFAULT_DISPLAY) {
+            // 已启用虚拟屏模式但无活跃虚拟屏时，绝不向真主屏注入任何触摸
+            return Gesture.REJECTED;
+        }
         GestureDescription.Builder builder = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs));
-        if (Build.VERSION.SDK_INT >= 30 && isVirtualMode()) {
-            builder.setDisplayId(targetDisplayId());
+        if (isVirtualMode()) {
+            if (Build.VERSION.SDK_INT < 30 || did <= Display.DEFAULT_DISPLAY) {
+                return Gesture.REJECTED;
+            }
+            builder.setDisplayId(did);
         }
         GestureDescription gd = builder.build();
         CountDownLatch latch = new CountDownLatch(1);
@@ -2211,6 +2271,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long LONG_PRESS_MS = 700;
 
     private Gesture tap(int x, int y, boolean longPress) {
+        if (isVirtualDisplayStrictlyEnforced() && targetDisplayId() <= Display.DEFAULT_DISPLAY) {
+            return Gesture.REJECTED;
+        }
         if (isVirtualMode() && !longPress) {
             ShellBridge b = ShellManager.get().bridge();
             int did = targetDisplayId();
@@ -2227,6 +2290,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private Gesture swipe(int x1, int y1, int x2, int y2, long durationMs) {
+        if (isVirtualDisplayStrictlyEnforced() && targetDisplayId() <= Display.DEFAULT_DISPLAY) {
+            return Gesture.REJECTED;
+        }
         if (isVirtualMode()) {
             ShellBridge b = ShellManager.get().bridge();
             int did = targetDisplayId();
@@ -2256,6 +2322,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     // ---------------------------------------------------------------- screenshot
 
     private volatile Screenshot lastScreenshot;
+    private volatile int lastScreenshotDisplayId = Display.DEFAULT_DISPLAY;
 
     /** One screenshot is encoded at a time, off the main thread. */
     private static final Executor SHOT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -2270,6 +2337,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         if (isVirtualMode()) {
             return takeVirtualScreenshotBase64(p);
+        }
+        if (isVirtualDisplayStrictlyEnforced()) {
+            throw BridgeException.failed("virtual_display_not_active",
+                    "Virtual display mode is enabled, but no virtual display is currently active. Call phone_open_app first.");
         }
         int[] size = screenSize();
         Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
@@ -2330,6 +2401,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         recheckScreen();
         guardPixels();
         lastScreenshot = shot;
+        lastScreenshotDisplayId = Display.DEFAULT_DISPLAY;
         return outRef.get();
     }
 
@@ -2355,6 +2427,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             recheckScreen();
             guardPixels();
             lastScreenshot = shot;
+            lastScreenshotDisplayId = targetDisplayId();
             return out;
         } finally {
             soft.recycle();
@@ -2385,6 +2458,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!byNode) {
             int tx = x;
             int ty = y;
+            if (p.has("screenshot_id") && !p.isNull("screenshot_id")
+                    && !ShellPolicy.isSameDisplayScope(lastScreenshotDisplayId, targetDisplayId())) {
+                throw BridgeException.notSent("stale_screenshot",
+                        "The last screenshot belongs to display " + lastScreenshotDisplayId + ". Take a new phone_screenshot first.");
+            }
             int[] size = screenSize();
             Screenshot shot = Screenshot.forCoordinates(lastScreenshot, p, p, size[0], size[1]);
             if (shot != null) {
@@ -2437,29 +2515,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("outcome", BridgeException.SENT);
                 out.put("method", "accessibility_action");
                 if (!actionable.equals(target)) out.put("promoted_to_parent", true);
-                ChangeWait.BoolSupplier clickFallback = null;
-                if (isVirtualMode() && !longClick) {
-                    Rect fbRect = new Rect();
-                    target.getBoundsInScreen(fbRect);
-                    int[] sz = screenSize();
-                    if (fbRect.intersect(0, 0, sz[0], sz[1]) && fbRect.width() >= 4 && fbRect.height() >= 4) {
-                        final int fx = fbRect.centerX();
-                        final int fy = fbRect.centerY();
-                        final int did = targetDisplayId();
-                        clickFallback = () -> {
-                            ShellBridge b = ShellManager.get().bridge();
-                            if (b == null || did <= Display.DEFAULT_DISPLAY) return false;
-                            try {
-                                boolean sent = b.injectTap(did, fx, fy);
-                                if (sent) out.put("method", "accessibility_action_tap_fallback");
-                                return sent;
-                            } catch (Throwable ignored) {
-                                return false;
-                            }
-                        };
-                    }
-                }
-                finishAction(out, before, at, p, clickFallback);
+                // 无障碍 ACTION_CLICK 已返回成功时绝不追加坐标兜底点击，防止切页后误点新界面同位置控件（如付款码）
+                finishAction(out, before, at, p);
                 return out;
             }
             if (took > SLOW_ACTION_MS) {
@@ -4044,6 +4101,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         int duration = Math.max(50, Math.min(p.optInt("duration_ms", 300), 3000));
         guardInput(true);
+        if (p.has("screenshot_id") && !p.isNull("screenshot_id")
+                && !ShellPolicy.isSameDisplayScope(lastScreenshotDisplayId, targetDisplayId())) {
+            throw BridgeException.notSent("stale_screenshot",
+                    "The last screenshot belongs to display " + lastScreenshotDisplayId + ". Take a new phone_screenshot first.");
+        }
         int[] size = screenSize();
         Screenshot shot = Screenshot.forCoordinates(lastScreenshot, p, p, size[0], size[1]);
         if (shot != null) {

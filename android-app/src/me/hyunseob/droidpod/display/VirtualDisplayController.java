@@ -108,6 +108,8 @@ public final class VirtualDisplayController {
     private int consecutiveStuckInputs;
     private long lastNonBlackFrameUptimeMs;
 
+    private static final long RECOVERABLE_PACKAGE_TTL_MS = 5 * 60_000L;
+
     private volatile boolean interactiveQuality;
     private volatile boolean manualTakeover;
     private volatile boolean pipExpanded;
@@ -115,6 +117,8 @@ public final class VirtualDisplayController {
     private volatile boolean displayTrusted;
     private volatile String activeCallerName = "";
     private volatile String activePackage = "";
+    private volatile String lastAppPackage = "";
+    private volatile long lastAppPackageAtUptimeMs;
     private volatile String activeStepText = "";
     private volatile FrameListener frameListener;
     private ScheduledFuture<?> pipHideFuture;
@@ -174,13 +178,39 @@ public final class VirtualDisplayController {
     }
 
     public void setActivePackage(String pkg) {
-        String next = pkg == null ? "" : pkg;
+        String next = pkg == null ? "" : pkg.trim();
+        Context ctx = appContext;
+        String selfPkg = ctx != null ? ctx.getPackageName() : "";
+        // no_active_window 或系统遮罩瞬态下绝不覆盖已有业务包名记忆，保证冻结重建能自动拉回原应用
+        if (!ShellPolicy.isRecoverableAppPackage(next, selfPkg)) {
+            return;
+        }
         synchronized (this) {
-            if (!next.isEmpty() && !next.equals(this.activePackage)) {
+            if (!next.equals(this.activePackage)) {
                 consecutiveStuckInputs = 0;
             }
         }
         this.activePackage = next;
+        this.lastAppPackage = next;
+        this.lastAppPackageAtUptimeMs = SystemClock.uptimeMillis();
+    }
+
+    /** 获取可用于自动重建恢复的目标业务包名（优先当前包，其次 5 分钟内的最近有效记忆）。 */
+    public String getRecoverablePackage() {
+        Context ctx = appContext;
+        String selfPkg = ctx != null ? ctx.getPackageName() : "";
+        String cur = this.activePackage;
+        if (ShellPolicy.isRecoverableAppPackage(cur, selfPkg)) {
+            return cur;
+        }
+        String remembered = this.lastAppPackage;
+        long at = this.lastAppPackageAtUptimeMs;
+        if (ShellPolicy.isRecoverableAppPackage(remembered, selfPkg)
+                && at > 0L
+                && (SystemClock.uptimeMillis() - at) <= RECOVERABLE_PACKAGE_TTL_MS) {
+            return remembered;
+        }
+        return "";
     }
 
     public String getActiveStepText() {
@@ -608,6 +638,10 @@ public final class VirtualDisplayController {
     }
 
     private void releaseInternal(boolean completed) {
+        if (completed) {
+            lastAppPackage = "";
+            lastAppPackageAtUptimeMs = 0L;
+        }
         int idToRelease;
         synchronized (lifecycleLock) {
             idToRelease = displayId;

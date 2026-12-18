@@ -49,6 +49,7 @@ var errorHints = map[string]string{
 	"manual_takeover":                "The user is manually controlling the virtual display. Wait until they hand control back.",
 	"app_in_use_on_main":             "The target app is currently open on the user's main screen. Ask the user or operate it only when not foregrounded on main.",
 	"virtual_display_unavailable":    "Nothing was sent. Background virtual display is enabled, but the shell helper (Shizuku/Root/ADB) is disconnected. Ask the user to open AgentHand and reconnect it, or disable Background Virtual Display in Settings.",
+	"virtual_display_not_active":     "Nothing was sent. Virtual display mode is enabled, but no virtual display session is active. Call phone_open_app first to launch an app on the virtual display, or switch execution mode to main_screen.",
 	"confirmation_required":          "Nothing was sent. This high-risk action requires the phone owner's confirmation. Show approval_url to the user and retry with approval_id after they approve.",
 	"approval_required":              "Nothing was sent. Switching execution mode requires the phone owner's confirmation. Show approval_url to the user and retry with approval_id after they approve.",
 }
