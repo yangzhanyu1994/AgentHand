@@ -2573,6 +2573,39 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     }
                 }
             }
+            // 三条静默抓图路径仍全黑且物理主屏熄灭时，仅本次截图按需短暂点亮锁屏界面（不解锁）触发 SurfaceFlinger 合成
+            if (ShellPolicy.shouldWakeScreenForBlankScreenshot(true, isScreenOn(), isBitmapBlank(soft))) {
+                ShellBridge wakeBridge = ShellManager.get().bridge();
+                if (wakeBridge != null) {
+                    try {
+                        if (wakeBridge.wakeMainScreen()) {
+                            long wakeEnd = now() + 1200L;
+                            while (now() < wakeEnd) {
+                                sleep(80);
+                                Bitmap woken = normalizeVirtualBitmapSize(vd.latestFrameBitmap(), size[0], size[1]);
+                                if (woken != null && !isBitmapBlank(woken)) {
+                                    if (soft != null) soft.recycle();
+                                    soft = woken;
+                                    captureMethod = "image_reader_woken";
+                                    break;
+                                }
+                                if (woken != null) woken.recycle();
+                            }
+                            if (isBitmapBlank(soft)) {
+                                Bitmap wokenAx = normalizeVirtualBitmapSize(captureVirtualByAccessibility(did), size[0], size[1]);
+                                if (wokenAx != null && !isBitmapBlank(wokenAx)) {
+                                    if (soft != null) soft.recycle();
+                                    soft = wokenAx;
+                                    captureMethod = "accessibility_display_woken";
+                                } else if (wokenAx != null) {
+                                    wokenAx.recycle();
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
         }
         if (soft == null) {
             throw BridgeException.failed("screenshot_failed", "Virtual display has not produced a frame yet.");

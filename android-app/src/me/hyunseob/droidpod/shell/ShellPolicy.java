@@ -182,6 +182,15 @@ public final class ShellPolicy {
     }
 
     /**
+     * 虚拟屏截图在静默通道全黑时，是否允许按需短暂点亮物理锁屏界面（不解锁）重试抓图。
+     * 仅在虚拟屏模式下、主屏熄灭且静默抓图仍为全黑时触发，平时读屏/点击/输入不亮屏。
+     */
+    public static boolean shouldWakeScreenForBlankScreenshot(
+            boolean virtualMode, boolean mainScreenOn, boolean blankFrame) {
+        return virtualMode && !mainScreenOn && blankFrame;
+    }
+
+    /**
      * 判断是否应尝试通过 Shell 助手自愈无障碍服务：
      * - 服务已绑定时无需处理；
      * - 系统开关仍开着（掉绑定僵尸态）始终尝试重绑；

@@ -273,5 +273,15 @@ final class ShellPolicyTest {
                 "delete", null, "secure", "enabled_accessibility_services", null);
         Check.eq("settings delete secure enabled_accessibility_services",
                 String.join(" ", delNoUser), "settings delete omits --user when null");
+
+        // 15. 锁屏截图黑帧按需短亮锁屏界面策略
+        Check.that(ShellPolicy.shouldWakeScreenForBlankScreenshot(true, false, true),
+                "blank virtual screenshot while main screen off triggers brief wake");
+        Check.that(!ShellPolicy.shouldWakeScreenForBlankScreenshot(true, true, true),
+                "already-on main screen does not re-trigger wake");
+        Check.that(!ShellPolicy.shouldWakeScreenForBlankScreenshot(true, false, false),
+                "non-blank frame never wakes main screen");
+        Check.that(!ShellPolicy.shouldWakeScreenForBlankScreenshot(false, false, true),
+                "main screen mode never triggers virtual screenshot wake");
     }
 }
