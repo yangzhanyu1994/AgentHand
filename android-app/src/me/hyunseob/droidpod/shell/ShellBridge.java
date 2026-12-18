@@ -128,6 +128,7 @@ public interface ShellBridge extends IInterface {
         static final int TX_CAPTURE_DISPLAY_JPEG = FIRST_CALL_TRANSACTION + 24;
         static final int TX_ENABLE_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 25;
         static final int TX_ENABLE_ACCESSIBILITY_STATUS = FIRST_CALL_TRANSACTION + 26;
+        static final int TX_MAX = TX_ENABLE_ACCESSIBILITY_STATUS;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -180,7 +181,7 @@ public interface ShellBridge extends IInterface {
                 onDestroyRequested();
                 return true;
             }
-            if (code < TX_PING || code > TX_REBIND_ACCESSIBILITY) {
+            if (code < TX_PING || code > TX_MAX) {
                 return super.onTransact(code, data, reply, flags);
             }
             data.enforceInterface(DESCRIPTOR);
