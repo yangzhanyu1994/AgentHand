@@ -270,9 +270,33 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     @Override
+    public boolean onUnbind(Intent intent) {
+        currentEditor = null;
+        if (instance == this) instance = null;
+        screenHold.cancel();
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (vd.isActive()) {
+            // 异步释放虚拟屏，避免在系统解绑主线程回调中发生 Binder 等待
+            Thread t = new Thread(vd::release, "agenthand-unbind-vd-release");
+            t.setDaemon(true);
+            t.start();
+        }
+        if (!BridgeState.get().serviceRunning) {
+            BridgeService.ensureStarted(getApplicationContext());
+        }
+        return super.onUnbind(intent);
+    }
+
+    @Override
     public void onDestroy() {
         currentEditor = null;
         if (instance == this) instance = null;
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (vd.isActive()) {
+            Thread t = new Thread(vd::release, "agenthand-destroy-vd-release");
+            t.setDaemon(true);
+            t.start();
+        }
         if (screenOnReceiver != null) {
             try {
                 unregisterReceiver(screenOnReceiver);

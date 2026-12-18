@@ -14,6 +14,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.graphics.drawable.Icon;
 import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -35,6 +36,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellManager;
+import me.hyunseob.droidpod.shell.ShizukuClient;
 import org.json.JSONObject;
 
 public class BridgeService extends Service {
@@ -288,23 +290,29 @@ public class BridgeService extends Service {
                 }
             }
         });
-        monitorScheduler.schedule(this::checkShellHealth, 15, TimeUnit.SECONDS);
+        // 独立后台看门狗：每 20 秒巡检无障碍僵尸态与 Shell 助手，确保掉注册 30 秒内自愈；每 5 分钟同步一次控制状态
+        monitorScheduler.scheduleWithFixedDelay(this::checkShellHealth, 10, 20, TimeUnit.SECONDS);
         monitorScheduler.scheduleWithFixedDelay(() -> {
             if (!running) return;
             ControlClient.syncControl(getApplicationContext());
-            checkShellHealth();
         }, 1, 5, TimeUnit.MINUTES);
         refreshAlertNotification(this);
     }
 
     /**
-     * 后台定时巡检虚拟屏 Shell 助手状态：可自动拉回时静默重连，彻底离线时发系统提醒，恢复后自动消除通知。
+     * 后台定时看门狗：
+     * 1. 若系统无障碍开关开着但服务处于未绑定僵尸态，借助 Shizuku/Shell 写回安全设置自愈（手动关掉开关绝不自动开启）；
+     * 2. 若启用后台虚拟屏则检测 Shell 助手，彻底离线时发出带「打开 Shizuku」一键恢复入口的通知。
      */
     private void checkShellHealth() {
         if (!running) return;
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (Build.VERSION.SDK_INT < 30 || !Prefs.virtualDisplayEnabled(this)) {
+            boolean needAccHeal = PhoneAccessibilityService.instance == null
+                    && ShellManager.isAccessibilitySettingEnabled(this);
+            boolean vEnabled = Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(this);
+
+            if (!vEnabled && !needAccHeal) {
                 if (shellAlertPosted && nm != null) {
                     nm.cancel(SHELL_ALERT_NOTIFICATION_ID);
                 }
@@ -312,35 +320,57 @@ public class BridgeService extends Service {
                 return;
             }
             boolean ready = ShellManager.get().ensureReady(this, 1500L);
+            if (ready && needAccHeal) {
+                ShellManager.get().tryHealAccessibility(this, 2500L);
+            }
+            if (!vEnabled) {
+                return;
+            }
             if (ready) {
                 if (shellAlertPosted && nm != null) {
                     nm.cancel(SHELL_ALERT_NOTIFICATION_ID);
                 }
                 shellAlertPosted = false;
-                if (PhoneAccessibilityService.instance == null
-                        && ShellManager.isAccessibilitySettingEnabled(this)) {
-                    ShellManager.get().tryHealAccessibility(this, 2000L);
-                }
                 return;
             }
             boolean setupDone = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE)
                     .getBoolean(Prefs.KEY_SETUP_COMPLETED, false);
             if (!shellAlertPosted && nm != null && (ShellManager.get().wasEverConnected() || setupDone)) {
+                PendingIntent shizukuPi = launchShizukuPendingIntent(this);
+                PendingIntent primaryPi = shizukuPi != null ? shizukuPi : launchMainIntent(this);
                 Notification.Builder b = Build.VERSION.SDK_INT >= 26
                         ? new Notification.Builder(this, ALERT_CHANNEL_ID)
                         : new Notification.Builder(this);
-                Notification notification = b.setContentTitle(getString(R.string.alert_shell_offline_title))
+                b.setContentTitle(getString(R.string.alert_shell_offline_title))
                         .setContentText(getString(R.string.alert_shell_offline_body))
                         .setStyle(new Notification.BigTextStyle().bigText(getString(R.string.alert_shell_offline_body)))
                         .setSmallIcon(R.drawable.ic_stat_droidpod)
-                        .setContentIntent(launchMainIntent(this))
-                        .setAutoCancel(true)
-                        .build();
-                nm.notify(SHELL_ALERT_NOTIFICATION_ID, notification);
+                        .setContentIntent(primaryPi)
+                        .setAutoCancel(true);
+                if (shizukuPi != null) {
+                    Notification.Action openShizuku = new Notification.Action.Builder(
+                            Icon.createWithResource(this, R.drawable.ic_stat_droidpod),
+                            getString(R.string.settings_shell_shizuku_open),
+                            shizukuPi).build();
+                    b.addAction(openShizuku);
+                }
+                nm.notify(SHELL_ALERT_NOTIFICATION_ID, b.build());
                 shellAlertPosted = true;
             }
         } catch (Throwable e) {
             Log.w(TAG, "checkShellHealth failed: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static PendingIntent launchShizukuPendingIntent(Context ctx) {
+        try {
+            Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ShizukuClient.SHIZUKU_PACKAGE);
+            if (launch == null) return null;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return PendingIntent.getActivity(ctx, 1, launch,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -673,6 +703,14 @@ public class BridgeService extends Service {
         }
         rpcPool.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (running) {
+            ensureStarted(getApplicationContext());
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

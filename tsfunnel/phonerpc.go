@@ -22,10 +22,16 @@ const (
 	// inputs on the phone (read_list): BridgeService.LONG_BUDGET_MS.
 	longPhoneBudgetMs   = 45000
 	longPhoneRPCTimeout = (longPhoneBudgetMs + 5000) * time.Millisecond
+	// statusPhoneBudgetMs 限制 phone_status 必须在 2 秒内完成，任何情况不拖垮健康检查
+	statusPhoneBudgetMs = 2000
+	statusRPCTimeout    = 2500 * time.Millisecond
 )
 
 // phoneBudgetFor is the budget tsfunnel asks the phone to keep for action.
 func phoneBudgetFor(action string) int64 {
+	if action == "status" {
+		return statusPhoneBudgetMs
+	}
 	if action == "read_list" {
 		return longPhoneBudgetMs
 	}
@@ -133,7 +139,13 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	if budgetMs > phoneBudgetMs {
 		client = a.longHTTPClient
 	}
-	_, body, lerr := a.link.call(ctx, client, a.localRPCURL, http.MethodPost, payload)
+	callCtx := ctx
+	if action == "status" {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(ctx, statusRPCTimeout)
+		defer cancel()
+	}
+	_, body, lerr := a.link.call(callCtx, client, a.localRPCURL, http.MethodPost, payload)
 	if lerr != nil {
 		return nil, linkPhoneError(lerr)
 	}

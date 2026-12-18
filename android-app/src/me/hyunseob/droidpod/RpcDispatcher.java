@@ -84,12 +84,26 @@ final class RpcDispatcher {
      * can tell "nothing happened" from "something may have happened".
      */
     JSONObject dispatch(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
+        if (Prefs.isPaused(ctx) && !"pairing_code".equals(action)) {
+            return BridgeException.guarded("paused", "AgentHand is paused on the phone.").toJson(true);
+        }
         boolean mutating = MUTATING.contains(action);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
-        if (showOverlay && ax == null && ShellManager.isAccessibilitySettingEnabled(ctx)) {
-            // 开关开着但无障碍服务掉线时，先原地通过 Shizuku/Shell 尝试重绑拉活，尽量让本次 RPC 无感续跑
-            ax = ShellManager.get().tryHealAccessibility(ctx, 1500L);
+        if (showOverlay && ax == null) {
+            if (ShellManager.isAccessibilitySettingEnabled(ctx)) {
+                // 开关开着但无障碍服务掉线时，先原地通过 Shizuku/Shell 尝试重绑拉活，尽量让本次 RPC 无感续跑
+                ax = ShellManager.get().tryHealAccessibility(ctx, 1500L);
+            }
+            if (ax == null) {
+                // 无障碍未开启或掉绑定时立即快速失败，绝不建虚拟屏或持锁阻塞
+                BridgeException err = ShellManager.isAccessibilitySettingEnabled(ctx)
+                        ? BridgeException.notSent("accessibility_not_bound",
+                                "AgentHand's accessibility toggle is ON in Android Settings, but Android did not bind the service (auto-rebind did not recover). Toggle AgentHand OFF and back ON under Settings > Accessibility.")
+                        : BridgeException.notSent("accessibility_disabled",
+                                "The AgentHand accessibility service is not enabled on the phone.");
+                return err.toJson(mutating);
+            }
         }
         // A read can carry the previous control's full TTL. Never renew from the read path.
         ControlScreenHold hold = ax == null || !mutating || leaseTtlMs <= 0
@@ -97,12 +111,6 @@ final class RpcDispatcher {
                 ? null : ax.screenHold;
         // Capture before checking pause so a quick pause/resume also invalidates this request.
         long ticket = hold == null ? 0 : hold.generation();
-        // tsfunnel already refuses everything while paused; this holds even if
-        // the two ever disagree. Only the consent page's code lookup passes,
-        // and tsfunnel does not approve anything while paused either.
-        if (Prefs.isPaused(ctx) && !"pairing_code".equals(action)) {
-            return BridgeException.guarded("paused", "AgentHand is paused on the phone.").toJson(true);
-        }
         if (!mutating) {
             boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName, p);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
@@ -493,17 +501,19 @@ final class RpcDispatcher {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
 
         if ("status".equals(action)) {
+            // 状态查询与无障碍/Shell 阻塞彻底解耦，保证 2 秒内只读返回；异常状态仅异步唤醒恢复
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
-            if (ax == null && Build.VERSION.SDK_INT >= 30
-                    && Prefs.virtualDisplayEnabled(ctx)
-                    && ShellManager.get().ensureReady(ctx, 1000L)
-                    && ShellManager.isAccessibilitySettingEnabled(ctx)) {
-                ax = ShellManager.get().tryHealAccessibility(ctx, 800L);
-            }
             boolean accessibilityEnabled = ax != null;
             boolean accessibilitySettingEnabled = ShellManager.isAccessibilitySettingEnabled(ctx);
+            boolean shellReady = ShellManager.get().isReady();
+            boolean vEnabled = Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(ctx);
+            if (!shellReady && vEnabled) {
+                ShellManager.get().tryReconnectAsync(ctx);
+            } else if (!accessibilityEnabled && accessibilitySettingEnabled && shellReady) {
+                ShellManager.get().tryHealAccessibilityAsync(ctx);
+            }
             boolean notifListenerEnabled = NotificationBridgeService.instance != null;
             boolean batteryOptIgnored = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
             boolean postNotifsGranted = postNotificationsGranted();
@@ -527,14 +537,7 @@ final class RpcDispatcher {
             out.put("post_notifications_granted", postNotifsGranted);
             boolean mainScreenOn = pm != null && pm.isInteractive();
             boolean mainIsLocked = km != null && km.isKeyguardLocked();
-            if (Build.VERSION.SDK_INT >= 30
-                    && Prefs.virtualDisplayEnabled(ctx)
-                    && !ShellManager.get().isReady()) {
-                ShellManager.get().ensureReady(ctx, 1200L);
-            }
-            boolean vReady = Build.VERSION.SDK_INT >= 30
-                    && Prefs.virtualDisplayEnabled(ctx)
-                    && ShellManager.get().isReady();
+            boolean vReady = vEnabled && shellReady;
             boolean vActive = VirtualDisplayController.get().isActive();
             out.put("screen_on", vReady || vActive || mainScreenOn);
             out.put("is_locked", !(vReady || vActive) && mainIsLocked);

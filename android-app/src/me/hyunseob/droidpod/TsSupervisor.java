@@ -38,6 +38,7 @@ final class TsSupervisor {
     private static final String EVENT_PREFIX = "@" + LocalLink.eventTag(BridgeService.localSecret) + " ";
     private final Object tsProcessLock = new Object();
     private volatile Process tsProcess;
+    private volatile java.io.OutputStream tsProcessStdin;
     private final Object networkPushLock = new Object();
     private ScheduledFuture<?> pendingNetworkPush;
     private String lastPushedNetworkKey = "";
@@ -90,6 +91,8 @@ final class TsSupervisor {
                     env.put("LOCAL_SECRET", BridgeService.localSecret);
                     env.put("LOCAL_CONTROL_ADDR", "127.0.0.1:" + BridgeService.LOCAL_CONTROL_PORT);
                     env.put("TS_MODE", mode);
+                    // 告知 tsfunnel 在宿主进程意外死亡（stdin EOF）时自动退出，防止孤儿进程残留抢占节点
+                    env.put("EXIT_ON_STDIN_EOF", "1");
                     // The kill switch has to hold across every restart of the child.
                     if (Prefs.isPaused(svc)) env.put("DROIDPOD_PAUSED", "1");
                     else env.remove("DROIDPOD_PAUSED");
@@ -123,6 +126,7 @@ final class TsSupervisor {
                     boolean abortForReset;
                     synchronized (tsProcessLock) {
                         tsProcess = proc;
+                        tsProcessStdin = proc.getOutputStream();
                         abortForReset = Prefs.isPendingTsReset(svc);
                         if (abortForReset) {
                             try {
@@ -148,7 +152,16 @@ final class TsSupervisor {
                     }
                     int code = proc.waitFor();
                     synchronized (tsProcessLock) {
-                        if (tsProcess == proc) tsProcess = null;
+                        if (tsProcess == proc) {
+                            tsProcess = null;
+                            if (tsProcessStdin != null) {
+                                try {
+                                    tsProcessStdin.close();
+                                } catch (Exception ignored) {
+                                }
+                                tsProcessStdin = null;
+                            }
+                        }
                     }
                     BridgeState.update(bs -> {
                         bs.funnelReady = false;

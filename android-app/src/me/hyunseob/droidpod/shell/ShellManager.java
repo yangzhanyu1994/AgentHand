@@ -491,6 +491,14 @@ public final class ShellManager {
         return PhoneAccessibilityService.waitForBound(maxWaitMs);
     }
 
+    /** 在后台线程非阻塞触发无障碍僵尸态自愈（供 status 等不能挂起等待的只读入口调用）。 */
+    public void tryHealAccessibilityAsync(Context ctx) {
+        if (ctx == null || PhoneAccessibilityService.instance != null) return;
+        Context targetCtx = ctx.getApplicationContext();
+        if (!isAccessibilitySettingEnabled(targetCtx)) return;
+        bgExec.execute(() -> tryHealAccessibility(targetCtx, 2500L));
+    }
+
     private void notifyChanged() {
         StateListener l = stateListener;
         if (l != null) l.onShellStateChanged();

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net"
@@ -385,6 +386,14 @@ func classifyStartError(err error) string {
 }
 
 func main() {
+	if os.Getenv("EXIT_ON_STDIN_EOF") == "1" {
+		// 宿主进程异常退出时内核会立即关闭 stdin 管道，子进程收到 EOF 后自退以避免孤儿抢占节点
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			log.Printf("[tsfunnel] parent exited (stdin EOF); shutting down")
+			os.Exit(0)
+		}()
+	}
 	setupAndroidNetworkEnv()
 
 	hostname := os.Getenv("TS_HOSTNAME")

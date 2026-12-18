@@ -375,6 +375,31 @@ func TestBridgeGetsDeadlineInsideHTTPTimeout(t *testing.T) {
 	}
 }
 
+func TestPhoneStatusFastTimeout(t *testing.T) {
+	gate := make(chan struct{})
+	defer close(gate)
+	bridge := linkedBridge("secret", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-gate:
+		case <-time.After(10 * time.Second):
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{}})
+	})
+	defer bridge.Close()
+	app := newApp(t.TempDir(), bridge.URL, "secret")
+
+	start := time.Now()
+	text, isError := callTool(t, app, context.Background(), "phone_status", map[string]any{})
+	elapsed := time.Since(start)
+	m := decode(t, text)
+	if !isError || m["error_code"] != "bridge_timeout" {
+		t.Fatalf("expected bridge_timeout for stalled status, got isError=%v %s", isError, text)
+	}
+	if elapsed >= 5*time.Second {
+		t.Fatalf("phone_status hung too long: %s (want < 5s)", elapsed)
+	}
+}
+
 func TestResultsAreCompactAndVerdictFirst(t *testing.T) {
 	app := newBridgeApp(t, func(req bridgeRequest) any {
 		return map[string]any{
