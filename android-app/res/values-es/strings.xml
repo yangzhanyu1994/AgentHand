@@ -463,6 +463,10 @@
     <string name="settings_vdisplay_enable_desc">Requiere Shizuku, Root o ejecutar un comando ADB una sola vez (Android 11+).</string>
     <string name="settings_fast_mode_title">Modo de ejecución rápida</string>
     <string name="settings_fast_mode_desc">Omite el desplazamiento del cursor y reduce las esperas y animaciones del sistema.</string>
+    <string name="settings_auto_heal_acc_title">Restaurar accesibilidad automáticamente</string>
+    <string name="settings_auto_heal_acc_desc">Vuelve a activar la accesibilidad de AgentHand mediante Shizuku si Android la desactiva por la noche. Desactiva esto antes de apagarla manualmente.</string>
+    <string name="alert_acc_off_title">Accesibilidad desactivada</string>
+    <string name="alert_acc_off_body">La restauración automática no pudo reactivar AgentHand porque el asistente Shell está desconectado. Abre AgentHand o Shizuku para restaurarla.</string>
     <string name="settings_shell_shizuku_connect">Conectar Shizuku</string>
     <string name="settings_shell_shizuku_open">Abrir Shizuku</string>
     <string name="settings_shell_shizuku_connected">Shizuku conectado</string>

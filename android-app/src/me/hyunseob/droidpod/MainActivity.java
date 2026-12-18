@@ -195,6 +195,7 @@ public class MainActivity extends Activity {
     private TextView vdisplayBadge;
     private Switch vdisplaySwitch;
     private Switch fastModeSwitch;
+    private Switch autoHealAccSwitch;
     private Button shizukuActionButton;
     private Button rootActionButton;
 
@@ -2091,6 +2092,21 @@ public class MainActivity extends Activity {
         fastDesc.setLineSpacing(dp(2), 1f);
         vdCard.addView(settingRow(getString(R.string.settings_fast_mode_title), fastDesc, fastModeSwitch), topMargin(12));
 
+        autoHealAccSwitch = new Switch(this);
+        autoHealAccSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        autoHealAccSwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        autoHealAccSwitch.setMinHeight(dp(48));
+        autoHealAccSwitch.setChecked(Prefs.autoHealAccessibilityEnabled(this));
+        autoHealAccSwitch.setOnCheckedChangeListener((v, on) -> {
+            Prefs.setAutoHealAccessibilityEnabled(this, on);
+            if (on && PhoneAccessibilityService.instance == null) {
+                ShellManager.get().tryHealAccessibilityAsync(this, true);
+            }
+        });
+        TextView healDesc = text(getString(R.string.settings_auto_heal_acc_desc), 12, TEXT_DIM, false);
+        healDesc.setLineSpacing(dp(2), 1f);
+        vdCard.addView(settingRow(getString(R.string.settings_auto_heal_acc_title), healDesc, autoHealAccSwitch), topMargin(12));
+
         shizukuActionButton = button(getString(R.string.settings_shell_shizuku_connect), false);
         shizukuActionButton.setOnClickListener(v -> ShellManager.get().connectShizukuOrRequest(this));
         Button adbCopyButton = button(getString(R.string.settings_shell_adb_copy), false);
@@ -2121,6 +2137,10 @@ public class MainActivity extends Activity {
         boolean fastOn = Prefs.fastModeEnabled(this);
         if (fastModeSwitch != null && fastModeSwitch.isChecked() != fastOn) {
             fastModeSwitch.setChecked(fastOn);
+        }
+        boolean healOn = Prefs.autoHealAccessibilityEnabled(this);
+        if (autoHealAccSwitch != null && autoHealAccSwitch.isChecked() != healOn) {
+            autoHealAccSwitch.setChecked(healOn);
         }
         if (shizukuActionButton != null) {
             boolean shizukuReady = ready && mgr.getMode() == ShellManager.Mode.SHIZUKU;

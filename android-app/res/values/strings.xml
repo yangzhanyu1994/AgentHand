@@ -466,6 +466,10 @@
     <string name="settings_vdisplay_enable_desc">Requires Shizuku, Root, or a one-time ADB helper command (Android 11+).</string>
     <string name="settings_fast_mode_title">Fast execution mode</string>
     <string name="settings_fast_mode_desc">Skip cursor glide blocking and compress settle and animation delays.</string>
+    <string name="settings_auto_heal_acc_title">Auto-restore accessibility</string>
+    <string name="settings_auto_heal_acc_desc">Re-enable AgentHand accessibility via Shizuku if Android turns it off overnight. Turn this off before disabling accessibility manually.</string>
+    <string name="alert_acc_off_title">Accessibility is turned off</string>
+    <string name="alert_acc_off_body">Auto-restore could not turn AgentHand accessibility back on because the shell helper is disconnected. Open AgentHand or Shizuku to restore it.</string>
     <string name="settings_shell_shizuku_connect">Connect Shizuku</string>
     <string name="settings_shell_shizuku_open">Open Shizuku</string>
     <string name="settings_shell_shizuku_connected">Shizuku connected</string>

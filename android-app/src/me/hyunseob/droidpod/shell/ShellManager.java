@@ -458,31 +458,44 @@ public final class ShellManager {
      * 摘除并写回 AgentHand 单项配置以触发系统重绑（15 秒内冷却防抖）。
      */
     public PhoneAccessibilityService tryHealAccessibility(Context ctx, long maxWaitMs) {
+        return tryHealAccessibility(ctx, maxWaitMs, false);
+    }
+
+    /**
+     * 尝试通过 Shizuku/Root/ADB 助手自愈无障碍服务：
+     * - 开关开着但掉绑定（僵尸态）时摘除并写回重绑；
+     * - 当 {@code allowEnable} 为 true 且开关被系统关闭时，安全追加回列表并开启。
+     */
+    public PhoneAccessibilityService tryHealAccessibility(Context ctx, long maxWaitMs, boolean allowEnable) {
         PhoneAccessibilityService cur = PhoneAccessibilityService.instance;
         if (cur != null) return cur;
         if (ctx == null) return null;
         Context targetCtx = ctx.getApplicationContext();
-        if (!isAccessibilitySettingEnabled(targetCtx)) return null;
+        boolean settingEnabled = isAccessibilitySettingEnabled(targetCtx);
+        if (!ShellPolicy.shouldAttemptAccessibilityHeal(false, settingEnabled, allowEnable)) return null;
 
-        boolean shouldRebind = false;
+        boolean shouldHeal = false;
         synchronized (accessibilityHealLock) {
             cur = PhoneAccessibilityService.instance;
             if (cur != null) return cur;
             long now = SystemClock.uptimeMillis();
             if (now - lastAccessibilityHealUptimeMs >= ACCESSIBILITY_HEAL_COOLDOWN_MS) {
                 lastAccessibilityHealUptimeMs = now;
-                shouldRebind = true;
+                shouldHeal = true;
             }
         }
-        if (!shouldRebind) {
+        if (!shouldHeal) {
             return PhoneAccessibilityService.waitForBound(Math.min(maxWaitMs, 400L));
         }
         if (!ensureReady(targetCtx, 1000L)) return null;
         ShellBridge b = bridge();
         if (b == null) return null;
         try {
-            boolean ok = b.rebindAccessibilityService(accessibilityComponentFlat(targetCtx));
-            Log.i(TAG, "tryHealAccessibility rebind requested=" + ok);
+            String comp = accessibilityComponentFlat(targetCtx);
+            boolean ok = settingEnabled
+                    ? b.rebindAccessibilityService(comp)
+                    : b.enableAccessibilityService(comp);
+            Log.i(TAG, "tryHealAccessibility settingEnabled=" + settingEnabled + " allowEnable=" + allowEnable + " ok=" + ok);
             if (!ok) return PhoneAccessibilityService.instance;
         } catch (Throwable t) {
             Log.w(TAG, "tryHealAccessibility RPC failed", t);
@@ -493,10 +506,15 @@ public final class ShellManager {
 
     /** 在后台线程非阻塞触发无障碍僵尸态自愈（供 status 等不能挂起等待的只读入口调用）。 */
     public void tryHealAccessibilityAsync(Context ctx) {
+        tryHealAccessibilityAsync(ctx, false);
+    }
+
+    public void tryHealAccessibilityAsync(Context ctx, boolean allowEnable) {
         if (ctx == null || PhoneAccessibilityService.instance != null) return;
         Context targetCtx = ctx.getApplicationContext();
-        if (!isAccessibilitySettingEnabled(targetCtx)) return;
-        bgExec.execute(() -> tryHealAccessibility(targetCtx, 2500L));
+        boolean settingEnabled = isAccessibilitySettingEnabled(targetCtx);
+        if (!ShellPolicy.shouldAttemptAccessibilityHeal(false, settingEnabled, allowEnable)) return;
+        bgExec.execute(() -> tryHealAccessibility(targetCtx, 2500L, allowEnable));
     }
 
     private void notifyChanged() {

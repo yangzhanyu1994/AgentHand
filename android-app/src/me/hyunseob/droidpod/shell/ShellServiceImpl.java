@@ -1014,6 +1014,37 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         return ok;
     }
 
+    /**
+     * 在用户开启「自动恢复无障碍」opt-in 授权后，当开关被系统关闭时安全追加回列表并启用；
+     * 若读取现有列表失败则绝不覆写，防止误删其他第三方无障碍服务。
+     */
+    @Override
+    public boolean enableAccessibilityService(String componentFlat) {
+        if (componentFlat == null || componentFlat.trim().isEmpty()) return false;
+        String comp = componentFlat.trim();
+        int slash = comp.indexOf('/');
+        if (slash <= 0 || slash >= comp.length() - 1) return false;
+        String pkg = comp.substring(0, slash);
+        String rawCls = comp.substring(slash + 1);
+        String fullCls = rawCls.startsWith(".") ? pkg + rawCls : rawCls;
+        if (!isValidPackage(pkg) || !isValidPackage(fullCls)) return false;
+
+        String current = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (current == null) {
+            return false;
+        }
+        if (ShellPolicy.containsAccessibilityService(current, pkg, fullCls)) {
+            return rebindAccessibilityService(comp);
+        }
+        String added = ShellPolicy.addAccessibilityService(current, pkg + "/" + fullCls);
+        boolean ok = writeSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
+        if (ok) {
+            writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+        }
+        Log.i(TAG, "enableAccessibilityService comp=" + comp + " ok=" + ok);
+        return ok;
+    }
+
     private String readSecureSetting(String key) {
         try {
             if (context != null) {

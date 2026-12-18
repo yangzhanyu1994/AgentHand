@@ -31,6 +31,8 @@ final class Prefs {
     public static final String KEY_VIRTUAL_DISPLAY = "virtual_display_enabled";
     /** Skip cursor glide blocking and compress settle/animation delays for faster execution. */
     public static final String KEY_FAST_MODE = "fast_mode_enabled";
+    /** Opt-in: re-enable the accessibility service via Shizuku/Shell if Android turns it off overnight. */
+    public static final String KEY_AUTO_HEAL_ACCESSIBILITY = "auto_heal_accessibility";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
     /** How the MCP endpoint is served: {@link #MODE_FUNNEL} (default) or {@link #MODE_TAILNET}. */
     public static final String KEY_NETWORK_MODE = "network_mode";
@@ -180,6 +182,15 @@ final class Prefs {
         if (!enabled) {
             me.hyunseob.droidpod.shell.ShellManager.get().restoreAnimations();
         }
+    }
+
+    public static boolean autoHealAccessibilityEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_HEAL_ACCESSIBILITY, false);
+    }
+
+    public static void setAutoHealAccessibilityEnabled(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO_HEAL_ACCESSIBILITY, enabled).apply();
+        Log.i(TAG, "auto_heal_accessibility=" + enabled);
     }
 
     static boolean keepScreenOn(Context ctx) {

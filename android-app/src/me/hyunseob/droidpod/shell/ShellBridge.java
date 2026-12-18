@@ -81,6 +81,8 @@ public interface ShellBridge extends IInterface {
 
     byte[] captureDisplayJpeg(int displayId, int quality) throws RemoteException;
 
+    boolean enableAccessibilityService(String componentFlat) throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -114,6 +116,7 @@ public interface ShellBridge extends IInterface {
         static final int TX_IS_DISPLAY_TRUSTED = FIRST_CALL_TRANSACTION + 22;
         static final int TX_REBIND_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 23;
         static final int TX_CAPTURE_DISPLAY_JPEG = FIRST_CALL_TRANSACTION + 24;
+        static final int TX_ENABLE_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 25;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -365,6 +368,13 @@ public interface ShellBridge extends IInterface {
                     byte[] res = captureDisplayJpeg(displayId, quality);
                     reply.writeNoException();
                     reply.writeByteArray(res);
+                    return true;
+                }
+                case TX_ENABLE_ACCESSIBILITY: {
+                    String componentFlat = data.readString();
+                    boolean res = enableAccessibilityService(componentFlat);
+                    reply.writeNoException();
+                    reply.writeInt(res ? 1 : 0);
                     return true;
                 }
                 default:
@@ -804,6 +814,22 @@ public interface ShellBridge extends IInterface {
                 remote.transact(Stub.TX_CAPTURE_DISPLAY_JPEG, data, reply, 0);
                 reply.readException();
                 return reply.createByteArray();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public boolean enableAccessibilityService(String componentFlat) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(componentFlat);
+                remote.transact(Stub.TX_ENABLE_ACCESSIBILITY, data, reply, 0);
+                reply.readException();
+                return reply.readInt() != 0;
             } finally {
                 reply.recycle();
                 data.recycle();

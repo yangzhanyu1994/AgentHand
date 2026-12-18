@@ -182,6 +182,18 @@ public final class ShellPolicy {
     }
 
     /**
+     * 判断是否应尝试通过 Shell 助手自愈无障碍服务：
+     * - 服务已绑定时无需处理；
+     * - 系统开关仍开着（掉绑定僵尸态）始终尝试重绑；
+     * - 系统开关被关掉时，仅在用户主动开启「自动恢复无障碍」opt-in 开关后才自动写回开启。
+     */
+    public static boolean shouldAttemptAccessibilityHeal(
+            boolean serviceBound, boolean settingEnabled, boolean autoHealEnabled) {
+        if (serviceBound) return false;
+        return settingEnabled || autoHealEnabled;
+    }
+
+    /**
      * 判断包名是否为可拉起恢复的用户业务应用（排除系统框架、SystemUI 与自身）。
      */
     public static boolean isRecoverableAppPackage(String pkg, String selfPkg) {

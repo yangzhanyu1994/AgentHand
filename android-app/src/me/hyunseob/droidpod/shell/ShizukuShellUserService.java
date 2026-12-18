@@ -171,4 +171,9 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public byte[] captureDisplayJpeg(int displayId, int quality) {
         return delegate.captureDisplayJpeg(displayId, quality);
     }
+
+    @Override
+    public boolean enableAccessibilityService(String componentFlat) {
+        return delegate.enableAccessibilityService(componentFlat);
+    }
 }

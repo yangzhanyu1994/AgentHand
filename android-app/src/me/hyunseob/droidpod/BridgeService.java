@@ -51,7 +51,9 @@ public class BridgeService extends Service {
     private static final int ALERT_NOTIFICATION_ID = 2;
     private static final int SHELL_ALERT_NOTIFICATION_ID = 3;
     private static final int APPROVAL_NOTIFICATION_ID = 4;
+    private static final int ACC_ALERT_NOTIFICATION_ID = 5;
     private static volatile boolean shellAlertPosted = false;
+    private static volatile boolean accAlertPosted = false;
     static final int LOCAL_RPC_PORT = 18787;
     /** tsfunnel's loopback control API (connected clients, revoke, pause). */
     static final int LOCAL_CONTROL_PORT = 18788;
@@ -382,10 +384,18 @@ public class BridgeService extends Service {
         if (!running) return;
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            boolean needAccHeal = PhoneAccessibilityService.instance == null
-                    && ShellManager.isAccessibilitySettingEnabled(this);
+            boolean settingEnabled = ShellManager.isAccessibilitySettingEnabled(this);
+            boolean autoHeal = Prefs.autoHealAccessibilityEnabled(this);
+            boolean needAccHeal = ShellPolicy.shouldAttemptAccessibilityHeal(
+                    PhoneAccessibilityService.instance != null, settingEnabled, autoHeal);
             boolean vEnabled = Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(this);
 
+            if (!needAccHeal) {
+                if (accAlertPosted && nm != null) {
+                    nm.cancel(ACC_ALERT_NOTIFICATION_ID);
+                }
+                accAlertPosted = false;
+            }
             if (!vEnabled && !needAccHeal) {
                 if (shellAlertPosted && nm != null) {
                     nm.cancel(SHELL_ALERT_NOTIFICATION_ID);
@@ -395,7 +405,16 @@ public class BridgeService extends Service {
             }
             boolean ready = ShellManager.get().ensureReady(this, 1500L);
             if (ready && needAccHeal) {
-                ShellManager.get().tryHealAccessibility(this, 2500L);
+                PhoneAccessibilityService bound = ShellManager.get().tryHealAccessibility(this, 2500L, autoHeal);
+                if (bound != null) {
+                    if (accAlertPosted && nm != null) {
+                        nm.cancel(ACC_ALERT_NOTIFICATION_ID);
+                    }
+                    accAlertPosted = false;
+                }
+            } else if (!ready && needAccHeal && autoHeal && !accAlertPosted && nm != null) {
+                postAccessibilityAlert(nm);
+                accAlertPosted = true;
             }
             if (!vEnabled) {
                 return;
@@ -434,6 +453,28 @@ public class BridgeService extends Service {
         } catch (Throwable e) {
             Log.w(TAG, "checkShellHealth failed: " + e.getClass().getSimpleName());
         }
+    }
+
+    private void postAccessibilityAlert(NotificationManager nm) {
+        PendingIntent shizukuPi = launchShizukuPendingIntent(this);
+        PendingIntent openAppPi = launchMainIntent(this);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, ALERT_CHANNEL_ID)
+                : new Notification.Builder(this);
+        b.setContentTitle(getString(R.string.alert_acc_off_title))
+                .setContentText(getString(R.string.alert_acc_off_body))
+                .setStyle(new Notification.BigTextStyle().bigText(getString(R.string.alert_acc_off_body)))
+                .setSmallIcon(R.drawable.ic_stat_droidpod)
+                .setContentIntent(openAppPi)
+                .setAutoCancel(true);
+        if (shizukuPi != null) {
+            Notification.Action openShizuku = new Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_stat_droidpod),
+                    getString(R.string.settings_shell_shizuku_open),
+                    shizukuPi).build();
+            b.addAction(openShizuku);
+        }
+        nm.notify(ACC_ALERT_NOTIFICATION_ID, b.build());
     }
 
     private static PendingIntent launchShizukuPendingIntent(Context ctx) {

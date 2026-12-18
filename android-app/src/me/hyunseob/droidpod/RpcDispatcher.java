@@ -90,9 +90,11 @@ final class RpcDispatcher {
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
         if (showOverlay && ax == null) {
-            if (ShellManager.isAccessibilitySettingEnabled(ctx)) {
-                // 开关开着但无障碍服务掉线时，先原地通过 Shizuku/Shell 尝试重绑拉活，尽量让本次 RPC 无感续跑
-                ax = ShellManager.get().tryHealAccessibility(ctx, 1500L);
+            boolean settingEnabled = ShellManager.isAccessibilitySettingEnabled(ctx);
+            boolean autoHeal = Prefs.autoHealAccessibilityEnabled(ctx);
+            if (ShellPolicy.shouldAttemptAccessibilityHeal(false, settingEnabled, autoHeal)) {
+                // 开关开着掉绑定，或已授权自动恢复无障碍但被系统关闭时，先原地通过 Shizuku/Shell 尝试拉活
+                ax = ShellManager.get().tryHealAccessibility(ctx, 1500L, autoHeal);
             }
             if (ax == null) {
                 // 无障碍未开启或掉绑定时立即快速失败，绝不建虚拟屏或持锁阻塞
@@ -525,10 +527,11 @@ final class RpcDispatcher {
             boolean accessibilitySettingEnabled = ShellManager.isAccessibilitySettingEnabled(ctx);
             boolean shellReady = ShellManager.get().isReady();
             boolean vEnabled = Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(ctx);
+            boolean autoHeal = Prefs.autoHealAccessibilityEnabled(ctx);
             if (!shellReady && vEnabled) {
                 ShellManager.get().tryReconnectAsync(ctx);
-            } else if (!accessibilityEnabled && accessibilitySettingEnabled && shellReady) {
-                ShellManager.get().tryHealAccessibilityAsync(ctx);
+            } else if (!accessibilityEnabled && (accessibilitySettingEnabled || autoHeal) && shellReady) {
+                ShellManager.get().tryHealAccessibilityAsync(ctx, autoHeal);
             }
             boolean notifListenerEnabled = NotificationBridgeService.instance != null;
             boolean batteryOptIgnored = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());

@@ -458,6 +458,10 @@
     <string name="settings_vdisplay_enable_desc">需要 Shizuku、Root 或执行一次 ADB 启动命令（Android 11+）。</string>
     <string name="settings_fast_mode_title">极速执行模式</string>
     <string name="settings_fast_mode_desc">跳过光标等待并在虚拟屏任务期间自动压制系统过渡动画。</string>
+    <string name="settings_auto_heal_acc_title">自动恢复无障碍（需 Shizuku）</string>
+    <string name="settings_auto_heal_acc_desc">系统夜间自动关闭无障碍开关时，由后台看门狗通过 Shizuku 自动重新开启；手动关闭无障碍前请先关掉此开关。</string>
+    <string name="alert_acc_off_title">无障碍已关闭</string>
+    <string name="alert_acc_off_body">Shizuku 助手当前未连接，自动恢复未能重新开启 AgentHand 无障碍。请打开 AgentHand 或 Shizuku 恢复。</string>
     <string name="settings_shell_shizuku_connect">连接 / 授权 Shizuku</string>
     <string name="settings_shell_shizuku_open">打开 Shizuku</string>
     <string name="settings_shell_shizuku_connected">Shizuku 已连接</string>

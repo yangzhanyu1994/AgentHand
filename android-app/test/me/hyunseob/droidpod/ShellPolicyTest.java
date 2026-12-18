@@ -249,5 +249,15 @@ final class ShellPolicyTest {
                 "untrusted fallback display keeps main wake lock when locked");
         Check.that(!ShellPolicy.shouldWakeMainScreenForVirtualDisplay(false, true, false),
                 "unlocked interactive device does not hold main wake lock");
+
+        // 13. 无障碍自动恢复策略（未授权 opt-in 时绝不自动重开被关闭的开关）
+        Check.that(!ShellPolicy.shouldAttemptAccessibilityHeal(true, true, true),
+                "bound service never triggers heal");
+        Check.that(ShellPolicy.shouldAttemptAccessibilityHeal(false, true, false),
+                "unbound zombie toggle heals even without opt-in");
+        Check.that(!ShellPolicy.shouldAttemptAccessibilityHeal(false, false, false),
+                "disabled toggle does not auto-enable without opt-in");
+        Check.that(ShellPolicy.shouldAttemptAccessibilityHeal(false, false, true),
+                "disabled toggle auto-enables when opt-in is enabled");
     }
 }
