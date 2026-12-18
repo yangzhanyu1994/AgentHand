@@ -1038,10 +1038,24 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         }
         String added = ShellPolicy.addAccessibilityService(current, pkg + "/" + fullCls);
         boolean ok = writeSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
+        // 回读校验，兼容部分 ROM ContentResolver 返回 true 但未实际落盘的情况
+        String verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (!ok || !ShellPolicy.containsAccessibilityService(verify, pkg, fullCls)) {
+            exec("settings", "put", "secure", "--user", "current",
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
+            verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (!ShellPolicy.containsAccessibilityService(verify, pkg, fullCls)) {
+                exec("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, added);
+                verify = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            }
+            ok = ShellPolicy.containsAccessibilityService(verify, pkg, fullCls);
+        }
         if (ok) {
             writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+            SystemClock.sleep(150L);
+            writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
         }
-        Log.i(TAG, "enableAccessibilityService comp=" + comp + " ok=" + ok);
+        Log.i(TAG, "enableAccessibilityService comp=" + comp + " ok=" + ok + " verify=" + (verify != null));
         return ok;
     }
 
@@ -1053,7 +1067,10 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             }
         } catch (Throwable ignored) {
         }
-        String[] res = sh("settings", "get", "secure", key);
+        String[] res = sh("settings", "get", "secure", "--user", "current", key);
+        if (!"0".equals(res[0])) {
+            res = sh("settings", "get", "secure", key);
+        }
         if (!"0".equals(res[0])) return null;
         String v = res[1].trim();
         return "null".equals(v) ? "" : v;
@@ -1067,9 +1084,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         } catch (Throwable ignored) {
         }
         if (value == null || value.isEmpty()) {
-            return exec("settings", "delete", "secure", key) == 0;
+            return exec("settings", "delete", "secure", "--user", "current", key) == 0
+                    || exec("settings", "delete", "secure", key) == 0;
         }
-        return exec("settings", "put", "secure", key, value) == 0;
+        return exec("settings", "put", "secure", "--user", "current", key, value) == 0
+                || exec("settings", "put", "secure", key, value) == 0;
     }
 
     @Override

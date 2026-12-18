@@ -65,6 +65,7 @@ public final class ShellManager {
     private final Object bindLock = new Object();
     private final Object accessibilityHealLock = new Object();
     private volatile long lastAccessibilityHealUptimeMs;
+    private volatile String lastHealError = "";
 
     private volatile Context appContext;
     private volatile ShellBridge bridge;
@@ -466,9 +467,17 @@ public final class ShellManager {
      * - 开关开着但掉绑定（僵尸态）时摘除并写回重绑；
      * - 当 {@code allowEnable} 为 true 且开关被系统关闭时，安全追加回列表并开启。
      */
+    /** 返回最近一次无障碍自动恢复失败原因（成功或未触发时为空串）。 */
+    public String getLastAccessibilityHealError() {
+        return lastHealError;
+    }
+
     public PhoneAccessibilityService tryHealAccessibility(Context ctx, long maxWaitMs, boolean allowEnable) {
         PhoneAccessibilityService cur = PhoneAccessibilityService.instance;
-        if (cur != null) return cur;
+        if (cur != null) {
+            lastHealError = "";
+            return cur;
+        }
         if (ctx == null) return null;
         Context targetCtx = ctx.getApplicationContext();
         boolean settingEnabled = isAccessibilitySettingEnabled(targetCtx);
@@ -477,7 +486,10 @@ public final class ShellManager {
         boolean shouldHeal = false;
         synchronized (accessibilityHealLock) {
             cur = PhoneAccessibilityService.instance;
-            if (cur != null) return cur;
+            if (cur != null) {
+                lastHealError = "";
+                return cur;
+            }
             long now = SystemClock.uptimeMillis();
             if (now - lastAccessibilityHealUptimeMs >= ACCESSIBILITY_HEAL_COOLDOWN_MS) {
                 lastAccessibilityHealUptimeMs = now;
@@ -487,24 +499,54 @@ public final class ShellManager {
         if (!shouldHeal) {
             return PhoneAccessibilityService.waitForBound(Math.min(maxWaitMs, 400L));
         }
-        if (!ensureReady(targetCtx, 1000L)) return null;
+        if (!ensureReady(targetCtx, 1500L)) {
+            lastHealError = "shell_not_ready";
+            return null;
+        }
         ShellBridge b = bridge();
-        if (b == null) return null;
+        if (b == null) {
+            lastHealError = "bridge_null";
+            return null;
+        }
         try {
             String comp = accessibilityComponentFlat(targetCtx);
             boolean ok = settingEnabled
                     ? b.rebindAccessibilityService(comp)
                     : b.enableAccessibilityService(comp);
             Log.i(TAG, "tryHealAccessibility settingEnabled=" + settingEnabled + " allowEnable=" + allowEnable + " ok=" + ok);
-            if (!ok) return PhoneAccessibilityService.instance;
+            if (!ok) {
+                lastHealError = settingEnabled ? "rebind_returned_false" : "enable_returned_false";
+                if (!settingEnabled && allowEnable && activeMode == Mode.SHIZUKU) {
+                    // 兼容升级后 Shizuku 进程残留旧版 UserService：强解绑以便下轮重绑新版
+                    forceRebindShizukuUserService(targetCtx);
+                }
+                return PhoneAccessibilityService.instance;
+            }
         } catch (Throwable t) {
+            lastHealError = "rpc_error:" + t.getClass().getSimpleName();
             Log.w(TAG, "tryHealAccessibility RPC failed", t);
+            if (!settingEnabled && allowEnable && activeMode == Mode.SHIZUKU) {
+                forceRebindShizukuUserService(targetCtx);
+            }
             return PhoneAccessibilityService.instance;
         }
-        return PhoneAccessibilityService.waitForBound(maxWaitMs);
+        PhoneAccessibilityService bound = PhoneAccessibilityService.waitForBound(maxWaitMs);
+        lastHealError = bound != null ? "" : "service_bind_timeout";
+        return bound;
     }
 
-    /** 在后台线程非阻塞触发无障碍僵尸态自愈（供 status 等不能挂起等待的只读入口调用）。 */
+    private void forceRebindShizukuUserService(Context ctx) {
+        try {
+            shizuku.unbindUserService(ctx, true);
+        } catch (Throwable ignored) {
+        }
+        bridge = null;
+        activeMode = Mode.NONE;
+        shizukuBindRequested = false;
+        notifyChanged();
+    }
+
+    /** 在后台独立线程非阻塞触发无障碍自愈（避免与 bindShizuku 争抢单线程 bgExec 导致死锁）。 */
     public void tryHealAccessibilityAsync(Context ctx) {
         tryHealAccessibilityAsync(ctx, false);
     }
@@ -514,7 +556,9 @@ public final class ShellManager {
         Context targetCtx = ctx.getApplicationContext();
         boolean settingEnabled = isAccessibilitySettingEnabled(targetCtx);
         if (!ShellPolicy.shouldAttemptAccessibilityHeal(false, settingEnabled, allowEnable)) return;
-        bgExec.execute(() -> tryHealAccessibility(targetCtx, 2500L, allowEnable));
+        Thread t = new Thread(() -> tryHealAccessibility(targetCtx, 3000L, allowEnable), "droidpod-acc-heal");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void notifyChanged() {

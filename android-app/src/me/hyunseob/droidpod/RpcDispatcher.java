@@ -549,6 +549,11 @@ final class RpcDispatcher {
             out.put("mcp_url", st.mcpUrl);
             out.put("accessibility_enabled", accessibilityEnabled);
             out.put("accessibility_setting_enabled", accessibilitySettingEnabled);
+            out.put("accessibility_auto_heal", autoHeal);
+            if (!accessibilityEnabled) {
+                String healErr = ShellManager.get().getLastAccessibilityHealError();
+                if (!healErr.isEmpty()) out.put("accessibility_heal_error", healErr);
+            }
             out.put("notification_listener_enabled", notifListenerEnabled);
             out.put("battery_optimization_ignored", batteryOptIgnored);
             out.put("power_save_mode", st.powerSaveMode);

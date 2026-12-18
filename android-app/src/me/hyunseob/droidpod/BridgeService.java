@@ -405,15 +405,18 @@ public class BridgeService extends Service {
             }
             boolean ready = ShellManager.get().ensureReady(this, 1500L);
             if (ready && needAccHeal) {
-                PhoneAccessibilityService bound = ShellManager.get().tryHealAccessibility(this, 2500L, autoHeal);
+                PhoneAccessibilityService bound = ShellManager.get().tryHealAccessibility(this, 3000L, autoHeal);
                 if (bound != null) {
                     if (accAlertPosted && nm != null) {
                         nm.cancel(ACC_ALERT_NOTIFICATION_ID);
                     }
                     accAlertPosted = false;
+                } else if (autoHeal && nm != null) {
+                    postAccessibilityAlert(nm, ShellManager.get().getLastAccessibilityHealError());
+                    accAlertPosted = true;
                 }
-            } else if (!ready && needAccHeal && autoHeal && !accAlertPosted && nm != null) {
-                postAccessibilityAlert(nm);
+            } else if (!ready && needAccHeal && autoHeal && nm != null) {
+                postAccessibilityAlert(nm, ShellManager.get().getLastAccessibilityHealError());
                 accAlertPosted = true;
             }
             if (!vEnabled) {
@@ -455,17 +458,22 @@ public class BridgeService extends Service {
         }
     }
 
-    private void postAccessibilityAlert(NotificationManager nm) {
+    private void postAccessibilityAlert(NotificationManager nm, String reason) {
         PendingIntent shizukuPi = launchShizukuPendingIntent(this);
         PendingIntent openAppPi = launchMainIntent(this);
+        String body = getString(R.string.alert_acc_off_body);
+        if (reason != null && !reason.isEmpty()) {
+            body = body + " (" + reason + ")";
+        }
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, ALERT_CHANNEL_ID)
                 : new Notification.Builder(this);
         b.setContentTitle(getString(R.string.alert_acc_off_title))
-                .setContentText(getString(R.string.alert_acc_off_body))
-                .setStyle(new Notification.BigTextStyle().bigText(getString(R.string.alert_acc_off_body)))
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setSmallIcon(R.drawable.ic_stat_droidpod)
                 .setContentIntent(openAppPi)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true);
         if (shizukuPi != null) {
             Notification.Action openShizuku = new Notification.Action.Builder(
