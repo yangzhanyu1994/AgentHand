@@ -79,6 +79,8 @@ public interface ShellBridge extends IInterface {
 
     boolean rebindAccessibilityService(String componentFlat) throws RemoteException;
 
+    byte[] captureDisplayJpeg(int displayId, int quality) throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -111,6 +113,7 @@ public interface ShellBridge extends IInterface {
         static final int TX_WAKE_MAIN_SCREEN = FIRST_CALL_TRANSACTION + 21;
         static final int TX_IS_DISPLAY_TRUSTED = FIRST_CALL_TRANSACTION + 22;
         static final int TX_REBIND_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 23;
+        static final int TX_CAPTURE_DISPLAY_JPEG = FIRST_CALL_TRANSACTION + 24;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -354,6 +357,14 @@ public interface ShellBridge extends IInterface {
                     boolean res = rebindAccessibilityService(componentFlat);
                     reply.writeNoException();
                     reply.writeInt(res ? 1 : 0);
+                    return true;
+                }
+                case TX_CAPTURE_DISPLAY_JPEG: {
+                    int displayId = data.readInt();
+                    int quality = data.readInt();
+                    byte[] res = captureDisplayJpeg(displayId, quality);
+                    reply.writeNoException();
+                    reply.writeByteArray(res);
                     return true;
                 }
                 default:
@@ -776,6 +787,23 @@ public interface ShellBridge extends IInterface {
                 remote.transact(Stub.TX_REBIND_ACCESSIBILITY, data, reply, 0);
                 reply.readException();
                 return reply.readInt() != 0;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public byte[] captureDisplayJpeg(int displayId, int quality) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeInt(displayId);
+                data.writeInt(quality);
+                remote.transact(Stub.TX_CAPTURE_DISPLAY_JPEG, data, reply, 0);
+                reply.readException();
+                return reply.createByteArray();
             } finally {
                 reply.recycle();
                 data.recycle();

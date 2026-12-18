@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.net.Uri;
@@ -953,6 +955,38 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         }
     }
 
+    /**
+     * 通过 Shell screencap 抓取指定后台虚拟屏的 JPEG 字节数组，严格禁止对物理主屏抓图。
+     */
+    @Override
+    public byte[] captureDisplayJpeg(int displayId, int quality) {
+        if (displayId <= Display.DEFAULT_DISPLAY || !ownDisplay(displayId)) return null;
+        beforeUse(displayId);
+        byte[] png = shBytes(3L, 8 * 1024 * 1024, "screencap", "-d", String.valueOf(displayId), "-p");
+        if (png == null || png.length < 32) return null;
+        Bitmap bmp = null;
+        try {
+            bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
+            if (bmp == null) return null;
+            int q = Math.max(40, Math.min(quality, 90));
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            if (!bmp.compress(Bitmap.CompressFormat.JPEG, q, baos)) return null;
+            byte[] out = baos.toByteArray();
+            if (out.length > 512 * 1024 && q > 55) {
+                baos.reset();
+                if (bmp.compress(Bitmap.CompressFormat.JPEG, 55, baos)) {
+                    out = baos.toByteArray();
+                }
+            }
+            return out;
+        } catch (Throwable t) {
+            Log.w(TAG, "captureDisplayJpeg failed: " + t.getClass().getSimpleName());
+            return null;
+        } finally {
+            if (bmp != null) bmp.recycle();
+        }
+    }
+
     @Override
     public boolean rebindAccessibilityService(String componentFlat) {
         if (componentFlat == null || componentFlat.trim().isEmpty()) return false;
@@ -1195,6 +1229,47 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
 
     private int exec(String... cmd) {
         return Integer.parseInt(sh(cmd)[0]);
+    }
+
+    private byte[] shBytes(long timeoutSec, int maxBytes, String... cmd) {
+        java.lang.Process p;
+        try {
+            p = new ProcessBuilder(cmd).start();
+        } catch (Throwable t) {
+            return null;
+        }
+        try {
+            p.getOutputStream().close();
+        } catch (Throwable ignored) {
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        Thread reader = new Thread(() -> {
+            try (InputStream is = p.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) >= 0) {
+                    int rem = maxBytes - baos.size();
+                    if (rem <= 0) break;
+                    baos.write(buf, 0, Math.min(n, rem));
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            boolean done = p.waitFor(timeoutSec, TimeUnit.SECONDS);
+            if (!done) {
+                p.destroyForcibly();
+                reader.join(300);
+                return null;
+            }
+            reader.join(300);
+            return p.exitValue() == 0 ? baos.toByteArray() : null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
     }
 
     private String[] sh(String... cmd) {

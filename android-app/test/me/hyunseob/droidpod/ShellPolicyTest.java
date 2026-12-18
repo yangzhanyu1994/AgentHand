@@ -239,5 +239,15 @@ final class ShellPolicyTest {
         Check.eq(ShellPolicy.TS_ACTION_NONE,
                 ShellPolicy.decideTsReconnectAction(true, true, false, 150_000L, true, 30_000L),
                 "restart cooldown blocks thrashing restarts");
+
+        // 12. 锁屏期间主屏唤醒守卫（可信独立虚拟屏不反复点亮物理主屏）
+        Check.that(!ShellPolicy.shouldWakeMainScreenForVirtualDisplay(true, false, true),
+                "trusted virtual display never wakes physical main screen when locked");
+        Check.that(!ShellPolicy.shouldWakeMainScreenForVirtualDisplay(true, false, false),
+                "trusted virtual display never wakes physical main screen when screen off");
+        Check.that(ShellPolicy.shouldWakeMainScreenForVirtualDisplay(false, false, true),
+                "untrusted fallback display keeps main wake lock when locked");
+        Check.that(!ShellPolicy.shouldWakeMainScreenForVirtualDisplay(false, true, false),
+                "unlocked interactive device does not hold main wake lock");
     }
 }

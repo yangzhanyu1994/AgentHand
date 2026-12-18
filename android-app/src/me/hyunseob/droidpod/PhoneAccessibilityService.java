@@ -21,6 +21,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Region;
@@ -58,6 +59,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import me.hyunseob.droidpod.display.ChangeWait;
+import me.hyunseob.droidpod.display.FrameMath;
 import me.hyunseob.droidpod.display.PipOverlay;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
@@ -2479,29 +2481,118 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return outRef.get();
     }
 
+    private static boolean isBitmapBlank(Bitmap bmp) {
+        return bmp == null || FrameMath.isBlack(bmp.getWidth(), bmp.getHeight(), bmp::getPixel);
+    }
+
+    private static Bitmap normalizeVirtualBitmapSize(Bitmap bmp, int targetW, int targetH) {
+        if (bmp == null || targetW <= 0 || targetH <= 0) return bmp;
+        if (bmp.getWidth() == targetW && bmp.getHeight() == targetH) return bmp;
+        Bitmap scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true);
+        if (scaled != bmp) bmp.recycle();
+        return scaled;
+    }
+
+    private Bitmap captureVirtualByAccessibility(int displayId) {
+        if (Build.VERSION.SDK_INT < 30 || displayId <= Display.DEFAULT_DISPLAY) return null;
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Bitmap> ref = new AtomicReference<>();
+        try {
+            takeScreenshot(displayId, SHOT_EXECUTOR, new TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(ScreenshotResult screenshot) {
+                    HardwareBuffer hb = screenshot.getHardwareBuffer();
+                    Bitmap hw = null;
+                    try {
+                        hw = Bitmap.wrapHardwareBuffer(hb, screenshot.getColorSpace());
+                        if (hw != null) {
+                            ref.set(hw.copy(Bitmap.Config.ARGB_8888, false));
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (hw != null) hw.recycle();
+                        hb.close();
+                        latch.countDown();
+                    }
+                }
+
+                @Override
+                public void onFailure(int errorCode) {
+                    latch.countDown();
+                }
+            });
+            latch.await(2500, TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+        return ref.get();
+    }
+
     private JSONObject takeVirtualScreenshotBase64(JSONObject p) throws Exception {
         VirtualDisplayController vd = VirtualDisplayController.get();
+        int did = targetDisplayId();
         Bitmap soft = vd.latestFrameBitmap();
         if (soft == null) {
-            long end = now() + 1500L;
+            long end = now() + 1000L;
             while (soft == null && now() < end) {
                 sleep(30);
                 soft = vd.latestFrameBitmap();
+            }
+        }
+        String captureMethod = "image_reader";
+        int[] size = screenSize();
+        if (did > Display.DEFAULT_DISPLAY && (soft == null || isBitmapBlank(soft))) {
+            // 锁屏/熄屏下 ImageReader 可能暂无帧或全黑，依次尝试系统按 displayId 截图与 Shell screencap -d 兜底
+            Bitmap alt = normalizeVirtualBitmapSize(captureVirtualByAccessibility(did), size[0], size[1]);
+            if (alt != null && !isBitmapBlank(alt)) {
+                if (soft != null) soft.recycle();
+                soft = alt;
+                captureMethod = "accessibility_display";
+            } else {
+                if (soft == null) soft = alt;
+                else if (alt != null) alt.recycle();
+
+                ShellBridge b = ShellManager.get().bridge();
+                if (b != null) {
+                    try {
+                        byte[] jpg = b.captureDisplayJpeg(did, 80);
+                        if (jpg != null && jpg.length > 0) {
+                            Bitmap shellBmp = normalizeVirtualBitmapSize(
+                                    BitmapFactory.decodeByteArray(jpg, 0, jpg.length), size[0], size[1]);
+                            if (shellBmp != null && !isBitmapBlank(shellBmp)) {
+                                if (soft != null) soft.recycle();
+                                soft = shellBmp;
+                                captureMethod = "shell_screencap";
+                            } else if (soft == null) {
+                                soft = shellBmp;
+                                if (soft != null) captureMethod = "shell_screencap";
+                            } else if (shellBmp != null) {
+                                shellBmp.recycle();
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
         if (soft == null) {
             throw BridgeException.failed("screenshot_failed", "Virtual display has not produced a frame yet.");
         }
         try {
-            int[] size = screenSize();
+            soft = normalizeVirtualBitmapSize(soft, size[0], size[1]);
             Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
             int quality = p.optInt("quality", 75);
             shot.checkSize(soft.getWidth(), soft.getHeight());
             JSONObject out = shot.encode(soft, quality);
+            boolean blank = isBitmapBlank(soft);
             recheckScreen();
             guardPixels();
             lastScreenshot = shot;
-            lastScreenshotDisplayId = targetDisplayId();
+            lastScreenshotDisplayId = did;
+            out.put("capture_method", captureMethod);
+            if (blank) {
+                out.put("blank_frame", true);
+                out.put("hint", "Virtual display produced a blank/black frame (common while the device is locked or on a FLAG_SECURE screen). Use phone_get_tree to read UI text instead.");
+            }
             return out;
         } finally {
             soft.recycle();

@@ -171,6 +171,17 @@ public final class ShellPolicy {
     }
 
     /**
+     * 锁屏期间是否需要通过 SCREEN_DIM_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP 点亮物理主屏：
+     * 仅在非可信降级虚拟屏时启用兜底；可信独立显示组虚拟屏由 wakeUpWithDisplayId 单独唤醒，
+     * 不应反复点亮物理主屏造成闪屏与耗电。
+     */
+    public static boolean shouldWakeMainScreenForVirtualDisplay(
+            boolean displayTrusted, boolean interactive, boolean locked) {
+        if (displayTrusted) return false;
+        return !interactive || locked;
+    }
+
+    /**
      * 判断包名是否为可拉起恢复的用户业务应用（排除系统框架、SystemUI 与自身）。
      */
     public static boolean isRecoverableAppPackage(String pkg, String selfPkg) {

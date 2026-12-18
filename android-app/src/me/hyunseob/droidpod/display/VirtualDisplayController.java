@@ -362,7 +362,7 @@ public final class VirtualDisplayController {
 
                 KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
                 boolean locked = km != null && km.isKeyguardLocked();
-                if (!pm.isInteractive() || locked) {
+                if (ShellPolicy.shouldWakeMainScreenForVirtualDisplay(displayTrusted, pm.isInteractive(), locked)) {
                     if (screenDimWakeLock == null) {
                         screenDimWakeLock = pm.newWakeLock(
                                 PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,

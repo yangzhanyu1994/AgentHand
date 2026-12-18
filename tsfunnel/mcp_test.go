@@ -795,6 +795,23 @@ func TestScreenshotZoom(t *testing.T) {
 	}
 }
 
+func TestScreenshotBlankFrameMetadataForwarded(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		return map[string]any{
+			"base64": "QUJD", "screenshot_id": "s-blank", "image_width": 540, "image_height": 1200,
+			"screen_width": 1080, "screen_height": 2400,
+			"capture_method": "shell_screencap", "blank_frame": true,
+			"hint": "Use phone_get_tree to read UI text instead.",
+		}
+	})
+	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call", "params": map[string]any{"name": "phone_screenshot", "arguments": map[string]any{}}})
+	content := resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta := decode(t, content[1]["text"].(string))
+	if meta["capture_method"] != "shell_screencap" || meta["blank_frame"] != true || meta["hint"] == nil {
+		t.Errorf("blank_frame metadata should be forwarded to MCP client: %v", meta)
+	}
+}
+
 func TestUnknownOutcomeHintPreservesReplyLookup(t *testing.T) {
 	for _, code := range []string{"in_flight", "paused", "ime_text_unavailable"} {
 		result := map[string]any{"outcome": outcomeUnknown}
