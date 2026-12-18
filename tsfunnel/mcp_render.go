@@ -36,6 +36,7 @@ var errorHints = map[string]string{
 	"app_not_found":                  "Use phone_list_apps to find the package.",
 	"deep_link_not_allowed":          "Pass allow_deep_link:true if opening an app link is intended.",
 	"accessibility_disabled":         "Ask the user to enable AgentHand under Settings > Accessibility.",
+	"accessibility_not_bound":        "The accessibility toggle is ON, but Android unbound the service. Ask the user to toggle AgentHand OFF and back ON under Settings > Accessibility.",
 	"notification_listener_disabled": "Ask the user to enable notification access for AgentHand.",
 	"bridge_unreachable":             "Nothing was sent. The phone app is restarting; retry in a few seconds.",
 	"insufficient_scope":             "Nothing was sent. This connection can only read. To control the phone, the user has to remove the AgentHand server from this client, add it again and approve it with the phone:control scope.",

@@ -221,5 +221,12 @@ final class RulesTest {
         Check.eq("tailscale_key_expiring_soon", codes(got), "a key about to expire");
         Check.eq("Tailscale node key expires in 3 day(s). Disable key expiry for this device in the Tailscale admin console.",
                 got.get(0).userAction, "with the days left");
+
+        List<StatusIssues.Issue> unbound = StatusIssues.collect(ok, false, true, true, true, true, NOW);
+        Check.eq("accessibility_not_bound", codes(unbound),
+                "enabled setting with unbound service reports accessibility_not_bound");
+        List<StatusIssues.Issue> disabled = StatusIssues.collect(ok, false, false, true, true, true, NOW);
+        Check.eq("accessibility_disabled", codes(disabled),
+                "disabled setting still reports accessibility_disabled");
     }
 }

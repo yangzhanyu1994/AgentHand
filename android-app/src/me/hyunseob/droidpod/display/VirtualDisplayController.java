@@ -105,6 +105,8 @@ public final class VirtualDisplayController {
     private int[] latestLuma;
     private long lastProcessedAt;
     private boolean framePending;
+    private int consecutiveStuckInputs;
+    private long lastNonBlackFrameUptimeMs;
 
     private volatile boolean interactiveQuality;
     private volatile boolean manualTakeover;
@@ -172,7 +174,13 @@ public final class VirtualDisplayController {
     }
 
     public void setActivePackage(String pkg) {
-        this.activePackage = pkg == null ? "" : pkg;
+        String next = pkg == null ? "" : pkg;
+        synchronized (this) {
+            if (!next.isEmpty() && !next.equals(this.activePackage)) {
+                consecutiveStuckInputs = 0;
+            }
+        }
+        this.activePackage = next;
     }
 
     public String getActiveStepText() {
@@ -649,10 +657,12 @@ public final class VirtualDisplayController {
             lastProcessedAt = 0L;
             hasFrame = false;
             hasNonBlackFrame = false;
+            lastNonBlackFrameUptimeMs = 0L;
             latestLuma = null;
             oldFrame = fullFrame;
             fullFrame = null;
         }
+        resetStuckCounter();
         if (h != null) {
             h.removeCallbacksAndMessages(null);
             h.post(() -> {
@@ -742,6 +752,7 @@ public final class VirtualDisplayController {
                     blackFrame = FrameMath.isBlack(pRef.getWidth(), pRef.getHeight(), pRef::getPixel);
                     if (!blackFrame) {
                         hasNonBlackFrame = true;
+                        lastNonBlackFrameUptimeMs = SystemClock.uptimeMillis();
                     }
                 }
             }
@@ -788,6 +799,39 @@ public final class VirtualDisplayController {
         synchronized (frameLock) {
             return frameTimestampNanos;
         }
+    }
+
+    /** 记录一次有效操控后画面/树是否发生变化；有变化则清零连续停滞计数。 */
+    public synchronized void recordInputOutcome(boolean changed) {
+        if (changed) {
+            consecutiveStuckInputs = 0;
+        } else {
+            consecutiveStuckInputs++;
+        }
+    }
+
+    public synchronized void resetStuckCounter() {
+        consecutiveStuckInputs = 0;
+    }
+
+    public synchronized int getConsecutiveStuckInputs() {
+        return consecutiveStuckInputs;
+    }
+
+    /** 返回最近一次收到非黑可见帧至今经过的毫秒数，尚未出非黑帧返回 Long.MAX_VALUE。 */
+    public long lastFrameAgeMs() {
+        synchronized (frameLock) {
+            if (!hasNonBlackFrame || lastNonBlackFrameUptimeMs <= 0L) {
+                return Long.MAX_VALUE;
+            }
+            return Math.max(0L, SystemClock.uptimeMillis() - lastNonBlackFrameUptimeMs);
+        }
+    }
+
+    /** 判断虚拟屏当前是否处于可疑冻结状态（仅由操控卡死触发，不误伤静态页）。 */
+    public boolean isPossiblyFrozen() {
+        return ShellPolicy.isVirtualDisplayFrozen(
+                getConsecutiveStuckInputs(), lastFrameAgeMs(), hasVisibleFrame());
     }
 
     private int[] logicalSizeFor(int rotation) {

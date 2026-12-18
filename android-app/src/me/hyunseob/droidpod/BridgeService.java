@@ -317,6 +317,10 @@ public class BridgeService extends Service {
                     nm.cancel(SHELL_ALERT_NOTIFICATION_ID);
                 }
                 shellAlertPosted = false;
+                if (PhoneAccessibilityService.instance == null
+                        && ShellManager.isAccessibilitySettingEnabled(this)) {
+                    ShellManager.get().tryHealAccessibility(this, 2000L);
+                }
                 return;
             }
             boolean setupDone = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE)

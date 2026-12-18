@@ -91,6 +91,82 @@ public final class ShellPolicy {
         return hasVisibilityField ? isVisible : (index == 0);
     }
 
+    // 虚拟屏冻结检测阈值：连续 3 次操控画面与无障碍树均零变化，或长久停滞
+    public static final int VIRTUAL_DISPLAY_STUCK_INPUT_THRESHOLD = 3;
+    public static final long VIRTUAL_DISPLAY_STALE_FRAME_MS = 15_000L;
+
+    /**
+     * 判断虚拟屏是否进入渲染假死/冻结状态：
+     * 仅在发生有效操控无响应时触发，避免误伤静态阅读页面。
+     */
+    public static boolean isVirtualDisplayFrozen(int consecutiveStuckInputs, long lastFrameAgeMs, boolean hasVisibleFrame) {
+        if (consecutiveStuckInputs >= VIRTUAL_DISPLAY_STUCK_INPUT_THRESHOLD) return true;
+        if (!hasVisibleFrame && consecutiveStuckInputs >= 1) return true;
+        return consecutiveStuckInputs >= 2 && lastFrameAgeMs >= VIRTUAL_DISPLAY_STALE_FRAME_MS;
+    }
+
+    /**
+     * 判断系统 enabled_accessibility_services 字符串（冒号分隔）中是否包含指定无障碍服务，
+     * 兼容 "pkg/pkg.Cls" 与 "pkg/.Cls" 两种常见格式。
+     */
+    public static boolean containsAccessibilityService(String enabledList, String pkg, String fullClassName) {
+        if (enabledList == null || enabledList.trim().isEmpty() || pkg == null || fullClassName == null) {
+            return false;
+        }
+        for (String item : enabledList.split(":")) {
+            if (matchesAccessibilityComponent(item.trim(), pkg, fullClassName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 从冒号分隔的无障碍服务列表中安全摘除指定服务，严格保留其他第三方服务顺序。
+     */
+    public static String removeAccessibilityService(String enabledList, String pkg, String fullClassName) {
+        if (enabledList == null || enabledList.trim().isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String raw : enabledList.split(":")) {
+            String item = raw.trim();
+            if (item.isEmpty() || matchesAccessibilityComponent(item, pkg, fullClassName)) continue;
+            if (sb.length() > 0) sb.append(':');
+            sb.append(item);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 将指定无障碍服务组件（pkg/pkg.Cls 或 pkg/.Cls）追加到冒号分隔列表，已存在则去重。
+     */
+    public static String addAccessibilityService(String enabledList, String componentFlat) {
+        if (componentFlat == null || componentFlat.trim().isEmpty()) {
+            return enabledList == null ? "" : enabledList.trim();
+        }
+        String comp = componentFlat.trim();
+        String pkg = "";
+        String fullClass = "";
+        int slash = comp.indexOf('/');
+        if (slash > 0 && slash < comp.length() - 1) {
+            pkg = comp.substring(0, slash);
+            String cls = comp.substring(slash + 1);
+            fullClass = cls.startsWith(".") ? pkg + cls : cls;
+        }
+        String base = (!pkg.isEmpty() && !fullClass.isEmpty())
+                ? removeAccessibilityService(enabledList, pkg, fullClass)
+                : (enabledList == null ? "" : enabledList.trim());
+        return base.isEmpty() ? comp : (base + ":" + comp);
+    }
+
+    private static boolean matchesAccessibilityComponent(String item, String pkg, String fullClassName) {
+        int slash = item.indexOf('/');
+        if (slash <= 0 || slash >= item.length() - 1) return false;
+        if (!pkg.equals(item.substring(0, slash))) return false;
+        String cls = item.substring(slash + 1);
+        if (cls.startsWith(".")) cls = pkg + cls;
+        return fullClassName.equals(cls);
+    }
+
     /** 读写系统全局设置的端口抽象。 */
     public interface GlobalSettingPort {
         String read(String key);

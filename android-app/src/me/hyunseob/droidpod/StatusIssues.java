@@ -30,10 +30,28 @@ final class StatusIssues {
             boolean batteryOptIgnored,
             boolean postNotifsGranted,
             long nowSeconds) {
+        return collect(st, accessibilityEnabled, false, notifListenerEnabled,
+                batteryOptIgnored, postNotifsGranted, nowSeconds);
+    }
+
+    /** 区分无障碍开关未开（accessibility_disabled）与开关开着但服务未绑定（accessibility_not_bound）。 */
+    static List<Issue> collect(
+            BridgeState st,
+            boolean accessibilityEnabled,
+            boolean accessibilitySettingEnabled,
+            boolean notifListenerEnabled,
+            boolean batteryOptIgnored,
+            boolean postNotifsGranted,
+            long nowSeconds) {
         List<Issue> issues = new ArrayList<>();
         if (!accessibilityEnabled) {
-            issues.add(new Issue("accessibility_disabled",
-                    "Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."));
+            if (accessibilitySettingEnabled) {
+                issues.add(new Issue("accessibility_not_bound",
+                        "AgentHand accessibility toggle is ON, but Android did not bind the service. Toggle AgentHand OFF and back ON under Settings > Accessibility."));
+            } else {
+                issues.add(new Issue("accessibility_disabled",
+                        "Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."));
+            }
         }
         if (!notifListenerEnabled) {
             issues.add(new Issue("notification_listener_disabled",

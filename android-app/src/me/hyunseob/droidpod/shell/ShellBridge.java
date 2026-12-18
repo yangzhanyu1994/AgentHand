@@ -77,6 +77,8 @@ public interface ShellBridge extends IInterface {
 
     boolean isDisplayTrusted(int displayId) throws RemoteException;
 
+    boolean rebindAccessibilityService(String componentFlat) throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -108,6 +110,7 @@ public interface ShellBridge extends IInterface {
         static final int TX_RELEASE_ALL = FIRST_CALL_TRANSACTION + 20;
         static final int TX_WAKE_MAIN_SCREEN = FIRST_CALL_TRANSACTION + 21;
         static final int TX_IS_DISPLAY_TRUSTED = FIRST_CALL_TRANSACTION + 22;
+        static final int TX_REBIND_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 23;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -160,7 +163,7 @@ public interface ShellBridge extends IInterface {
                 onDestroyRequested();
                 return true;
             }
-            if (code < TX_PING || code > TX_IS_DISPLAY_TRUSTED) {
+            if (code < TX_PING || code > TX_REBIND_ACCESSIBILITY) {
                 return super.onTransact(code, data, reply, flags);
             }
             data.enforceInterface(DESCRIPTOR);
@@ -342,6 +345,13 @@ public interface ShellBridge extends IInterface {
                 case TX_IS_DISPLAY_TRUSTED: {
                     int displayId = data.readInt();
                     boolean res = isDisplayTrusted(displayId);
+                    reply.writeNoException();
+                    reply.writeInt(res ? 1 : 0);
+                    return true;
+                }
+                case TX_REBIND_ACCESSIBILITY: {
+                    String componentFlat = data.readString();
+                    boolean res = rebindAccessibilityService(componentFlat);
                     reply.writeNoException();
                     reply.writeInt(res ? 1 : 0);
                     return true;
@@ -748,6 +758,22 @@ public interface ShellBridge extends IInterface {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeInt(displayId);
                 remote.transact(Stub.TX_IS_DISPLAY_TRUSTED, data, reply, 0);
+                reply.readException();
+                return reply.readInt() != 0;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public boolean rebindAccessibilityService(String componentFlat) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(componentFlat);
+                remote.transact(Stub.TX_REBIND_ACCESSIBILITY, data, reply, 0);
                 reply.readException();
                 return reply.readInt() != 0;
             } finally {

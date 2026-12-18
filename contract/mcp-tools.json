@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+        "description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), queue (active operation and waiting high/normal tasks), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
         "inputSchema": {
           "properties": {},
           "type": "object"
@@ -174,6 +174,14 @@
               "description": "node_id from the latest tree.",
               "type": "integer"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "res_id": {
               "description": "Resource id, short (\"send\") or full (\"pkg:id/send\").",
               "type": "string"
@@ -197,6 +205,12 @@
             "text_regex": {
               "description": "Java regular expression searched in the text or description.",
               "type": "string"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             },
             "within": {
               "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
@@ -235,6 +249,14 @@
             "node_id": {
               "description": "Input field from the latest tree. Default: the focused field.",
               "type": "integer"
+            },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
             },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
@@ -281,6 +303,12 @@
             "text": {
               "description": "Text to enter. Required for direct IME input. Optional for submit on an editable node.",
               "type": "string"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "type": "object"
@@ -329,6 +357,14 @@
               "description": "Scrollable node from the latest tree. Default: the largest one.",
               "type": "integer"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
@@ -340,6 +376,12 @@
             "until_text": {
               "description": "Stop as soon as this text (or description) is visible.",
               "type": "string"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             },
             "x1": {
               "description": "Coordinate swipe start x; use with y1, x2, y2 instead of direction.",
@@ -436,9 +478,23 @@
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -471,9 +527,23 @@
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -495,12 +565,26 @@
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
             },
             "url": {
               "type": "string"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -592,6 +676,14 @@
               "description": "Default 10, 0-30.",
               "type": "integer"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "return_tree": {
               "description": "Default false. true attaches the final screen.",
               "type": "boolean"
@@ -603,6 +695,12 @@
             "stop_regex": {
               "description": "Stop after the screen where a row matches this Java regular expression.",
               "type": "string"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             },
             "within": {
               "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
@@ -632,8 +730,22 @@
               "description": "Script body (max 32 KiB). Top-level return is allowed.",
               "type": "string"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "timeout_ms": {
               "description": "Default 30000, max 60000.",
+              "type": "integer"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -658,8 +770,22 @@
             "name": {
               "type": "string"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "timeout_ms": {
               "description": "Default 30000, max 60000.",
+              "type": "integer"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -717,6 +843,14 @@
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
             "return_tree": {
               "description": "Default true: attach the settled screen from the final step.",
               "type": "boolean"
@@ -742,6 +876,12 @@
             "stop_on_error": {
               "description": "Default true: stop immediately on the first failed step. Set false to continue past non-fatal errors (e.g. optional popup dismissals).",
               "type": "boolean"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [

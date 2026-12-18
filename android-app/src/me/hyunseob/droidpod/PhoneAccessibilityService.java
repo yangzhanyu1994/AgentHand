@@ -67,8 +67,29 @@ import org.json.JSONObject;
 
 public class PhoneAccessibilityService extends AccessibilityService {
     public static volatile PhoneAccessibilityService instance;
+    private static final Object BIND_LOCK = new Object();
     /** Package of the last window-state event. Only a fallback; see {@link #foregroundPackage}. */
     public static volatile String lastPackage = "";
+
+    /** 等待系统重新绑定无障碍服务就绪（可被 onServiceConnected 立即唤醒）。 */
+    public static PhoneAccessibilityService waitForBound(long maxWaitMs) {
+        PhoneAccessibilityService cur = instance;
+        if (cur != null || maxWaitMs <= 0L) return cur;
+        long deadline = SystemClock.uptimeMillis() + maxWaitMs;
+        synchronized (BIND_LOCK) {
+            while (instance == null) {
+                long remain = deadline - SystemClock.uptimeMillis();
+                if (remain <= 0L) break;
+                try {
+                    BIND_LOCK.wait(remain);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return instance;
+        }
+    }
 
     private static final int SETTLE_QUIET_MS = 280;
     private static final int SETTLE_MAX_MS = 1400;
@@ -118,6 +139,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        synchronized (BIND_LOCK) {
+            BIND_LOCK.notifyAll();
+        }
         overlay = new AgentOverlay(this);
         PipOverlay.Labels labels = new PipOverlay.Labels();
         labels.pillText = getString(R.string.pip_pill_label);

@@ -173,6 +173,10 @@ func (a *App) approvalDecided(approvalID string, req approvalRequest, statuses .
 }
 
 func (a *App) toolScript(ctx context.Context, id any, args map[string]any, caller rpcCaller, hasCaller, control bool) map[string]any {
+	args, prio, waitMs, hasWait, qErr := extractQueueOptions(args)
+	if qErr != "" {
+		return scriptArgError(id, qErr)
+	}
 	code, _ := args["code"].(string)
 	if err := validateScriptCode(code); err != nil {
 		return scriptArgError(id, err.Error())
@@ -200,7 +204,7 @@ func (a *App) toolScript(ctx context.Context, id any, args map[string]any, calle
 	}
 	// The one-time approval is used only once the screen is ours: a busy
 	// answer leaves it for the retry.
-	return a.execScript(ctx, id, "", code, sargs, scriptTimeout(args), caller, hasCaller, control, func() map[string]any {
+	return a.execScript(ctx, id, "", code, sargs, scriptTimeout(args), caller, hasCaller, control, prio, waitMs, hasWait, func() map[string]any {
 		if needApproval && !a.consumeApproval(approvalID, req) {
 			return blocked()
 		}
@@ -209,6 +213,10 @@ func (a *App) toolScript(ctx context.Context, id any, args map[string]any, calle
 }
 
 func (a *App) toolRunScript(ctx context.Context, id any, args map[string]any, caller rpcCaller, hasCaller, control bool) map[string]any {
+	args, prio, waitMs, hasWait, qErr := extractQueueOptions(args)
+	if qErr != "" {
+		return scriptArgError(id, qErr)
+	}
 	name := optString(args, "name")
 	if err := validateScriptName(name); err != nil {
 		return scriptArgError(id, err.Error())
@@ -243,7 +251,7 @@ func (a *App) toolRunScript(ctx context.Context, id any, args map[string]any, ca
 	if code != "" && !(hasCaller && a.approvalUsable(approvalID, req)) {
 		return a.blockedScript(id, code, msg, required, req, approvalID)
 	}
-	return a.execScript(ctx, id, name, saved.Code, sargs, scriptTimeout(args), caller, hasCaller, control, func() map[string]any {
+	return a.execScript(ctx, id, name, saved.Code, sargs, scriptTimeout(args), caller, hasCaller, control, prio, waitMs, hasWait, func() map[string]any {
 		// Only once the screen is ours: a busy answer neither uses the
 		// one-time approval nor counts as a run.
 		if code != "" && !a.consumeApproval(approvalID, req) {
@@ -258,7 +266,7 @@ func (a *App) toolRunScript(ctx context.Context, id any, args map[string]any, ca
 // no other client's input lands between two of its steps. admit runs once
 // the lease is held and may still refuse (it is where a one-time approval is
 // used). Revoke All, or Revoke on the caller, stops the run where it stands.
-func (a *App) execScript(ctx context.Context, id any, name, code string, sargs map[string]any, timeout time.Duration, caller rpcCaller, hasCaller, control bool, admit func() map[string]any) map[string]any {
+func (a *App) execScript(ctx context.Context, id any, name, code string, sargs map[string]any, timeout time.Duration, caller rpcCaller, hasCaller, control bool, prio int, waitMs int64, hasWait bool, admit func() map[string]any) map[string]any {
 	ctx, untrack := a.trackRun(ctx, caller.ClientID)
 	defer untrack()
 	if a.callerRevoked(caller) {
@@ -272,19 +280,17 @@ func (a *App) execScript(ctx context.Context, id any, name, code string, sargs m
 	if name != "" {
 		tool = "phone_run_script"
 	}
-	var leaseTTLMs int64
-	if a.lease != nil && hasCaller {
-		use := screenRead
-		if control {
-			use = screenControl
-		}
-		release, ttl, conflict := a.lease.acquire(caller, tool, use)
-		if conflict != nil {
-			return leaseBusyResult(id, true, conflict)
-		}
-		leaseTTLMs = ttl.Milliseconds()
-		defer release()
+	use := screenRead
+	if control {
+		use = screenControl
 	}
+	release, leaseTTLMs, errResp := a.acquireScreenAndQueue(
+		ctx, id, caller, hasCaller, tool, use, true, prio, waitMs, hasWait,
+	)
+	if errResp != nil {
+		return errResp
+	}
+	defer release()
 	if admit != nil {
 		if refused := admit(); refused != nil {
 			return refused

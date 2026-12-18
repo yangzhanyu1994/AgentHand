@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "1.0.12"
+const serverVersion = "1.1.0"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -205,13 +205,20 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			return a.handleScriptTool(ctx, id, name, args, caller, hasCaller)
 		}
 		var leaseTTLMs int64
-		if a.lease != nil && hasCaller && spec.screen != screenNone {
-			release, ttl, conflict := a.lease.acquire(caller, name, spec.screen)
-			if conflict != nil {
-				log.Printf("[MCP] tools/call %s rejected: busy (client=%s, owner=%s)", name, caller.ClientID, conflict.OwnerID)
-				return leaseBusyResult(id, spec.mutating, conflict)
+		if spec.screen != screenNone {
+			cleanArgs, prio, waitMs, hasWait, errMsg := extractQueueOptions(args)
+			if errMsg != "" {
+				return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", errMsg})
 			}
-			leaseTTLMs = ttl.Milliseconds()
+			args = cleanArgs
+			release, ttl, errResp := a.acquireScreenAndQueue(
+				ctx, id, caller, hasCaller, name, spec.screen, spec.mutating, prio, waitMs, hasWait,
+			)
+			if errResp != nil {
+				log.Printf("[MCP] tools/call %s rejected: busy/queue (client=%s)", name, caller.ClientID)
+				return errResp
+			}
+			leaseTTLMs = ttl
 			defer release()
 		}
 		if name == "phone_click" && args["return_screenshot"] != nil {
@@ -231,6 +238,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				if snap := a.lease.snapshot(caller.ClientID); snap != nil {
 					res = injectScreenLease(res, snap)
 				}
+			}
+			if a.queue != nil {
+				res = injectField(res, "queue", a.queue.snapshot())
 			}
 			res = injectField(res, "scripts", a.scriptsStatus())
 		}

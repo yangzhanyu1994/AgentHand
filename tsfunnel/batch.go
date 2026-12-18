@@ -41,6 +41,10 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 	if args == nil {
 		args = map[string]any{}
 	}
+	args, prio, waitMs, hasWait, qErr := extractQueueOptions(args)
+	if qErr != "" {
+		return batchToolError(id, outcomeNotSent, "invalid_args", qErr)
+	}
 	stepsRaw, ok := args["steps"].([]any)
 	if !ok || len(stepsRaw) == 0 {
 		return batchToolError(id, outcomeNotSent, "invalid_args", "steps must be a non-empty array")
@@ -133,16 +137,18 @@ func (a *App) handleBatchTool(ctx context.Context, id any, args map[string]any, 
 	defer untrack()
 
 	var leaseTTLMs int64
-	if a.lease != nil && hasCaller && hasActionStep {
+	if hasActionStep {
 		use := screenRead
 		if needControl {
 			use = screenControl
 		}
-		release, ttl, conflict := a.lease.acquire(caller, "phone_batch", use)
-		if conflict != nil {
-			return leaseBusyResult(id, needControl, conflict)
+		release, ttl, errResp := a.acquireScreenAndQueue(
+			ctx, id, caller, hasCaller, "phone_batch", use, needControl, prio, waitMs, hasWait,
+		)
+		if errResp != nil {
+			return errResp
 		}
-		leaseTTLMs = ttl.Milliseconds()
+		leaseTTLMs = ttl
 		defer release()
 	}
 

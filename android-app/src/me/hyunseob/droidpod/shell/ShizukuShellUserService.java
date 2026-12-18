@@ -161,4 +161,9 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public boolean isDisplayTrusted(int displayId) {
         return delegate.isDisplayTrusted(displayId);
     }
+
+    @Override
+    public boolean rebindAccessibilityService(String componentFlat) {
+        return delegate.rebindAccessibilityService(componentFlat);
+    }
 }

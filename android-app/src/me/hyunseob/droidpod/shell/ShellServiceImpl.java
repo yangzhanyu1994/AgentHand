@@ -940,6 +940,60 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     }
 
     @Override
+    public boolean rebindAccessibilityService(String componentFlat) {
+        if (componentFlat == null || componentFlat.trim().isEmpty()) return false;
+        String comp = componentFlat.trim();
+        int slash = comp.indexOf('/');
+        if (slash <= 0 || slash >= comp.length() - 1) return false;
+        String pkg = comp.substring(0, slash);
+        String rawCls = comp.substring(slash + 1);
+        String fullCls = rawCls.startsWith(".") ? pkg + rawCls : rawCls;
+        if (!isValidPackage(pkg) || !isValidPackage(fullCls)) return false;
+
+        String current = readSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (!ShellPolicy.containsAccessibilityService(current, pkg, fullCls)) {
+            return false;
+        }
+        String without = ShellPolicy.removeAccessibilityService(current, pkg, fullCls);
+        String restored = ShellPolicy.addAccessibilityService(without, pkg + "/" + fullCls);
+        if (!writeSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without)) {
+            return false;
+        }
+        SystemClock.sleep(300L);
+        boolean ok = writeSecureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, restored);
+        writeSecureSetting(Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+        Log.i(TAG, "rebindAccessibilityService comp=" + comp + " ok=" + ok);
+        return ok;
+    }
+
+    private String readSecureSetting(String key) {
+        try {
+            if (context != null) {
+                String v = Settings.Secure.getString(context.getContentResolver(), key);
+                if (v != null) return v;
+            }
+        } catch (Throwable ignored) {
+        }
+        String[] res = sh("settings", "get", "secure", key);
+        if (!"0".equals(res[0])) return null;
+        String v = res[1].trim();
+        return "null".equals(v) ? "" : v;
+    }
+
+    private boolean writeSecureSetting(String key, String value) {
+        try {
+            if (context != null && Settings.Secure.putString(context.getContentResolver(), key, value)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (value == null || value.isEmpty()) {
+            return exec("settings", "delete", "secure", key) == 0;
+        }
+        return exec("settings", "put", "secure", key, value) == 0;
+    }
+
+    @Override
     public boolean wakeMainScreen() {
         if (isMainScreenOn()) return true;
         ensurePowerMethods();

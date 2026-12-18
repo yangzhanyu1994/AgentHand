@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import me.hyunseob.droidpod.display.FrameMath;
 import me.hyunseob.droidpod.display.PipPhysics;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
@@ -86,6 +87,10 @@ final class RpcDispatcher {
         boolean mutating = MUTATING.contains(action);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
+        if (showOverlay && ax == null && ShellManager.isAccessibilitySettingEnabled(ctx)) {
+            // 开关开着但无障碍服务掉线时，先原地通过 Shizuku/Shell 尝试重绑拉活，尽量让本次 RPC 无感续跑
+            ax = ShellManager.get().tryHealAccessibility(ctx, 1500L);
+        }
         // A read can carry the previous control's full TTL. Never renew from the read path.
         ControlScreenHold hold = ax == null || !mutating || leaseTtlMs <= 0
                 || ("global_action".equals(action) && "wake".equalsIgnoreCase(p.optString("action")))
@@ -101,16 +106,18 @@ final class RpcDispatcher {
         if (!mutating) {
             boolean usingVirtual = prepareVirtualForAction(action, false, ax, callerName, p);
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
+            VirtualDisplayController vd = VirtualDisplayController.get();
             JSONObject result;
             try {
-                result = dispatchInner(action, p, deadline);
+                result = executeWithVirtualFreezeRecovery(
+                        action, p, deadline, false, usingVirtual, vd, ax, callerName);
             } catch (BridgeException e) {
                 result = failure(e, p, false);
             } catch (Throwable t) {
                 Log.e(TAG, "RPC " + action + " failed", t);
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
             } finally {
-                if (usingVirtual) VirtualDisplayController.get().endAction();
+                if (usingVirtual) vd.endAction();
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
             return result;
@@ -136,12 +143,16 @@ final class RpcDispatcher {
                 // Node ids from before this input are no longer added to by a find.
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
-                wasVirtualActive = VirtualDisplayController.get().isActive();
+                VirtualDisplayController vd = VirtualDisplayController.get();
+                wasVirtualActive = vd.isActive();
                 usingVirtual = prepareVirtualForAction(action, true, ax, callerName, p);
                 overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                 if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
+                int[] beforeLuma = usingVirtual ? vd.latestLumaGrid() : null;
+                long beforeFrameTs = usingVirtual ? vd.lastFrameNanos() : 0L;
                 try {
-                    result = dispatchInner(action, p, deadline);
+                    result = executeWithVirtualFreezeRecovery(
+                            action, p, deadline, true, usingVirtual, vd, ax, callerName);
                 } catch (BridgeException e) {
                     result = failure(e, p, true);
                 } catch (Throwable t) {
@@ -153,22 +164,38 @@ final class RpcDispatcher {
                 if (usingVirtual && allowFinish && p.optBoolean("finish", false)
                         && result != null && BridgeException.SENT.equals(result.optString("outcome"))
                         && !result.has("error_code")
-                        && VirtualDisplayController.get().isActive()) {
+                        && vd.isActive()) {
                     finishNow = true;
                     try {
                         result.put("virtual_display_closed", true);
                     } catch (Throwable ignored) {
                     }
-                    VirtualDisplayController.get().finishAndRelease();
-                } else if (usingVirtual
+                    vd.finishAndRelease();
+                } else if (usingVirtual && result != null && !result.optBoolean("virtual_display_rebuilt", false)
+                        && isFreezeTrackedInput(action)
+                        && BridgeException.SENT.equals(result.optString("outcome"))
+                        && !result.has("error_code")) {
+                    boolean changed = didVirtualScreenChange(result, vd, beforeLuma, beforeFrameTs);
+                    vd.recordInputOutcome(changed);
+                    if (vd.isPossiblyFrozen() && hasRecoverablePackage(vd)) {
+                        // 仅重建虚拟屏并重拉当前应用，严禁对已送达的 click/scroll/type 重复点击
+                        if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName)) {
+                            try {
+                                result.put("virtual_display_rebuilt", true);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+                if (!finishNow && usingVirtual
                         && (result == null || !BridgeException.SENT.equals(result.optString("outcome")))
-                        && (!wasVirtualActive || !VirtualDisplayController.get().hasVisibleFrame())) {
-                    VirtualDisplayController.get().release();
-                } else if (usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
+                        && (!wasVirtualActive || !vd.hasVisibleFrame())) {
+                    vd.release();
+                } else if (!finishNow && usingVirtual && ax != null && ax.isScreenOn() && !ax.isLocked()
                         && !ax.isPipShown()) {
                     ax.showPipOverlay();
-                    if (VirtualDisplayController.get().hasVisibleFrame()) {
-                        VirtualDisplayController.get().pushCachedPreview();
+                    if (vd.hasVisibleFrame()) {
+                        vd.pushCachedPreview();
                     }
                 }
             }
@@ -469,7 +496,14 @@ final class RpcDispatcher {
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
+            if (ax == null && Build.VERSION.SDK_INT >= 30
+                    && Prefs.virtualDisplayEnabled(ctx)
+                    && ShellManager.get().ensureReady(ctx, 1000L)
+                    && ShellManager.isAccessibilitySettingEnabled(ctx)) {
+                ax = ShellManager.get().tryHealAccessibility(ctx, 800L);
+            }
             boolean accessibilityEnabled = ax != null;
+            boolean accessibilitySettingEnabled = ShellManager.isAccessibilitySettingEnabled(ctx);
             boolean notifListenerEnabled = NotificationBridgeService.instance != null;
             boolean batteryOptIgnored = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
             boolean postNotifsGranted = postNotificationsGranted();
@@ -485,6 +519,7 @@ final class RpcDispatcher {
             out.put("network_mode", Prefs.networkMode(ctx));
             out.put("mcp_url", st.mcpUrl);
             out.put("accessibility_enabled", accessibilityEnabled);
+            out.put("accessibility_setting_enabled", accessibilitySettingEnabled);
             out.put("notification_listener_enabled", notifListenerEnabled);
             out.put("battery_optimization_ignored", batteryOptIgnored);
             out.put("power_save_mode", st.powerSaveMode);
@@ -522,7 +557,11 @@ final class RpcDispatcher {
                 out.put("virtual_display_ready", vReady);
                 out.put("can_operate_while_locked", true);
                 out.put("virtual_display_id", vActive ? VirtualDisplayController.get().getDisplayId() : -1);
-                if (vActive) out.put("virtual_display_trusted", VirtualDisplayController.get().isDisplayTrusted());
+                if (vActive) {
+                    out.put("virtual_display_trusted", VirtualDisplayController.get().isDisplayTrusted());
+                    int stuck = VirtualDisplayController.get().getConsecutiveStuckInputs();
+                    if (stuck > 0) out.put("virtual_display_stuck_inputs", stuck);
+                }
                 out.put("shell_helper", ShellManager.get().getMode().wireName);
                 out.put("fast_mode", Prefs.fastModeEnabled(ctx));
             } else if (Build.VERSION.SDK_INT >= 30 && Prefs.virtualDisplayEnabled(ctx)) {
@@ -537,7 +576,8 @@ final class RpcDispatcher {
             }
 
             JSONArray issues = collectStatusIssues(
-                    accessibilityEnabled, notifListenerEnabled, batteryOptIgnored, postNotifsGranted);
+                    accessibilityEnabled, accessibilitySettingEnabled,
+                    notifListenerEnabled, batteryOptIgnored, postNotifsGranted);
             if (issues.length() > 0) out.put("issues", issues);
 
             out.put("last_actions", journalJson());
@@ -575,6 +615,10 @@ final class RpcDispatcher {
         }
 
         if (ax == null) {
+            if (ShellManager.isAccessibilitySettingEnabled(ctx)) {
+                throw BridgeException.notSent("accessibility_not_bound",
+                        "AgentHand's accessibility toggle is ON in Android Settings, but Android did not bind the service (auto-rebind did not recover). Toggle AgentHand OFF and back ON under Settings > Accessibility.");
+            }
             throw BridgeException.notSent("accessibility_disabled",
                     "The AgentHand accessibility service is not enabled on the phone.");
         }
@@ -947,14 +991,149 @@ final class RpcDispatcher {
 
     private static JSONArray collectStatusIssues(
             boolean accessibilityEnabled,
+            boolean accessibilitySettingEnabled,
             boolean notifListenerEnabled,
             boolean batteryOptIgnored,
             boolean postNotifsGranted) throws Exception {
         JSONArray issues = new JSONArray();
-        for (StatusIssues.Issue issue : StatusIssues.collect(BridgeState.get(), accessibilityEnabled,
+        for (StatusIssues.Issue issue : StatusIssues.collect(
+                BridgeState.get(), accessibilityEnabled, accessibilitySettingEnabled,
                 notifListenerEnabled, batteryOptIgnored, postNotifsGranted, System.currentTimeMillis() / 1000L)) {
             issues.put(new JSONObject().put("code", issue.code).put("user_action", issue.userAction));
         }
         return issues;
+    }
+
+    private boolean isFreezeTrackedInput(String action) {
+        return "click".equals(action) || "scroll".equals(action) || "type".equals(action);
+    }
+
+    private boolean hasRecoverablePackage(VirtualDisplayController vd) {
+        if (vd == null) return false;
+        String pkg = vd.getActivePackage();
+        return pkg != null && !pkg.isEmpty()
+                && !"android".equals(pkg)
+                && !"com.android.systemui".equals(pkg)
+                && !ctx.getPackageName().equals(pkg);
+    }
+
+    private boolean didVirtualScreenChange(JSONObject result, VirtualDisplayController vd,
+                                           int[] beforeLuma, long beforeFrameTs) {
+        if (result != null) {
+            if (result.optBoolean("window_changed", false) || result.optBoolean("app_changed", false)) {
+                return true;
+            }
+            JSONObject screen = result.optJSONObject("screen");
+            if (screen != null && !screen.optBoolean("unchanged", false)) {
+                return true;
+            }
+        }
+        if (vd.lastFrameNanos() != beforeFrameTs && vd.hasVisibleFrame()) {
+            int[] afterLuma = vd.latestLumaGrid();
+            if (beforeLuma == null || afterLuma == null || FrameMath.differs(beforeLuma, afterLuma)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 在虚拟屏场景遇到 no_active_window / screenshot_failed / 黑帧冻结时，
+     * 重建虚拟屏并重新拉起原应用后安全重试一次（绝不重复执行可能已送达的写入操作）。
+     */
+    private JSONObject executeWithVirtualFreezeRecovery(
+            String action, JSONObject p, long deadline, boolean mutating,
+            boolean usingVirtual, VirtualDisplayController vd,
+            PhoneAccessibilityService ax, String callerName) throws Exception {
+        if (!usingVirtual || !hasRecoverablePackage(vd)) {
+            return dispatchInner(action, p, deadline);
+        }
+        boolean allowRetry = !mutating || "read_list".equals(action);
+        try {
+            JSONObject res = dispatchInner(action, p, deadline);
+            if (shouldRebuildAfterResult(action, res, vd)) {
+                if (rebuildVirtualDisplayAndRelaunch(vd, ax, callerName)) {
+                    JSONObject retried = dispatchInner(action, p, deadline);
+                    if (retried != null) retried.put("virtual_display_rebuilt", true);
+                    return retried;
+                }
+            }
+            return res;
+        } catch (BridgeException e) {
+            boolean recoverable = "no_active_window".equals(e.code)
+                    || "screenshot_failed".equals(e.code);
+            boolean safeNotSent = allowRetry
+                    || BridgeException.NOT_SENT.equals(e.outcome);
+            if (recoverable && safeNotSent && rebuildVirtualDisplayAndRelaunch(vd, ax, callerName)) {
+                JSONObject retried = dispatchInner(action, p, deadline);
+                if (retried != null) retried.put("virtual_display_rebuilt", true);
+                return retried;
+            }
+            throw e;
+        }
+    }
+
+    private boolean shouldRebuildAfterResult(String action, JSONObject res, VirtualDisplayController vd) {
+        if (res != null && "get_tree".equals(action)) {
+            JSONObject screen = res.optJSONObject("screen");
+            if (screen != null && "no_active_window".equals(screen.optString("error"))) {
+                return true;
+            }
+        }
+        if ("screenshot".equals(action) && res != null && !res.has("error_code")) {
+            return !vd.hasVisibleFrame()
+                    || (vd.getConsecutiveStuckInputs() >= 2
+                    && vd.lastFrameAgeMs() >= ShellPolicy.VIRTUAL_DISPLAY_STALE_FRAME_MS);
+        }
+        return false;
+    }
+
+    /** 释放并重建虚拟屏，恢复目标应用到前台并拉回误落入主屏的任务。 */
+    private boolean rebuildVirtualDisplayAndRelaunch(VirtualDisplayController vd,
+                                                     PhoneAccessibilityService ax,
+                                                     String callerName) {
+        String pkg = vd.getActivePackage();
+        Log.w(TAG, "Rebuilding frozen virtual display and relaunching pkg=" + pkg);
+        vd.release();
+        if (callerName != null && !callerName.trim().isEmpty()) {
+            vd.setActiveCallerName(callerName.trim());
+        }
+        boolean pipAllowed = ax != null && ax.isScreenOn() && !ax.isLocked();
+        if (pipAllowed) vd.setPipAllowed(true);
+        if (!vd.ensureDisplay(ctx)) return false;
+        vd.beginAction();
+        if (Prefs.fastModeEnabled(ctx)) {
+            ShellManager.get().holdAnimations();
+        }
+        if (pipAllowed && ax != null) {
+            vd.setPipAllowed(true);
+            ax.showPipOverlay();
+        }
+        if (pkg != null && !pkg.isEmpty()
+                && !"android".equals(pkg)
+                && !"com.android.systemui".equals(pkg)
+                && !ctx.getPackageName().equals(pkg)) {
+            ShellBridge bridge = ShellManager.get().bridge();
+            int newDid = vd.getDisplayId();
+            if (bridge != null && newDid > 0) {
+                try {
+                    long watchSince = SystemClock.uptimeMillis();
+                    bridge.watchMainScreen(2500);
+                    int code = bridge.startApp(newDid, pkg);
+                    if (code == ShellBridge.START_OK) {
+                        vd.setActivePackage(pkg);
+                        vd.muteForAgentIfAllowed(pkg);
+                        pullBackMainArrivals(bridge, newDid, watchSince);
+                        if (ax != null) {
+                            ax.waitForForeground(pkg, 3000L);
+                            ax.refreshPipOverlay();
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Relaunch after virtual display rebuild failed", t);
+                }
+            }
+        }
+        return true;
     }
 }

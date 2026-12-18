@@ -108,6 +108,7 @@ type App struct {
 
 	webhooks *webhookSender
 	lease    *screenLease
+	queue    *opQueue
 	// scripts are the saved scripts (scripts.json next to the state file).
 	scripts *scriptStore
 	// activity is the owner's record of tool calls and access changes
@@ -259,6 +260,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.pairingCode = a.fetchPairingCode
 	a.webhooks = newWebhookSender(a.isPaused)
 	a.lease = newScreenLease(func() time.Time { return a.now() })
+	a.queue = newOpQueue(func() time.Time { return a.now() })
 	a.net = newNetworkManager(func() time.Time { return a.now() })
 	a.screenDiff = newScreenDiffCache()
 	a.loadState()

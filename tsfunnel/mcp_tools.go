@@ -107,7 +107,7 @@ var scriptArgsProp = map[string]any{"type": "object", "description": "Values the
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_status",
-		"description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, accessibility_setting_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), queue (active operation and waiting high/normal tasks), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -348,4 +348,27 @@ var mcpTools = []map[string]any{
 			"finish":        finishVirtualProp,
 		}),
 	},
+}
+
+func init() {
+	// 为所有操控型工具统一注入可选的 priority 与 wait_ms 排队参数，避免重复定义。
+	for _, tool := range mcpTools {
+		name, _ := tool["name"].(string)
+		spec, ok := toolActions[name]
+		if !ok || spec.screen != screenControl {
+			continue
+		}
+		sch, _ := tool["inputSchema"].(map[string]any)
+		props, _ := sch["properties"].(map[string]any)
+		if props == nil {
+			continue
+		}
+		props["priority"] = enumProp("Queue priority when operations contend: normal (default) or high (jumps ahead of normal).", "normal", "high")
+		props["wait_ms"] = map[string]any{
+			"type":        "integer",
+			"minimum":     0,
+			"maximum":     60000,
+			"description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+		}
+	}
 }

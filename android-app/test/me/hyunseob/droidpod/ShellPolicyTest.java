@@ -133,5 +133,38 @@ final class ShellPolicyTest {
                 "invisible top task with field is treated as background");
         Check.that(ShellPolicy.isVisibleMainTask(false, false, 0), "index 0 without field is fallback visible");
         Check.that(!ShellPolicy.isVisibleMainTask(false, false, 1), "index >0 without field is background");
+
+        // 6. 虚拟屏冻结判定（防静态页面误杀）
+        Check.that(!ShellPolicy.isVirtualDisplayFrozen(0, 60_000L, true),
+                "static reading page without inputs never trips freeze");
+        Check.that(!ShellPolicy.isVirtualDisplayFrozen(2, 5_000L, true),
+                "2 stuck inputs with fresh frame not frozen yet");
+        Check.that(ShellPolicy.isVirtualDisplayFrozen(3, 1_000L, true),
+                "3 consecutive stuck inputs triggers freeze");
+        Check.that(ShellPolicy.isVirtualDisplayFrozen(1, 500L, false),
+                "1 stuck input without visible frame triggers freeze");
+        Check.that(ShellPolicy.isVirtualDisplayFrozen(2, 15_000L, true),
+                "2 stuck inputs with 15s stale frame triggers freeze");
+
+        // 7. 无障碍服务列表安全解析与摘除/加回（绝不破坏其他无障碍服务）
+        String pkg = "me.hyunseob.droidpod";
+        String cls = "me.hyunseob.droidpod.PhoneAccessibilityService";
+        String flat = pkg + "/" + cls;
+        String shortFlat = pkg + "/.PhoneAccessibilityService";
+        Check.that(!ShellPolicy.containsAccessibilityService(null, pkg, cls), "null list is false");
+        Check.that(!ShellPolicy.containsAccessibilityService("", pkg, cls), "empty list is false");
+        Check.that(ShellPolicy.containsAccessibilityService(shortFlat, pkg, cls), "matches short component");
+        String mixed = "com.other.pass/.FillService:" + shortFlat + ":com.skip.ad/com.skip.ad.Svc";
+        Check.that(ShellPolicy.containsAccessibilityService(mixed, pkg, cls), "matches in middle");
+        String removed = ShellPolicy.removeAccessibilityService(mixed, pkg, cls);
+        Check.eq("com.other.pass/.FillService:com.skip.ad/com.skip.ad.Svc", removed,
+                "remove keeps third-party accessibility services intact");
+        String restored = ShellPolicy.addAccessibilityService(removed, flat);
+        Check.eq("com.other.pass/.FillService:com.skip.ad/com.skip.ad.Svc:" + flat, restored,
+                "add appends cleanly without duplicating");
+        Check.eq(flat, ShellPolicy.addAccessibilityService(shortFlat, flat),
+                "add deduplicates short-name duplicate");
+        Check.eq("", ShellPolicy.removeAccessibilityService(flat, pkg, cls),
+                "single service removed yields empty string");
     }
 }

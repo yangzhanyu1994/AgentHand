@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import me.hyunseob.droidpod.PhoneAccessibilityService;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import org.json.JSONObject;
 
@@ -28,6 +29,7 @@ public final class ShellManager {
     private static final String KEY_ANIM_BACKUP = "animation_scale_backup";
     private static final String KEY_AUTO_ROOT = "shell_auto_root";
     private static final String KEY_EVER_CONNECTED = "shell_ever_connected";
+    private static final long ACCESSIBILITY_HEAL_COOLDOWN_MS = 15_000L;
 
     public enum Mode {
         NONE("none"),
@@ -61,6 +63,8 @@ public final class ShellManager {
 
     private final Object readyWaitLock = new Object();
     private final Object bindLock = new Object();
+    private final Object accessibilityHealLock = new Object();
+    private volatile long lastAccessibilityHealUptimeMs;
 
     private volatile Context appContext;
     private volatile ShellBridge bridge;
@@ -427,6 +431,64 @@ public final class ShellManager {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /** 返回 AgentHand 无障碍服务的标准展平组件名（pkg/fullClassName）。 */
+    public static String accessibilityComponentFlat(Context ctx) {
+        return ctx.getPackageName() + "/" + PhoneAccessibilityService.class.getName();
+    }
+
+    /** 检查系统设置中是否已经开启了 AgentHand 无障碍开关（无需特权即可只读 Settings.Secure）。 */
+    public static boolean isAccessibilitySettingEnabled(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            int enabled = Settings.Secure.getInt(ctx.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+            if (enabled != 1) return false;
+            String list = Settings.Secure.getString(
+                    ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            return ShellPolicy.containsAccessibilityService(
+                    list, ctx.getPackageName(), PhoneAccessibilityService.class.getName());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 当系统无障碍开关开着但服务处于未绑定僵尸态时，通过 Shizuku/Root/ADB 助手
+     * 摘除并写回 AgentHand 单项配置以触发系统重绑（15 秒内冷却防抖）。
+     */
+    public PhoneAccessibilityService tryHealAccessibility(Context ctx, long maxWaitMs) {
+        PhoneAccessibilityService cur = PhoneAccessibilityService.instance;
+        if (cur != null) return cur;
+        if (ctx == null) return null;
+        Context targetCtx = ctx.getApplicationContext();
+        if (!isAccessibilitySettingEnabled(targetCtx)) return null;
+
+        boolean shouldRebind = false;
+        synchronized (accessibilityHealLock) {
+            cur = PhoneAccessibilityService.instance;
+            if (cur != null) return cur;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastAccessibilityHealUptimeMs >= ACCESSIBILITY_HEAL_COOLDOWN_MS) {
+                lastAccessibilityHealUptimeMs = now;
+                shouldRebind = true;
+            }
+        }
+        if (!shouldRebind) {
+            return PhoneAccessibilityService.waitForBound(Math.min(maxWaitMs, 400L));
+        }
+        if (!ensureReady(targetCtx, 1000L)) return null;
+        ShellBridge b = bridge();
+        if (b == null) return null;
+        try {
+            boolean ok = b.rebindAccessibilityService(accessibilityComponentFlat(targetCtx));
+            Log.i(TAG, "tryHealAccessibility rebind requested=" + ok);
+            if (!ok) return PhoneAccessibilityService.instance;
+        } catch (Throwable t) {
+            Log.w(TAG, "tryHealAccessibility RPC failed", t);
+            return PhoneAccessibilityService.instance;
+        }
+        return PhoneAccessibilityService.waitForBound(maxWaitMs);
     }
 
     private void notifyChanged() {
