@@ -48,7 +48,9 @@ final class MainUi {
         /** Ask Android for the battery optimization exemption. */
         REQUEST_BATTERY,
         /** Clear the notice that Android stopped the app in the background. */
-        DISMISS_KILL_NOTICE
+        DISMISS_KILL_NOTICE,
+        /** Force-restart tsfunnel to recover a stuck Tailscale connection. */
+        RECONNECT_TS
     }
 
     /** A local Android permission or exemption that is currently missing. */
@@ -321,7 +323,7 @@ final class MainUi {
             ui.banner(Tone.AMBER, true, Tone.AMBER, Tone.AMBER);
             ui.statusTitle = s.get(UiStrings.Key.BANNER_RECONNECTING_TITLE);
             ui.statusDetail = s.get(UiStrings.Key.BANNER_RECONNECTING_DETAIL);
-            ui.statusButton(s.get(UiStrings.Key.ACTION_PAUSE), false, new Action(Act.TOGGLE_PAUSE));
+            ui.statusButton(s.get(UiStrings.Key.ACTION_RECONNECT), true, new Action(Act.RECONNECT_TS));
         } else if (live) {
             ui.banner(Tone.GREEN, false, Tone.GREEN, Tone.GREEN);
             ui.statusTitle = s.get(UiStrings.Key.BANNER_LIVE_TITLE, modeLabel);

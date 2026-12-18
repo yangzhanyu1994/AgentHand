@@ -66,6 +66,7 @@ final class AndroidStrings implements UiStrings {
             case MODE_PUBLIC_FUNNEL: return R.string.mode_public_funnel;
             case MODE_TAILNET_ONLY: return R.string.mode_tailnet_only;
             case ACTION_PAUSE: return R.string.action_pause;
+            case ACTION_RECONNECT: return R.string.action_reconnect;
             case ACTION_RESUME: return R.string.action_resume;
             case ACTION_SIGN_IN: return R.string.action_sign_in;
             case ACTION_CONFIGURE: return R.string.action_configure;

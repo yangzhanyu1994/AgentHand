@@ -37,6 +37,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellManager;
+import me.hyunseob.droidpod.shell.ShellPolicy;
 import me.hyunseob.droidpod.shell.ShizukuClient;
 import org.json.JSONObject;
 
@@ -72,6 +73,9 @@ public class BridgeService extends Service {
     volatile boolean running = false;
     private volatile ServerSocket rpcServer;
     private final ExecutorService rpcPool = Executors.newCachedThreadPool();
+    private long tsOfflineSinceElapsedMs = 0L;
+    private boolean tsRepushedForOutage = false;
+    private long tsLastAutoRestartElapsedMs = 0L;
     final ScheduledExecutorService monitorScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "droidpod-monitor");
         t.setDaemon(true);
@@ -125,6 +129,25 @@ public class BridgeService extends Service {
             svc.updateStatus(svc.getString(Prefs.MODE_TAILNET.equals(want)
                     ? R.string.status_switching_tailnet
                     : R.string.status_switching_funnel));
+            svc.supervisor.restartTsProcess();
+        } else {
+            ensureStarted(app);
+        }
+    }
+
+    /** 立即强制重启 tsfunnel 子进程以恢复僵死的 Tailscale 长连接。 */
+    public static void reconnectTailscale(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        BridgeService svc = instance;
+        if (svc != null && svc.running) {
+            svc.tsOfflineSinceElapsedMs = 0L;
+            svc.tsRepushedForOutage = false;
+            svc.tsLastAutoRestartElapsedMs = SystemClock.elapsedRealtime();
+            BridgeState.update(bs -> {
+                bs.funnelReady = false;
+                bs.tsOnline = false;
+            });
+            svc.updateStatus(svc.getString(R.string.status_ts_reconnecting));
             svc.supervisor.restartTsProcess();
         } else {
             ensureStarted(app);
@@ -292,13 +315,62 @@ public class BridgeService extends Service {
                 }
             }
         });
-        // 独立后台看门狗：每 20 秒巡检无障碍僵尸态与 Shell 助手，确保掉注册 30 秒内自愈；每 5 分钟同步一次控制状态
-        monitorScheduler.scheduleWithFixedDelay(this::checkShellHealth, 10, 20, TimeUnit.SECONDS);
+        // 独立后台看门狗：每 20 秒巡检无障碍僵尸态、Shell 助手与 Tailscale 假死重连
+        monitorScheduler.scheduleWithFixedDelay(this::runWatchdogChecks, 10, 20, TimeUnit.SECONDS);
         monitorScheduler.scheduleWithFixedDelay(() -> {
             if (!running) return;
             ControlClient.syncControl(getApplicationContext());
         }, 1, 5, TimeUnit.MINUTES);
         refreshAlertNotification(this);
+    }
+
+    private void runWatchdogChecks() {
+        checkTailscaleHealth();
+        checkShellHealth();
+    }
+
+    /**
+     * 宿主侧 Tailscale 卡死重连看门狗：
+     * 当手机有网但 tsfunnel 持续离线超过 45s 先重推一次网络快照，超过 120s 直接强杀重建子进程。
+     */
+    private void checkTailscaleHealth() {
+        if (!running) return;
+        try {
+            BridgeState st = BridgeState.get();
+            boolean needsLogin = st.tsKeyExpired || !st.authUrl.isEmpty();
+            boolean tsOffline = st.funnelReady && !st.tsOnline && !needsLogin
+                    && st.tsStartError.isEmpty() && !Prefs.isPaused(this);
+            if (!tsOffline || !supervisor.isDeviceOnline()) {
+                tsOfflineSinceElapsedMs = 0L;
+                tsRepushedForOutage = false;
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (tsOfflineSinceElapsedMs == 0L) {
+                tsOfflineSinceElapsedMs = now;
+                return;
+            }
+            long elapsed = now - tsOfflineSinceElapsedMs;
+            long sinceRestart = tsLastAutoRestartElapsedMs > 0L
+                    ? (now - tsLastAutoRestartElapsedMs) : Long.MAX_VALUE;
+            int action = ShellPolicy.decideTsReconnectAction(
+                    true, true, false, elapsed, tsRepushedForOutage, sinceRestart);
+            if (action == ShellPolicy.TS_ACTION_REPUSH_NETWORK) {
+                tsRepushedForOutage = true;
+                Log.w(TAG, "Tailscale offline for " + (elapsed / 1000) + "s while device is online; forcing network snapshot push");
+                supervisor.forcePushNetworkSnapshot("host_watchdog");
+            } else if (action == ShellPolicy.TS_ACTION_RESTART_PROCESS) {
+                tsLastAutoRestartElapsedMs = now;
+                tsOfflineSinceElapsedMs = 0L;
+                tsRepushedForOutage = false;
+                Log.w(TAG, "Tailscale stuck offline for " + (elapsed / 1000) + "s; restarting tsfunnel process");
+                BridgeState.update(bs -> bs.funnelReady = false);
+                updateStatus(getString(R.string.status_ts_reconnecting));
+                supervisor.restartTsProcess();
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "checkTailscaleHealth failed: " + e.getClass().getSimpleName());
+        }
     }
 
     /**

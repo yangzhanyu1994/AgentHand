@@ -213,5 +213,31 @@ final class ShellPolicyTest {
                 "missing visible frame allows rebuild when frozen");
         Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, true, true, 15_000L),
                 "stale frame past threshold allows rebuild when frozen");
+
+        // 11. Tailscale 断连宿主侧看门狗自愈策略
+        Check.eq(ShellPolicy.TS_ACTION_NONE,
+                ShellPolicy.decideTsReconnectAction(false, true, false, 180_000L, false, Long.MAX_VALUE),
+                "offline device never triggers tsfunnel restart");
+        Check.eq(ShellPolicy.TS_ACTION_NONE,
+                ShellPolicy.decideTsReconnectAction(true, false, false, 180_000L, false, Long.MAX_VALUE),
+                "online Tailscale needs no recovery action");
+        Check.eq(ShellPolicy.TS_ACTION_NONE,
+                ShellPolicy.decideTsReconnectAction(true, true, true, 180_000L, false, Long.MAX_VALUE),
+                "needs_login outage waits for user sign-in instead of restarting");
+        Check.eq(ShellPolicy.TS_ACTION_NONE,
+                ShellPolicy.decideTsReconnectAction(true, true, false, 30_000L, false, Long.MAX_VALUE),
+                "short outage within 45s waits cleanly");
+        Check.eq(ShellPolicy.TS_ACTION_REPUSH_NETWORK,
+                ShellPolicy.decideTsReconnectAction(true, true, false, 45_000L, false, Long.MAX_VALUE),
+                "45s offline triggers one network snapshot repush");
+        Check.eq(ShellPolicy.TS_ACTION_NONE,
+                ShellPolicy.decideTsReconnectAction(true, true, false, 60_000L, true, Long.MAX_VALUE),
+                "already repushed outage waits until restart threshold");
+        Check.eq(ShellPolicy.TS_ACTION_RESTART_PROCESS,
+                ShellPolicy.decideTsReconnectAction(true, true, false, 120_000L, true, 60_000L),
+                "120s offline triggers process restart once cooldown elapsed");
+        Check.eq(ShellPolicy.TS_ACTION_NONE,
+                ShellPolicy.decideTsReconnectAction(true, true, false, 150_000L, true, 30_000L),
+                "restart cooldown blocks thrashing restarts");
     }
 }

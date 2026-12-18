@@ -1094,6 +1094,11 @@ public class MainActivity extends Activity {
                     BridgeService.dismissBackgroundKillNotice(this);
                     updateUi();
                 };
+            case RECONNECT_TS:
+                return () -> {
+                    BridgeService.reconnectTailscale(this);
+                    updateUi();
+                };
             default:
                 throw new IllegalStateException("No handler for " + action.act);
         }

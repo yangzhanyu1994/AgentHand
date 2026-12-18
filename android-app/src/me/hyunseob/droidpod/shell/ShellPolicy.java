@@ -143,6 +143,33 @@ public final class ShellPolicy {
         return lastFrameAgeMs >= VIRTUAL_DISPLAY_STALE_FRAME_MS;
     }
 
+    // Tailscale 断连宿主侧看门狗阈值与自愈动作常量
+    public static final long TS_OFFLINE_REPUSH_AFTER_MS = 45_000L;
+    public static final long TS_OFFLINE_RESTART_AFTER_MS = 120_000L;
+    public static final long TS_RESTART_COOLDOWN_MS = 60_000L;
+    public static final int TS_ACTION_NONE = 0;
+    public static final int TS_ACTION_REPUSH_NETWORK = 1;
+    public static final int TS_ACTION_RESTART_PROCESS = 2;
+
+    /**
+     * 决定宿主侧对卡死在重连态的 tsfunnel 采取的恢复动作：
+     * 仅在手机本身联网且非需重新登录态时介入；45 秒先重推网络快照，满 120 秒强杀重建子进程。
+     */
+    public static int decideTsReconnectAction(
+            boolean hostOnline, boolean tsOffline, boolean needsLogin,
+            long offlineElapsedMs, boolean repushedForOutage, long sinceLastRestartMs) {
+        if (!hostOnline || !tsOffline || needsLogin) {
+            return TS_ACTION_NONE;
+        }
+        if (offlineElapsedMs >= TS_OFFLINE_RESTART_AFTER_MS && sinceLastRestartMs >= TS_RESTART_COOLDOWN_MS) {
+            return TS_ACTION_RESTART_PROCESS;
+        }
+        if (offlineElapsedMs >= TS_OFFLINE_REPUSH_AFTER_MS && !repushedForOutage) {
+            return TS_ACTION_REPUSH_NETWORK;
+        }
+        return TS_ACTION_NONE;
+    }
+
     /**
      * 判断包名是否为可拉起恢复的用户业务应用（排除系统框架、SystemUI 与自身）。
      */

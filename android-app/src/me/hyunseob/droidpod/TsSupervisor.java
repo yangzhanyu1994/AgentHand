@@ -232,15 +232,38 @@ final class TsSupervisor {
     }
 
     void restartTsProcess() {
+        Process toKill;
         synchronized (tsProcessLock) {
-            Process p = tsProcess;
-            if (p != null) {
+            toKill = tsProcess;
+        }
+        if (toKill != null) {
+            try {
+                toKill.destroy();
+            } catch (Exception ignored) {
+            }
+            if (!svc.monitorScheduler.isShutdown()) {
                 try {
-                    p.destroy();
-                } catch (Exception ignored) {
+                    svc.monitorScheduler.schedule(() -> {
+                        try {
+                            if (toKill.isAlive()) {
+                                Log.w(TAG, "tsfunnel did not exit gracefully; forcing destroyForcibly()");
+                                toKill.destroyForcibly();
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }, 1500, TimeUnit.MILLISECONDS);
+                } catch (Throwable ignored) {
                 }
             }
         }
+    }
+
+    boolean isDeviceOnline() {
+        return snapshotActiveNetwork(svc).online;
+    }
+
+    void forcePushNetworkSnapshot(String reason) {
+        pushNetworkSnapshot(reason, true);
     }
 
     private static final int MAX_DNS_SERVERS = 8;

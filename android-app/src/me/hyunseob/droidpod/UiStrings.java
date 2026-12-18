@@ -52,6 +52,7 @@ interface UiStrings {
         MODE_PUBLIC_FUNNEL("mode_public_funnel"),
         MODE_TAILNET_ONLY("mode_tailnet_only"),
         ACTION_PAUSE("action_pause"),
+        ACTION_RECONNECT("action_reconnect"),
         ACTION_RESUME("action_resume"),
         ACTION_SIGN_IN("action_sign_in"),
         ACTION_CONFIGURE("action_configure"),

@@ -500,11 +500,17 @@ func main() {
 		app.net.rebind,
 		lc.StartLoginInteractive,
 		func(reason string) {
+			log.Printf("[Watchdog] Restarting tsfunnel: %s", reason)
+			time.AfterFunc(3*time.Second, func() {
+				os.Exit(1)
+			})
 			select {
 			case serveErr <- fmt.Errorf("watchdog restart: %s", reason):
 			default:
 			}
-			_ = public.Close()
+			go func() {
+				_ = public.Close()
+			}()
 		},
 	)
 	app.watchdog.Store(wd)

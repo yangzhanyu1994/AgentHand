@@ -75,6 +75,7 @@
     <string name="mode_public_funnel">Public Funnel</string>
     <string name="mode_tailnet_only">Tailnet Only</string>
     <string name="action_pause">Pause</string>
+    <string name="action_reconnect">Reconnect</string>
     <string name="action_resume">Resume</string>
     <string name="action_sign_in">Sign In</string>
     <string name="action_configure">Configure</string>

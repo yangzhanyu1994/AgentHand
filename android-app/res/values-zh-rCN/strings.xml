@@ -74,6 +74,7 @@
     <string name="mode_public_funnel">Public Funnel</string>
     <string name="mode_tailnet_only">仅 Tailnet</string>
     <string name="action_pause">暂停</string>
+    <string name="action_reconnect">重连</string>
     <string name="action_resume">继续</string>
     <string name="action_sign_in">登录</string>
     <string name="action_configure">配置</string>

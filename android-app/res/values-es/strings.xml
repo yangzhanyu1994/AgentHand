@@ -74,6 +74,7 @@
     <string name="mode_public_funnel">Funnel público</string>
     <string name="mode_tailnet_only">Solo Tailnet</string>
     <string name="action_pause">Pausar</string>
+    <string name="action_reconnect">Reconectar</string>
     <string name="action_resume">Reanudar</string>
     <string name="action_sign_in">Iniciar sesión</string>
     <string name="action_configure">Configurar</string>

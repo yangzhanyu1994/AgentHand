@@ -100,6 +100,8 @@ final class MainUiTest {
         ui = MainUi.of(in);
         Check.eq("Reconnecting…", ui.statusTitle, "an outage while live reads as reconnecting");
         Check.that(ui.spinning && ui.bannerTone == MainUi.Tone.AMBER, "with a spinner on amber");
+        Check.eq("Reconnect", ui.statusAction, "reconnecting banner offers immediate reconnect button");
+        Check.eq(MainUi.Act.RECONNECT_TS, ui.statusRun.act, "reconnect button triggers RECONNECT_TS action");
 
         in = inputs(bs -> {
             bs.authUrl = "https://login.tailscale.com/a/1";
