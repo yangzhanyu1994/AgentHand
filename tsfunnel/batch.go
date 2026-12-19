@@ -23,6 +23,7 @@ var batchActionSpecs = map[string]struct {
 	screen   screenUse
 }{
 	"open_app":      {true, screenControl},
+	"close_app":     {true, screenNone},
 	"open_url":      {true, screenControl},
 	"click":         {true, screenControl},
 	"type":          {true, screenControl},

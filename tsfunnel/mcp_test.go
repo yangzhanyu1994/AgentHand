@@ -107,15 +107,15 @@ func TestToolsListCoversAllSeventeenTools(t *testing.T) {
 			t.Errorf("tool %q has no object input schema", name)
 		}
 	}
-	if len(tools) != 19 || len(listed) != 19 {
-		t.Fatalf("got %d tools (%d distinct), want 19", len(tools), len(listed))
+	if len(tools) != 20 || len(listed) != 20 {
+		t.Fatalf("got %d tools (%d distinct), want 20", len(tools), len(listed))
 	}
 	for name := range toolActions {
 		if !listed[name] {
 			t.Errorf("tool %q can be called but is not listed", name)
 		}
 	}
-	for _, name := range []string{"phone_wait", "phone_open_url", "phone_read_list", "phone_script", "phone_run_script", "phone_scripts", "phone_batch", "phone_set_execution_mode"} {
+	for _, name := range []string{"phone_wait", "phone_open_url", "phone_close_app", "phone_read_list", "phone_script", "phone_run_script", "phone_scripts", "phone_batch", "phone_set_execution_mode"} {
 		if !listed[name] {
 			t.Errorf("new tool %q is missing", name)
 		}
@@ -130,11 +130,15 @@ func TestNewToolsReachTheirBridgeActions(t *testing.T) {
 	})
 	callTool(t, app, context.Background(), "phone_wait", map[string]any{"text": "Open", "exact": true})
 	callTool(t, app, context.Background(), "phone_open_url", map[string]any{"url": "https://example.com"})
-	if len(got) != 2 || got[0].Action != "wait" || got[1].Action != "open_url" {
-		t.Fatalf("bridge requests = %+v, want [wait open_url]", got)
+	callTool(t, app, context.Background(), "phone_close_app", map[string]any{"app": "com.taobao.idlefish"})
+	if len(got) != 3 || got[0].Action != "wait" || got[1].Action != "open_url" || got[2].Action != "close_app" {
+		t.Fatalf("bridge requests = %+v, want [wait open_url close_app]", got)
 	}
 	if got[0].Params["exact"] != true {
 		t.Errorf("phone_wait exact was not forwarded: %v", got[0].Params)
+	}
+	if got[2].Params["app"] != "com.taobao.idlefish" {
+		t.Errorf("phone_close_app app was not forwarded: %v", got[2].Params)
 	}
 }
 

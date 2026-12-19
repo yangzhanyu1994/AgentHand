@@ -381,6 +381,7 @@
     <string name="activity_tool_scroll">Scrolled</string>
     <string name="activity_tool_global_action">Pressed a system button</string>
     <string name="activity_tool_open_app">Opened an app</string>
+    <string name="activity_tool_close_app">Closed an app</string>
     <string name="activity_tool_open_url">Opened a link</string>
     <string name="activity_tool_reply_notification">Replied to a notification</string>
     <string name="activity_tool_read_list">Read a list</string>

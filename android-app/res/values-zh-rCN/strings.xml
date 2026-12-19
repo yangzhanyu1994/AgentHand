@@ -373,6 +373,7 @@
     <string name="activity_tool_scroll">滚动屏幕</string>
     <string name="activity_tool_global_action">按下系统按键</string>
     <string name="activity_tool_open_app">打开应用</string>
+    <string name="activity_tool_close_app">关闭应用</string>
     <string name="activity_tool_open_url">打开链接</string>
     <string name="activity_tool_reply_notification">回复通知</string>
     <string name="activity_tool_read_list">读取列表</string>

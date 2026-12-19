@@ -283,5 +283,45 @@ final class ShellPolicyTest {
                 "non-blank frame never wakes main screen");
         Check.that(!ShellPolicy.shouldWakeScreenForBlankScreenshot(false, false, true),
                 "main screen mode never triggers virtual screenshot wake");
+
+        // 16. 强停后台应用保护名单与虚拟屏联动收尾策略
+        Check.that(ShellPolicy.isProtectedFromForceStop(null, pkg, "com.sec.android.app.launcher"),
+                "null package is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("  ", pkg, "com.sec.android.app.launcher"),
+                "blank package is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop(pkg, pkg, "com.sec.android.app.launcher"),
+                "self package is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("moe.shizuku.privileged.api", pkg, "com.sec.android.app.launcher"),
+                "Shizuku is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("android", pkg, "com.sec.android.app.launcher"),
+                "android framework is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("com.android.systemui", pkg, "com.sec.android.app.launcher"),
+                "SystemUI is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("com.sec.android.app.launcher", pkg, "com.sec.android.app.launcher"),
+                "default launcher is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("com.android.providers.settings", pkg, "com.sec.android.app.launcher"),
+                "system provider is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("com.google.android.inputmethod.latin", pkg, "com.sec.android.app.launcher"),
+                "Gboard IME is protected from force-stop");
+        Check.that(ShellPolicy.isProtectedFromForceStop("com.samsung.android.honeyboard", pkg, "com.sec.android.app.launcher"),
+                "Samsung IME is protected from force-stop");
+        Check.that(!ShellPolicy.isProtectedFromForceStop("com.taobao.idlefish", pkg, "com.sec.android.app.launcher"),
+                "idlefish is allowed to be force-stopped");
+        Check.that(!ShellPolicy.isProtectedFromForceStop("com.wudaokou.hippo", pkg, "com.sec.android.app.launcher"),
+                "hema is allowed to be force-stopped");
+
+        java.util.List<String> closedList = java.util.Arrays.asList("com.taobao.idlefish");
+        Check.that(!ShellPolicy.shouldAutoCloseVirtualDisplay(false, "com.taobao.idlefish", closedList, true, Boolean.TRUE),
+                "inactive virtual display never triggers close");
+        Check.that(ShellPolicy.shouldAutoCloseVirtualDisplay(true, "com.wudaokou.hippo", closedList, false, Boolean.TRUE),
+                "explicit true closes virtual display");
+        Check.that(!ShellPolicy.shouldAutoCloseVirtualDisplay(true, "com.taobao.idlefish", closedList, true, Boolean.FALSE),
+                "explicit false keeps virtual display open");
+        Check.that(ShellPolicy.shouldAutoCloseVirtualDisplay(true, "com.wudaokou.hippo", java.util.Collections.emptyList(), true, null),
+                "allOpened closes active virtual display by default");
+        Check.that(ShellPolicy.shouldAutoCloseVirtualDisplay(true, "com.taobao.idlefish", closedList, false, null),
+                "closing active virtual display app closes virtual display");
+        Check.that(!ShellPolicy.shouldAutoCloseVirtualDisplay(true, "com.wudaokou.hippo", closedList, false, null),
+                "closing a different background app keeps active virtual display");
     }
 }

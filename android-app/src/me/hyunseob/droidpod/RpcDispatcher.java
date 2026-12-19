@@ -15,9 +15,11 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,7 +44,7 @@ final class RpcDispatcher {
     /** Where the RPC handler puts the calling client's id among an action's parameters. */
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
-            "click", "type", "scroll", "global_action", "open_app", "open_url", "reply_notification", "read_list"));
+            "click", "type", "scroll", "global_action", "open_app", "close_app", "open_url", "reply_notification", "read_list"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "scroll", "global_action", "open_app", "open_url",
             "read_list"));
@@ -498,6 +500,13 @@ final class RpcDispatcher {
                 return p.optString("action");
             case "open_app":
                 return p.optString("app");
+            case "close_app": {
+                String single = p.optString("app", "").trim();
+                if (!single.isEmpty()) return single;
+                JSONArray apps = p.optJSONArray("apps");
+                if (apps != null && apps.length() > 0) return apps.length() + " apps";
+                return "all_opened";
+            }
             case "open_url": {
                 Uri u = Uri.parse(p.optString("url"));
                 return String.valueOf(u.getScheme()) + "://" + (u.getHost() == null ? "" : u.getHost());
@@ -639,6 +648,10 @@ final class RpcDispatcher {
 
         if ("open_app".equals(action)) {
             return openApp(p);
+        }
+
+        if ("close_app".equals(action)) {
+            return closeApp(p);
         }
 
         if ("open_url".equals(action)) {
@@ -989,7 +1002,10 @@ final class RpcDispatcher {
                 boolean changed = ax.waitForChange(before, 2500);
                 if (bridge != null && displayId > 0) pullBackMainArrivals(bridge, displayId, watchSince);
                 String fg = ax.foregroundPackage();
-                if (!fg.isEmpty()) vd.muteForAgentIfAllowed(fg);
+                if (!fg.isEmpty()) {
+                    vd.recordSessionOpenedPackage(fg);
+                    vd.muteForAgentIfAllowed(fg);
+                }
                 ax.finishAction(out, before, SystemClock.uptimeMillis(), p, changed ? 300L : 600L);
             }
             return out;
@@ -1012,6 +1028,254 @@ final class RpcDispatcher {
         if (ax != null) {
             ax.waitForChange(before, 2500);
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+        }
+        return out;
+    }
+
+    private String resolveDefaultLauncherPackage() {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = ctx.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                return ri.activityInfo.packageName;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private boolean isPersistentSystemApp(String pkg) {
+        try {
+            ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(pkg, 0);
+            return (ai.flags & ApplicationInfo.FLAG_PERSISTENT) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private String resolveCloseTarget(String appQuery) throws Exception {
+        String query = appQuery.trim();
+        if (query.contains(".")) {
+            try {
+                ctx.getPackageManager().getApplicationInfo(query, 0);
+                return query;
+            } catch (PackageManager.NameNotFoundException ignored) {
+            }
+        }
+        return resolveApp(query);
+    }
+
+    private boolean isInUseOnMainForClose(ShellBridge bridge, PhoneAccessibilityService ax, String pkg) {
+        try {
+            if (bridge != null && bridge.visibleOnMainScreen(pkg)) return true;
+        } catch (Throwable ignored) {
+        }
+        if (ax != null && ax.isScreenOn()) {
+            String mainFg = ax.mainForegroundPackage();
+            if (pkg.equals(mainFg)) return true;
+        }
+        return false;
+    }
+
+    private int forceStopWithRetry(String pkg) {
+        ShellBridge bridge = ShellManager.get().bridge();
+        if (bridge == null) return ShellBridge.CLOSE_ERROR;
+        int code;
+        try {
+            code = bridge.forceStopApp(pkg);
+        } catch (Throwable t) {
+            Log.w(TAG, "forceStopApp RPC failed for " + pkg, t);
+            return ShellBridge.CLOSE_ERROR;
+        }
+        if (code == ShellBridge.CLOSE_UNKNOWN_OR_OLD_HELPER) {
+            // 升级后旧版 Shizuku UserService 不认识新事务号，自动强解绑重连并重试一次
+            ShellManager.get().rebindShizukuUserServiceIfNeeded(ctx);
+            if (!ShellManager.get().ensureReady(ctx, 2500L)) {
+                return ShellBridge.CLOSE_ERROR;
+            }
+            ShellBridge rebound = ShellManager.get().bridge();
+            if (rebound == null) return ShellBridge.CLOSE_ERROR;
+            try {
+                code = rebound.forceStopApp(pkg);
+            } catch (Throwable t) {
+                Log.w(TAG, "forceStopApp retry failed for " + pkg, t);
+                return ShellBridge.CLOSE_ERROR;
+            }
+        }
+        return code;
+    }
+
+    private JSONObject closeApp(JSONObject p) throws Exception {
+        String singleApp = p.optString("app", "").trim();
+        JSONArray appsArr = p.optJSONArray("apps");
+        if (appsArr != null && appsArr.length() > 20) {
+            throw BridgeException.notSent("invalid_args", "apps supports at most 20 items.");
+        }
+        boolean explicitAllOpened = p.optBoolean("all_opened", false);
+        Boolean explicitCloseVd = (p.has("close_virtual_display") && !p.isNull("close_virtual_display"))
+                ? Boolean.valueOf(p.optBoolean("close_virtual_display"))
+                : null;
+        boolean hasAppsList = appsArr != null && appsArr.length() > 0;
+        boolean useAllOpened = explicitAllOpened || (singleApp.isEmpty() && !hasAppsList);
+        boolean singleStrictMode = !singleApp.isEmpty() && !hasAppsList && !explicitAllOpened;
+
+        if (!ShellManager.get().ensureReady(ctx, 2000L) || ShellManager.get().bridge() == null) {
+            throw BridgeException.notSent("shell_required",
+                    "Closing background apps requires the Shizuku/Shell helper to be connected.");
+        }
+        ShellBridge bridge = ShellManager.get().bridge();
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        String selfPkg = ctx.getPackageName();
+        String launcherPkg = resolveDefaultLauncherPackage();
+        boolean guard = Prefs.sensitiveGuardEnabled(ctx);
+
+        Set<String> targets = new LinkedHashSet<>();
+        JSONArray skipped = new JSONArray();
+
+        if (singleStrictMode) {
+            if (guard && SensitiveApps.isSensitive(singleApp)) {
+                throw BridgeException.blockedApp(singleApp);
+            }
+            String targetPkg = resolveCloseTarget(singleApp);
+            if (guard && SensitiveApps.isSensitive(targetPkg)) {
+                throw BridgeException.blockedApp(targetPkg);
+            }
+            if (ShellPolicy.isProtectedFromForceStop(targetPkg, selfPkg, launcherPkg)
+                    || isPersistentSystemApp(targetPkg)) {
+                throw BridgeException.notSent("protected_app",
+                        targetPkg + " is a protected system, launcher, or AgentHand app and cannot be force-stopped.");
+            }
+            if (isInUseOnMainForClose(bridge, ax, targetPkg)) {
+                throw BridgeException.notSent("app_in_use_on_main",
+                        targetPkg + " is currently open on your main screen.");
+            }
+            targets.add(targetPkg);
+        } else {
+            List<String> queries = new ArrayList<>();
+            if (!singleApp.isEmpty()) queries.add(singleApp);
+            if (hasAppsList) {
+                for (int i = 0; i < appsArr.length(); i++) {
+                    String q = appsArr.optString(i, "").trim();
+                    if (!q.isEmpty()) queries.add(q);
+                }
+            }
+            for (String q : queries) {
+                if (guard && SensitiveApps.isSensitive(q)) {
+                    skipped.put(new JSONObject().put("package", q).put("reason", "blocked_app"));
+                    continue;
+                }
+                String resolved;
+                try {
+                    resolved = resolveCloseTarget(q);
+                } catch (BridgeException e) {
+                    skipped.put(new JSONObject().put("package", q).put("reason", e.code));
+                    continue;
+                }
+                if (guard && SensitiveApps.isSensitive(resolved)) {
+                    skipped.put(new JSONObject().put("package", resolved).put("reason", "blocked_app"));
+                    continue;
+                }
+                if (ShellPolicy.isProtectedFromForceStop(resolved, selfPkg, launcherPkg)
+                        || isPersistentSystemApp(resolved)) {
+                    skipped.put(new JSONObject().put("package", resolved).put("reason", "protected_app"));
+                    continue;
+                }
+                if (isInUseOnMainForClose(bridge, ax, resolved)) {
+                    skipped.put(new JSONObject().put("package", resolved).put("reason", "app_in_use_on_main"));
+                    continue;
+                }
+                targets.add(resolved);
+            }
+            if (useAllOpened) {
+                Set<String> opened = new LinkedHashSet<>(vd.getRecentSessionOpenedPackages());
+                if (vd.isActive()) {
+                    String activePkg = vd.getActivePackage();
+                    if (activePkg != null && !activePkg.trim().isEmpty()) {
+                        opened.add(activePkg.trim());
+                    }
+                }
+                for (String pkg : opened) {
+                    if (targets.contains(pkg)) continue;
+                    if (guard && SensitiveApps.isSensitive(pkg)) {
+                        skipped.put(new JSONObject().put("package", pkg).put("reason", "blocked_app"));
+                        continue;
+                    }
+                    if (ShellPolicy.isProtectedFromForceStop(pkg, selfPkg, launcherPkg)
+                            || isPersistentSystemApp(pkg)) {
+                        skipped.put(new JSONObject().put("package", pkg).put("reason", "protected_app"));
+                        continue;
+                    }
+                    if (isInUseOnMainForClose(bridge, ax, pkg)) {
+                        skipped.put(new JSONObject().put("package", pkg).put("reason", "app_in_use_on_main"));
+                        continue;
+                    }
+                    targets.add(pkg);
+                }
+            }
+        }
+
+        boolean wasVdActive = vd.isActive();
+        String activeVdPkg = vd.getActivePackage();
+        if (targets.isEmpty() && useAllOpened) {
+            boolean closeVd = ShellPolicy.shouldAutoCloseVirtualDisplay(
+                    wasVdActive, activeVdPkg, targets, true, explicitCloseVd);
+            if (closeVd) {
+                vd.finishAndRelease();
+            }
+            JSONObject out = new JSONObject();
+            out.put("outcome", BridgeException.SENT);
+            out.put("closed", new JSONArray());
+            out.put("count", 0);
+            if (skipped.length() > 0) out.put("skipped", skipped);
+            if (closeVd) out.put("virtual_display_closed", true);
+            out.put("note", "No eligible background apps to close.");
+            return out;
+        }
+
+        boolean closeVd = ShellPolicy.shouldAutoCloseVirtualDisplay(
+                wasVdActive, activeVdPkg, targets, useAllOpened, explicitCloseVd);
+        if (closeVd) {
+            vd.finishAndRelease();
+        }
+
+        JSONArray closed = new JSONArray();
+        for (String pkg : targets) {
+            int code = forceStopWithRetry(pkg);
+            if (code == ShellBridge.CLOSE_OK) {
+                closed.put(pkg);
+                vd.markPackageClosed(pkg);
+            } else if (singleStrictMode) {
+                if (code == ShellBridge.CLOSE_IN_USE_ON_MAIN) {
+                    throw BridgeException.notSent("app_in_use_on_main",
+                            pkg + " is currently open on your main screen.");
+                }
+                if (code == ShellBridge.CLOSE_PROTECTED) {
+                    throw BridgeException.notSent("protected_app",
+                            pkg + " is protected and cannot be force-stopped.");
+                }
+                throw BridgeException.notSent("close_failed", "Shell helper could not force-stop " + pkg + ".");
+            } else {
+                String reason = code == ShellBridge.CLOSE_IN_USE_ON_MAIN ? "app_in_use_on_main"
+                        : code == ShellBridge.CLOSE_PROTECTED ? "protected_app"
+                        : "close_failed";
+                skipped.put(new JSONObject().put("package", pkg).put("reason", reason));
+            }
+        }
+
+        JSONObject out = new JSONObject();
+        out.put("outcome", BridgeException.SENT);
+        out.put("closed", closed);
+        out.put("count", closed.length());
+        if (singleStrictMode && closed.length() == 1) {
+            out.put("package", closed.getString(0));
+        }
+        if (skipped.length() > 0) {
+            out.put("skipped", skipped);
+        }
+        if (closeVd) {
+            out.put("virtual_display_closed", true);
         }
         return out;
     }

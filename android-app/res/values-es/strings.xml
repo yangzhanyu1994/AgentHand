@@ -378,6 +378,7 @@
     <string name="activity_tool_scroll">Desplazó la pantalla</string>
     <string name="activity_tool_global_action">Pulsó un botón del sistema</string>
     <string name="activity_tool_open_app">Abrió una app</string>
+    <string name="activity_tool_close_app">Cerró una app</string>
     <string name="activity_tool_open_url">Abrió un enlace</string>
     <string name="activity_tool_reply_notification">Respondió a una notificación</string>
     <string name="activity_tool_read_list">Leyó una lista</string>

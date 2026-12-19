@@ -1076,6 +1076,73 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         return ACC_ENABLE_OK;
     }
 
+    /**
+     * 移除非主屏前台的任务卡片并强停指定业务应用进程，防止后台持续驻留耗电。
+     */
+    @Override
+    @SuppressLint("PrivateApi")
+    public int forceStopApp(String packageName) {
+        if (!isValidPackage(packageName)) return CLOSE_ERROR;
+        if (ShellPolicy.isProtectedFromForceStop(packageName, null, null)) {
+            return CLOSE_PROTECTED;
+        }
+        try {
+            if (inUseOnMainScreen(packageName)) {
+                return CLOSE_IN_USE_ON_MAIN;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "forceStopApp main screen check failed for " + packageName, t);
+            return CLOSE_ERROR;
+        }
+        // 先清理非主屏前台可见的任务卡片（best-effort），再强停进程
+        try {
+            List<Integer> scanDisplays = new ArrayList<>();
+            scanDisplays.add(Display.DEFAULT_DISPLAY);
+            synchronized (displays) {
+                scanDisplays.addAll(displays.keySet());
+            }
+            Method removeTask = null;
+            try {
+                removeTask = taskManager.getClass().getMethod("removeTask", int.class);
+            } catch (Throwable ignored) {
+            }
+            if (removeTask != null) {
+                for (int did : scanDisplays) {
+                    try {
+                        List<Object> tasks = tasksOn(did);
+                        for (int i = 0; i < tasks.size(); i++) {
+                            Object t = tasks.get(i);
+                            if (!taskHasPackage(t, packageName)) continue;
+                            if (did == Display.DEFAULT_DISPLAY && isTaskVisible(t, i)) continue;
+                            int taskId = taskIdField.getInt(t);
+                            if (taskId > 0) {
+                                try {
+                                    removeTask.invoke(taskManager, taskId);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+            if (am != null) {
+                Method stopM = am.getClass().getMethod("forceStopPackage", String.class, int.class);
+                stopM.invoke(am, packageName, USER_CURRENT);
+                return CLOSE_OK;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "forceStopPackage reflection failed, falling back to am force-stop", t);
+        }
+        boolean stopped = exec("am", "force-stop", "--user", "current", packageName) == 0
+                || exec("am", "force-stop", packageName) == 0;
+        return stopped ? CLOSE_OK : CLOSE_ERROR;
+    }
+
     private String readSecureSetting(String key) {
         try {
             if (context != null) {

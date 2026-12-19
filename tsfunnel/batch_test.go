@@ -345,3 +345,31 @@ func TestPhoneBatchAutoRetriesTransientNoFocusedField(t *testing.T) {
 		t.Fatalf("expected 2 type attempts after transient no_focused_field, got %d", typeAttempts)
 	}
 }
+
+func TestPhoneBatchIncludesCloseAppStep(t *testing.T) {
+	var seen []bridgeRequest
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		seen = append(seen, req)
+		if req.Action == "close_app" {
+			return map[string]any{"outcome": outcomeSent, "closed": []string{"com.taobao.idlefish"}, "count": 1}
+		}
+		return map[string]any{"outcome": outcomeSent}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeFull})
+
+	text, isErr := callTool(t, app, ctx, "phone_batch", map[string]any{
+		"steps": []any{
+			map[string]any{"action": "open_app", "app": "闲鱼"},
+			map[string]any{"action": "close_app", "app": "闲鱼"},
+		},
+	})
+	if isErr {
+		t.Fatalf("phone_batch with close_app failed: %s", text)
+	}
+	if len(seen) != 2 || seen[0].Action != "open_app" || seen[1].Action != "close_app" {
+		t.Fatalf("unexpected bridge requests: %+v", seen)
+	}
+	if seen[1].Params["app"] != "闲鱼" {
+		t.Errorf("close_app step app mismatch: %+v", seen[1].Params)
+	}
+}

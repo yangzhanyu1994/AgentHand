@@ -52,6 +52,9 @@ var errorHints = map[string]string{
 	"virtual_display_not_active":     "Nothing was sent. Virtual display mode is enabled, but no virtual display session is active. Call phone_open_app first to launch an app on the virtual display, or switch execution mode to main_screen.",
 	"confirmation_required":          "Nothing was sent. This high-risk action requires the phone owner's confirmation. Show approval_url to the user and retry with approval_id after they approve.",
 	"approval_required":              "Nothing was sent. Switching execution mode requires the phone owner's confirmation. Show approval_url to the user and retry with approval_id after they approve.",
+	"shell_required":                 "Nothing was sent. Closing background apps requires the Shizuku/Shell helper to be connected. Ask the user to start Shizuku and open AgentHand.",
+	"protected_app":                  "Nothing was sent. This app is a protected system, persistent, launcher, IME, Shizuku, or AgentHand app and cannot be force-stopped.",
+	"close_failed":                   "The Shell helper could not force-stop the target app. Verify Shizuku is running and retry, or check phone_status.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a

@@ -7,7 +7,7 @@ const mcpInstructions = "AgentHand drives a real Android phone. " +
 	"Input tools return the settled screen (`return_tree:false` skips it). " +
 	"Use `phone_batch` to run multiple known steps in one call without intermediate trees, `phone_script` for loops/branching, `phone_wait` instead of polling, and `phone_read_list` to collect a list. " +
 	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
-	"When done with background virtual-display tasks (after confirming the final result), call `phone_global_action`(action:\"home\", return_tree:false) to close it immediately."
+	"When done with background tasks, call `phone_close_app` to force-stop the opened app(s) and close the virtual display (or `phone_global_action` home to leave apps running)."
 
 type toolSpec struct {
 	action   string
@@ -31,6 +31,7 @@ var toolActions = map[string]toolSpec{
 	"phone_scroll":             {"scroll", true, screenControl, false},
 	"phone_global_action":      {"global_action", true, screenControl, false},
 	"phone_open_app":           {"open_app", true, screenControl, false},
+	"phone_close_app":          {"close_app", true, screenNone, false},
 	"phone_open_url":           {"open_url", true, screenControl, false},
 	"phone_reply_notification": {"reply_notification", true, screenNone, false},
 	"phone_read_list":          {"read_list", true, screenControl, false},
@@ -251,6 +252,21 @@ var mcpTools = []map[string]any{
 		}),
 	},
 	{
+		"name":        "phone_close_app",
+		"description": "Force-stop background app(s) via Shizuku/Shell helper and remove their non-main task cards to prevent idle battery drain. Pass app for one app, apps for up to 20 apps, or omit arguments (or set all_opened:true) to close all apps opened in recent background virtual-display sessions (last 10 min). Protects system/persistent apps, AgentHand, Shizuku, default launcher, IMEs, Sensitive App Guard apps, and any app currently visible on the user's main screen. Automatically finishes and closes the virtual display when closing its active app or all_opened (override with close_virtual_display).",
+		"inputSchema": schema(nil, map[string]any{
+			"app": prop("string", "Single app display name or package name to force-stop."),
+			"apps": map[string]any{
+				"type":        "array",
+				"maxItems":    20,
+				"description": "Up to 20 app display names or package names to force-stop.",
+				"items":       map[string]any{"type": "string"},
+			},
+			"all_opened":            prop("boolean", "Force-stop all apps opened in recent background virtual-display sessions (default true when app and apps are omitted)."),
+			"close_virtual_display": prop("boolean", "Whether to finish and close the active virtual display. Defaults to true when closing its active app or all_opened."),
+		}),
+	},
+	{
 		"name":        "phone_open_url",
 		"description": "Open an http(s) URL with the phone's default handler and return the resulting screen. App schemes (e.g. geo: or spotify:) need allow_deep_link:true; intent:, file: and content: URLs are always refused.",
 		"inputSchema": schema([]string{"url"}, map[string]any{
@@ -334,12 +350,12 @@ var mcpTools = []map[string]any{
 				"type":        "array",
 				"minItems":    1,
 				"maxItems":    20,
-				"description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep) plus that action's fields (and optional retries 0..2, retry_delay_ms 0..2000).",
+				"description": "Ordered list of step objects. Each object requires `action` (open_app, close_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep) plus that action's fields (and optional retries 0..2, retry_delay_ms 0..2000).",
 				"items": map[string]any{
 					"type": "object",
 					"required": []string{"action"},
 					"properties": map[string]any{
-						"action":         prop("string", "Action name: open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep."),
+						"action":         prop("string", "Action name: open_app, close_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep."),
 						"retries":        map[string]any{"type": "integer", "minimum": 0, "maximum": 2, "description": "Auto-retries (0-2) on not_sent/read transient failures (never retries outcome=unknown)."},
 						"retry_delay_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": 2000, "description": "Wait milliseconds before retrying (default 400)."},
 					},

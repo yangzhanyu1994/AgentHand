@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.shell;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -211,6 +212,53 @@ public final class ShellPolicy {
         if (trimmed.isEmpty()) return false;
         if ("android".equals(trimmed) || "com.android.systemui".equals(trimmed)) return false;
         return selfPkg == null || !selfPkg.equals(trimmed);
+    }
+
+    /**
+     * 判断目标包名是否属于系统关键组件、自身、Shizuku、默认桌面或输入法，禁止强停。
+     */
+    public static boolean isProtectedFromForceStop(String pkg, String selfPkg, String launcherPkg) {
+        if (pkg == null) return true;
+        String trimmed = pkg.trim();
+        if (trimmed.isEmpty()) return true;
+        if ("android".equals(trimmed)
+                || "com.android.systemui".equals(trimmed)
+                || "com.android.phone".equals(trimmed)
+                || "com.android.settings".equals(trimmed)
+                || "com.android.nfc".equals(trimmed)
+                || "com.android.bluetooth".equals(trimmed)
+                || "com.android.keychain".equals(trimmed)
+                || "com.android.shell".equals(trimmed)
+                || "moe.shizuku.privileged.api".equals(trimmed)
+                || "com.samsung.android.honeyboard".equals(trimmed)) {
+            return true;
+        }
+        if (selfPkg != null && !selfPkg.isEmpty() && selfPkg.equals(trimmed)) return true;
+        if (launcherPkg != null && !launcherPkg.isEmpty() && launcherPkg.equals(trimmed)) return true;
+        return trimmed.startsWith("com.android.providers.")
+                || trimmed.startsWith("com.android.server.")
+                || trimmed.startsWith("com.google.android.inputmethod.")
+                || trimmed.startsWith("com.samsung.android.honeyboard.");
+    }
+
+    /**
+     * 判断关闭后台应用时是否应顺带优雅收尾并释放当前后台虚拟屏。
+     */
+    public static boolean shouldAutoCloseVirtualDisplay(
+            boolean virtualActive,
+            String activeVirtualPkg,
+            Collection<String> closedPackages,
+            boolean allOpened,
+            Boolean explicitCloseVirtualDisplay) {
+        if (!virtualActive) return false;
+        if (explicitCloseVirtualDisplay != null) {
+            return explicitCloseVirtualDisplay.booleanValue();
+        }
+        if (allOpened) return true;
+        return activeVirtualPkg != null
+                && !activeVirtualPkg.isEmpty()
+                && closedPackages != null
+                && closedPackages.contains(activeVirtualPkg);
     }
 
     /**

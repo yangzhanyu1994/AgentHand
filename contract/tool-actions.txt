@@ -21,6 +21,7 @@ phone_type | type | yes | control
 phone_scroll | scroll | yes | control
 phone_global_action | global_action | yes | control
 phone_open_app | open_app | yes | control
+phone_close_app | close_app | yes | none
 phone_open_url | open_url | yes | control
 phone_reply_notification | reply_notification | yes | none
 phone_read_list | read_list | yes | control

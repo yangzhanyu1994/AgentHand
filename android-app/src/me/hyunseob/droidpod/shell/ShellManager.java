@@ -554,6 +554,13 @@ public final class ShellManager {
         }
     }
 
+    /** 遇到旧版 Shizuku UserService 不识别新事务号时强制解绑，供后续重连拉起新版助手。 */
+    public void rebindShizukuUserServiceIfNeeded(Context ctx) {
+        if (activeMode == Mode.SHIZUKU) {
+            forceRebindShizukuUserService(ctx != null ? ctx.getApplicationContext() : appContext);
+        }
+    }
+
     private void forceRebindShizukuUserService(Context ctx) {
         try {
             shizuku.unbindUserService(ctx, true);

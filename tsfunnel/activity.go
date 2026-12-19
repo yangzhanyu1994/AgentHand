@@ -131,7 +131,7 @@ var activityCodes = func() map[string]bool {
 		"accessibility_disabled", "accessibility_not_bound", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_in_use_on_main", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "approval_required", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
-		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "confirmation_required", "deep_link_not_allowed",
+		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "close_failed", "confirmation_required", "deep_link_not_allowed",
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",
 		"ime_text_unavailable", "ime_unsupported", "ime_unverified", "in_flight", "insufficient_scope", "internal_error",
@@ -139,10 +139,10 @@ var activityCodes = func() map[string]bool {
 		"no_focused_field", "no_handler", "no_ime_action", "no_list", "no_match", "no_screenshot",
 		"no_scroll_area", "node_disabled", "not_editable", "not_replyable", "not_scrollable", "not_visible",
 		"notification_changed", "notification_gone", "notification_listener_disabled", "obscured",
-		"operation_id_conflict", "out_of_bounds", "paused", "protected_ui", "reached_end", "request_cancelled", "revoked",
+		"operation_id_conflict", "out_of_bounds", "paused", "protected_app", "protected_ui", "reached_end", "request_cancelled", "revoked",
 		"screen_off", "screenshot_failed", "screenshot_timeout", "script_changed", "script_delete_failed",
 		"script_disabled", "script_not_approved", "script_not_found", "script_policy_blocked",
-		"script_save_failed", "set_text_failed", "stale_node", "stale_screenshot", "unknown_action", "unknown_tool",
+		"script_save_failed", "set_text_failed", "shell_required", "stale_node", "stale_screenshot", "unknown_action", "unknown_tool",
 		"unsupported", "virtual_display_not_active", "virtual_display_unavailable", "wait_timeout", "wake_failed", activityOtherCode,
 	} {
 		m[c] = true

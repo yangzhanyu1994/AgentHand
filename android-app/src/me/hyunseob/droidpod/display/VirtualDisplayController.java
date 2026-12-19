@@ -22,7 +22,12 @@ import android.view.Display;
 import android.view.Surface;
 import android.view.WindowManager;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -109,6 +114,7 @@ public final class VirtualDisplayController {
     private long lastNonBlackFrameUptimeMs;
 
     private static final long RECOVERABLE_PACKAGE_TTL_MS = 5 * 60_000L;
+    private static final long SESSION_OPENED_TTL_MS = 10 * 60_000L;
 
     private volatile boolean interactiveQuality;
     private volatile boolean manualTakeover;
@@ -137,6 +143,7 @@ public final class VirtualDisplayController {
 
     private final Set<String> mutedPackages = new HashSet<>();
     private final Set<String> userUnmutedPackages = new HashSet<>();
+    private final LinkedHashMap<String, Long> sessionOpenedPackages = new LinkedHashMap<>();
 
     private final Runnable processRunnable = new Runnable() {
         @Override
@@ -196,6 +203,75 @@ public final class VirtualDisplayController {
         this.activePackage = next;
         this.lastAppPackage = next;
         this.lastAppPackageAtUptimeMs = SystemClock.uptimeMillis();
+        recordSessionOpenedPackage(next);
+    }
+
+    /** 记录近期在后台虚拟屏会话中打开过的业务包名，供任务结束一键清理（不受释放虚拟屏影响）。 */
+    public void recordSessionOpenedPackage(String pkg) {
+        String next = pkg == null ? "" : pkg.trim();
+        Context ctx = appContext;
+        String selfPkg = ctx != null ? ctx.getPackageName() : "";
+        if (!ShellPolicy.isRecoverableAppPackage(next, selfPkg)) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        synchronized (sessionOpenedPackages) {
+            sessionOpenedPackages.remove(next);
+            sessionOpenedPackages.put(next, now);
+        }
+    }
+
+    /** 返回 10 分钟内后台虚拟屏打开过的全部有效业务包名副本，并顺带清理过期项。 */
+    public List<String> getRecentSessionOpenedPackages() {
+        long now = SystemClock.uptimeMillis();
+        List<String> out = new ArrayList<>();
+        synchronized (sessionOpenedPackages) {
+            Iterator<Map.Entry<String, Long>> it = sessionOpenedPackages.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Long> e = it.next();
+                Long at = e.getValue();
+                if (at == null || at <= 0L || (now - at) > SESSION_OPENED_TTL_MS) {
+                    it.remove();
+                } else {
+                    out.add(e.getKey());
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 在应用被强停后移除会话记录与可恢复记忆，避免后续被误自动拉回。 */
+    public void markPackageClosed(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return;
+        String target = pkg.trim();
+        synchronized (sessionOpenedPackages) {
+            sessionOpenedPackages.remove(target);
+        }
+        synchronized (this) {
+            if (target.equals(this.activePackage)) {
+                this.activePackage = "";
+                consecutiveStuckInputs = 0;
+            }
+            if (target.equals(this.lastAppPackage)) {
+                this.lastAppPackage = "";
+                this.lastAppPackageAtUptimeMs = 0L;
+            }
+        }
+    }
+
+    /** 主屏息屏时强制复位浮窗展开与接管态，避免虚拟屏整晚无法空闲回收。 */
+    public void onMainScreenOff() {
+        this.pipExpanded = false;
+        this.manualTakeover = false;
+        this.pipAllowed = false;
+        setInteractiveQuality(false);
+        if (isActive()) {
+            synchronized (idleTimerLock) {
+                if (inFlightActions == 0) {
+                    scheduleIdleReleaseLocked();
+                }
+            }
+        }
     }
 
     /** 获取可用于自动重建恢复的目标业务包名（优先当前包，其次 5 分钟内的最近有效记忆）。 */

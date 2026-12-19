@@ -505,6 +505,9 @@ public class BridgeService extends Service {
                 public void onReceive(Context context, Intent intent) {
                     if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
                         PhoneAccessibilityService.releaseScreenHold();
+                        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+                        if (ax != null) ax.hidePipOverlay();
+                        VirtualDisplayController.get().onMainScreenOff();
                         return;
                     }
                     refreshPowerAndDataState(context);

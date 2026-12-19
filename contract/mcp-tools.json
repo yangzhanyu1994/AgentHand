@@ -594,6 +594,35 @@
         "name": "phone_open_app"
       },
       {
+        "description": "Force-stop background app(s) via Shizuku/Shell helper and remove their non-main task cards to prevent idle battery drain. Pass app for one app, apps for up to 20 apps, or omit arguments (or set all_opened:true) to close all apps opened in recent background virtual-display sessions (last 10 min). Protects system/persistent apps, AgentHand, Shizuku, default launcher, IMEs, Sensitive App Guard apps, and any app currently visible on the user's main screen. Automatically finishes and closes the virtual display when closing its active app or all_opened (override with close_virtual_display).",
+        "inputSchema": {
+          "properties": {
+            "all_opened": {
+              "description": "Force-stop all apps opened in recent background virtual-display sessions (default true when app and apps are omitted).",
+              "type": "boolean"
+            },
+            "app": {
+              "description": "Single app display name or package name to force-stop.",
+              "type": "string"
+            },
+            "apps": {
+              "description": "Up to 20 app display names or package names to force-stop.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20,
+              "type": "array"
+            },
+            "close_virtual_display": {
+              "description": "Whether to finish and close the active virtual display. Defaults to true when closing its active app or all_opened.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "phone_close_app"
+      },
+      {
         "description": "Open an http(s) URL with the phone's default handler and return the resulting screen. App schemes (e.g. geo: or spotify:) need allow_deep_link:true; intent:, file: and content: URLs are always refused.",
         "inputSchema": {
           "properties": {
@@ -934,11 +963,11 @@
               "type": "boolean"
             },
             "steps": {
-              "description": "Ordered list of step objects. Each object requires `action` (open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep) plus that action's fields (and optional retries 0..2, retry_delay_ms 0..2000).",
+              "description": "Ordered list of step objects. Each object requires `action` (open_app, close_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep) plus that action's fields (and optional retries 0..2, retry_delay_ms 0..2000).",
               "items": {
                 "properties": {
                   "action": {
-                    "description": "Action name: open_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep.",
+                    "description": "Action name: open_app, close_app, open_url, click, type, scroll, wait, wait_for, global_action, get_tree, read_list, or sleep.",
                     "type": "string"
                   },
                   "retries": {

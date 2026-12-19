@@ -93,6 +93,15 @@ public interface ShellBridge extends IInterface {
 
     int enableAccessibilityServiceStatus(String componentFlat) throws RemoteException;
 
+    // 严禁把 CLOSE_OK 设为 0：旧版助手拒绝未知事务号时 reply.readInt() 会返回默认值 0
+    int CLOSE_UNKNOWN_OR_OLD_HELPER = 0;
+    int CLOSE_OK = 1;
+    int CLOSE_IN_USE_ON_MAIN = 2;
+    int CLOSE_PROTECTED = 3;
+    int CLOSE_ERROR = 4;
+
+    int forceStopApp(String packageName) throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -128,7 +137,8 @@ public interface ShellBridge extends IInterface {
         static final int TX_CAPTURE_DISPLAY_JPEG = FIRST_CALL_TRANSACTION + 24;
         static final int TX_ENABLE_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 25;
         static final int TX_ENABLE_ACCESSIBILITY_STATUS = FIRST_CALL_TRANSACTION + 26;
-        static final int TX_MAX = TX_ENABLE_ACCESSIBILITY_STATUS;
+        static final int TX_FORCE_STOP_APP = FIRST_CALL_TRANSACTION + 27;
+        static final int TX_MAX = TX_FORCE_STOP_APP;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -392,6 +402,13 @@ public interface ShellBridge extends IInterface {
                 case TX_ENABLE_ACCESSIBILITY_STATUS: {
                     String componentFlat = data.readString();
                     int res = enableAccessibilityServiceStatus(componentFlat);
+                    reply.writeNoException();
+                    reply.writeInt(res);
+                    return true;
+                }
+                case TX_FORCE_STOP_APP: {
+                    String packageName = data.readString();
+                    int res = forceStopApp(packageName);
                     reply.writeNoException();
                     reply.writeInt(res);
                     return true;
@@ -863,6 +880,23 @@ public interface ShellBridge extends IInterface {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeString(componentFlat);
                 remote.transact(Stub.TX_ENABLE_ACCESSIBILITY_STATUS, data, reply, 0);
+                reply.readException();
+                return reply.readInt();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public int forceStopApp(String packageName) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(packageName);
+                boolean ok = remote.transact(Stub.TX_FORCE_STOP_APP, data, reply, 0);
+                if (!ok) return CLOSE_UNKNOWN_OR_OLD_HELPER;
                 reply.readException();
                 return reply.readInt();
             } finally {
