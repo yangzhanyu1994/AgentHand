@@ -22,6 +22,7 @@ import android.system.OsConstants;
 import android.system.StructPollfd;
 
 import java.io.FileDescriptor;
+import java.io.InterruptedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -933,7 +934,8 @@ public final class ShellCallAudio {
 
     @FunctionalInterface
     private interface IoInt {
-        int run() throws ErrnoException;
+        /** Os.read / Os.write declare both checked exceptions. */
+        int run() throws ErrnoException, InterruptedIOException;
     }
 
     @FunctionalInterface
@@ -1001,12 +1003,20 @@ public final class ShellCallAudio {
         Os.fcntlInt(fd, OsConstants.F_SETFL, flags | OsConstants.O_NONBLOCK);
     }
 
+    /**
+     * Non-blocking pipe I/O: treat EAGAIN / EINTR / InterruptedIOException as "no
+     * progress this tick" (0), matching Mika. Partial InterruptedIOException
+     * transfers still count as progress.
+     */
     private static int noWouldBlock(IoInt block) throws ErrnoException {
         try {
             return block.run();
         } catch (ErrnoException e) {
             if (e.errno == OsConstants.EAGAIN || e.errno == OsConstants.EINTR) return 0;
             throw e;
+        } catch (InterruptedIOException e) {
+            // Same transient class as EINTR: keep the PCM pump running.
+            return Math.max(0, e.bytesTransferred);
         }
     }
 
