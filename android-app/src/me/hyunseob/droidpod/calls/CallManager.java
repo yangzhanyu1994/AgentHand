@@ -109,11 +109,15 @@ public final class CallManager {
         public final String activePhase;
         public final String activeCaller;
         public final String detail;
+        public final int ringTimeoutSec;
+        public final long lastCallEndedAt;
+        public final int lastCallDurationSec;
 
         UiSnapshot(boolean enabled, AnswerMode answerMode, boolean phonePermissions,
                    boolean companionSupported, boolean companionReady, boolean shellConnected,
                    boolean audioVerified, boolean credentialsConfigured, boolean aiActive,
-                   String activePhase, String activeCaller, String detail) {
+                   String activePhase, String activeCaller, String detail,
+                   int ringTimeoutSec, long lastCallEndedAt, int lastCallDurationSec) {
             this.enabled = enabled;
             this.answerMode = answerMode;
             this.phonePermissions = phonePermissions;
@@ -126,6 +130,9 @@ public final class CallManager {
             this.activePhase = activePhase != null ? activePhase : "";
             this.activeCaller = activeCaller != null ? activeCaller : "";
             this.detail = detail != null ? detail : "";
+            this.ringTimeoutSec = ringTimeoutSec;
+            this.lastCallEndedAt = lastCallEndedAt;
+            this.lastCallDurationSec = lastCallDurationSec;
         }
     }
 
@@ -133,7 +140,7 @@ public final class CallManager {
         void onResult(boolean ok, String kind, Long code, long elapsedMs);
     }
 
-    /** 主线程安全的无阻塞状态快照，供设置界面状态栏刷新。 */
+    /** 主线程安全的无阻塞状态快照，供主页仪表板与设置界面刷新。 */
     public UiSnapshot uiSnapshot() {
         Tracked active = activeTracked();
         String phase = "";
@@ -142,6 +149,14 @@ public final class CallManager {
             phase = active.call == null ? "dialing" : phaseName(active.call.getState());
             caller = (active.name != null && !active.name.isEmpty()) ? active.name
                     : (active.number != null ? active.number : "");
+        }
+        long lastEnded = 0L;
+        int lastDur = 0;
+        java.util.List<CallHistory.Entry> recent = history.recent(1);
+        if (!recent.isEmpty()) {
+            CallHistory.Entry last = recent.get(0);
+            lastEnded = last.endedAt > 0L ? last.endedAt : last.startedAt;
+            lastDur = last.durationSec;
         }
         return new UiSnapshot(
                 settings.enabled(),
@@ -155,7 +170,10 @@ public final class CallManager {
                 aiSession != null,
                 phase,
                 caller,
-                detail);
+                detail,
+                settings.ringTimeoutSeconds(),
+                lastEnded,
+                lastDur);
     }
 
     public void onShellReady() {

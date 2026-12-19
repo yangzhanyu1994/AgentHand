@@ -63,8 +63,10 @@ import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellManager;
@@ -118,6 +120,36 @@ public class MainActivity extends Activity {
     private int manualSetupStep = -1;
     private OnBackInvokedCallback backCallback;
     private boolean backCallbackRegistered = false;
+
+    private static final String SEC_NETWORK = "network";
+    private static final String SEC_CHECKS = "checks";
+    private static final String SEC_CALL = "call";
+    private static final String SEC_DISPLAY = "display";
+    private static final String SEC_WEBHOOK = "webhook";
+    private static final String SEC_PRIVACY = "privacy";
+    private static final String SEC_SCRIPTS = "scripts";
+
+    /** 当前展开的设置手风琴分组（null 表示全部收起，保持设置页清爽）。 */
+    private String openSettingSection = null;
+    /** 主页配对卡片的手动展开覆盖；null 时按是否已有客户端自动决定。 */
+    private Boolean connectExpandedOverride = null;
+    /** AI 电话设置内「火山凭据、开场白与人设」二级折叠状态。 */
+    private boolean callCredsExpanded = false;
+
+    // 主页 2×2 仪表板卡片与紧凑连接条
+    private DashboardTile tileMcp;
+    private DashboardTile tileCall;
+    private DashboardTile tileCompanion;
+    private DashboardTile tileProtect;
+    private TextView connectCodeSummary;
+    private TextView connectHintText;
+    private TextView connectArrowText;
+    private Button connectCopyUrlQuickBtn;
+    private LinearLayout connectBodyBox;
+    private final Map<String, SettingAccordion> accordions = new LinkedHashMap<>();
+    private Switch keepScreenSwitch;
+    private TextView callCredsArrow;
+    private LinearLayout callCredsBody;
 
     // Navigation & top-level containers
     private ScrollView scroll;
@@ -383,6 +415,30 @@ public class MainActivity extends Activity {
         updateUi();
     }
 
+    /** 切换至设置页并自动展开、滚动定位到指定配置分组（供主页 2×2 仪表板卡片直达使用）。 */
+    private void openSettingsSection(String key) {
+        openSettingSection = key;
+        checksExpanded = SEC_CHECKS.equals(key);
+        if (activeTab != TAB_SETTINGS) {
+            activeTab = TAB_SETTINGS;
+            syncBackCallback(true);
+        }
+        updateUi();
+        scroll.post(() -> {
+            SettingAccordion acc = accordions.get(key);
+            if (acc == null) return;
+            Rect r = new Rect(0, 0, acc.card.getWidth(), acc.card.getHeight());
+            scroll.offsetDescendantRectToMyCoords(acc.card, r);
+            scroll.smoothScrollTo(0, Math.max(0, r.top - dp(12)));
+        });
+    }
+
+    private void toggleSettingsSection(String key) {
+        openSettingSection = key.equals(openSettingSection) ? null : key;
+        checksExpanded = SEC_CHECKS.equals(openSettingSection);
+        updateUi();
+    }
+
     // ---- First-Run Setup View --------------------------------------------
 
     private LinearLayout buildSetupView() {
@@ -524,10 +580,7 @@ public class MainActivity extends Activity {
         warningText = text("", 13, AMBER_TEXT, true);
         warningText.setLineSpacing(dp(2), 1f);
         warningActionBtn = button(getString(R.string.action_checks), false);
-        warningActionBtn.setOnClickListener(v -> {
-            checksExpanded = true;
-            selectTab(TAB_SETTINGS);
-        });
+        warningActionBtn.setOnClickListener(v -> openSettingsSection(SEC_CHECKS));
         warningHeader.addView(warningText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams flp = wrap();
         flp.leftMargin = dp(10);
@@ -540,8 +593,76 @@ public class MainActivity extends Activity {
         warningBanner.addView(warningChecksList, topMargin(8));
         container.addView(warningBanner, topMargin(12));
 
-        // 3) Connect Card (Pairing Code + MCP URL)
+        // 3) 2×2 核心子系统运行态势仪表板（点击任意卡片直达对应设置分组）
+        LinearLayout overviewHeader = new LinearLayout(this);
+        overviewHeader.setOrientation(LinearLayout.HORIZONTAL);
+        overviewHeader.setGravity(Gravity.CENTER_VERTICAL);
+        overviewHeader.setPadding(dp(2), 0, dp(2), 0);
+        overviewHeader.addView(text(getString(R.string.dash_section_overview), 12, TEXT_DIM, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        overviewHeader.addView(text(getString(R.string.dash_section_hint), 11, BLUE, false), wrap());
+        container.addView(overviewHeader, topMargin(14));
+
+        tileMcp = new DashboardTile(getString(R.string.dash_tile_mcp), () -> openSettingsSection(SEC_NETWORK));
+        tileCall = new DashboardTile(getString(R.string.dash_tile_call), () -> openSettingsSection(SEC_CALL));
+        tileCompanion = new DashboardTile(getString(R.string.dash_tile_companion), () -> openSettingsSection(SEC_DISPLAY));
+        tileProtect = new DashboardTile(getString(R.string.dash_tile_protect), () -> openSettingsSection(SEC_PRIVACY));
+
+        container.addView(tileRow(tileMcp.box, tileCall.box), topMargin(8));
+        container.addView(tileRow(tileCompanion.box, tileProtect.box), topMargin(10));
+
+        // 4) 智能折叠配对与接入卡片（未配对时自动展开，已配对后默认折叠为紧凑一行）
         LinearLayout connectCard = card();
+        connectCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        LinearLayout connectHeader = new LinearLayout(this);
+        connectHeader.setOrientation(LinearLayout.HORIZONTAL);
+        connectHeader.setGravity(Gravity.CENTER_VERTICAL);
+        connectHeader.setOnClickListener(v -> {
+            boolean cur = connectBodyBox.getVisibility() == View.VISIBLE;
+            connectExpandedOverride = !cur;
+            updateUi();
+        });
+
+        LinearLayout connectTitleCol = new LinearLayout(this);
+        connectTitleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout connectTitleLine = new LinearLayout(this);
+        connectTitleLine.setOrientation(LinearLayout.HORIZONTAL);
+        connectTitleLine.setGravity(Gravity.CENTER_VERTICAL);
+        connectTitleLine.addView(text(getString(R.string.dash_connect_title), 14, TEXT, true), wrap());
+        connectCodeSummary = text("", 12, TEXT_DIM, false);
+        connectCodeSummary.setTypeface(Typeface.MONOSPACE);
+        connectCodeSummary.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams cslp = wrap();
+        cslp.leftMargin = dp(8);
+        connectTitleLine.addView(connectCodeSummary, cslp);
+        connectTitleCol.addView(connectTitleLine);
+
+        connectHintText = text(getString(R.string.dash_connect_hint_collapsed), 11, TEXT_DIM, false);
+        connectHintText.setSingleLine(true);
+        connectHintText.setEllipsize(TextUtils.TruncateAt.END);
+        connectTitleCol.addView(connectHintText, topMargin(2));
+        connectHeader.addView(connectTitleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        connectCopyUrlQuickBtn = button(getString(R.string.dash_copy_url_short), false);
+        connectCopyUrlQuickBtn.setTextSize(12);
+        connectCopyUrlQuickBtn.setMinHeight(dp(36));
+        connectCopyUrlQuickBtn.setMinimumHeight(dp(36));
+        connectCopyUrlQuickBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        connectCopyUrlQuickBtn.setOnClickListener(v -> copy(getString(R.string.mcp_url_label), BridgeState.get().mcpUrl, false));
+        LinearLayout.LayoutParams qulp = wrap();
+        qulp.leftMargin = dp(8);
+        connectHeader.addView(connectCopyUrlQuickBtn, qulp);
+
+        connectArrowText = text("▸", 14, TEXT_DIM, true);
+        LinearLayout.LayoutParams arlp = wrap();
+        arlp.leftMargin = dp(10);
+        connectHeader.addView(connectArrowText, arlp);
+        connectCard.addView(connectHeader);
+
+        connectBodyBox = new LinearLayout(this);
+        connectBodyBox.setOrientation(LinearLayout.VERTICAL);
+        addDivider(connectBodyBox, 12);
 
         LinearLayout codeHeader = new LinearLayout(this);
         codeHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -557,7 +678,7 @@ public class MainActivity extends Activity {
         });
         codeHeader.addView(copyCodeLink, wrap());
         codeHeader.addView(regenCodeLink, wrap());
-        connectCard.addView(codeHeader);
+        connectBodyBox.addView(codeHeader, topMargin(10));
 
         codeText = text("", 32, TEXT, false);
         codeText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
@@ -565,12 +686,12 @@ public class MainActivity extends Activity {
         // Keeps the code out of accessibility trees that skip unimportant views;
         // PhoneAccessibilityService.ownSafe also redacts it as a second layer.
         codeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        connectCard.addView(codeText, topMargin(2));
+        connectBodyBox.addView(codeText, topMargin(2));
 
         TextView codeHint = text(getString(R.string.pairing_code_hint),
                 12, TEXT_DIM, false);
         codeHint.setLineSpacing(dp(2), 1f);
-        connectCard.addView(codeHint, topMargin(6));
+        connectBodyBox.addView(codeHint, topMargin(6));
 
         // Shown only while wrong codes have locked pairing. Anyone who can
         // reach the consent page can cause the lock; only this button lifts it.
@@ -584,9 +705,9 @@ public class MainActivity extends Activity {
         pairingUnlockLink.setOnClickListener(v -> unlockPairing());
         pairingLockBox.addView(pairingUnlockLink, wrap());
         pairingLockBox.setVisibility(View.GONE);
-        connectCard.addView(pairingLockBox, topMargin(6));
+        connectBodyBox.addView(pairingLockBox, topMargin(6));
 
-        addDivider(connectCard, 16);
+        addDivider(connectBodyBox, 14);
 
         LinearLayout urlHeader = new LinearLayout(this);
         urlHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -603,22 +724,22 @@ public class MainActivity extends Activity {
         });
         urlHeader.addView(copyUrlLink, wrap());
         urlHeader.addView(shareUrlLink, wrap());
-        connectCard.addView(urlHeader, topMargin(10));
+        connectBodyBox.addView(urlHeader, topMargin(10));
 
         connectionNames = text("", 15, TEXT, false);
         connectionNames.setTypeface(Typeface.MONOSPACE);
         connectionNames.setLineSpacing(dp(4), 1f);
-        connectCard.addView(connectionNames, topMargin(6));
+        connectBodyBox.addView(connectionNames, topMargin(6));
 
         urlText = text("", 13, TEXT, false);
         urlText.setTypeface(Typeface.MONOSPACE);
         urlText.setTextIsSelectable(true);
         urlText.setLineSpacing(dp(2), 1f);
-        connectCard.addView(urlText, topMargin(2));
+        connectBodyBox.addView(urlText, topMargin(2));
 
         agentGuide = new LinearLayout(this);
         agentGuide.setOrientation(LinearLayout.VERTICAL);
-        addDivider(agentGuide, 16);
+        addDivider(agentGuide, 14);
         agentHint = text("", 13, TEXT_DIM, false);
         agentHint.setLineSpacing(dp(2), 1f);
         agentGuide.addView(agentHint, topMargin(12));
@@ -626,18 +747,20 @@ public class MainActivity extends Activity {
         setupPromptButton = button(getString(R.string.action_copy_setup_prompt), false);
         agentGuide.addView(firstPromptButton, topMargin(10));
         agentGuide.addView(setupPromptButton, topMargin(10));
-        connectCard.addView(agentGuide);
-        container.addView(connectCard, topMargin(14));
+        connectBodyBox.addView(agentGuide);
 
-        // 4) Access & Protection Card
+        connectCard.addView(connectBodyBox);
+        container.addView(connectCard, topMargin(12));
+
+        // 5) 运行动态卡片（已授权客户端 + 最近活动；低频安全/显示开关已迁入设置）
         LinearLayout accessCard = card();
-        accessCard.addView(text(getString(R.string.access_card_title), 16, TEXT, true));
+        accessCard.addView(text(getString(R.string.dash_activity_card_title), 15, TEXT, true));
 
         clientsText = text("", 13, TEXT_DIM, false);
         clientsText.setLineSpacing(dp(2), 1f);
         revokeButton = dangerButton(getString(R.string.action_revoke_all));
         revokeButton.setOnClickListener(v -> confirmRevokeAll());
-        accessCard.addView(settingRow(getString(R.string.clients_label), clientsText, revokeButton), topMargin(14));
+        accessCard.addView(settingRow(getString(R.string.clients_label), clientsText, revokeButton), topMargin(12));
 
         clientsListBox = new LinearLayout(this);
         clientsListBox.setOrientation(LinearLayout.VERTICAL);
@@ -647,53 +770,18 @@ public class MainActivity extends Activity {
         clBg.setStroke(dp(1), STROKE);
         clientsListBox.setBackground(clBg);
         clientsListBox.setVisibility(View.GONE);
-        accessCard.addView(clientsListBox, topMargin(12));
+        accessCard.addView(clientsListBox, topMargin(10));
 
-        addDivider(accessCard, 14);
-
-        TextView guardDesc = text(getString(R.string.guard_desc),
-                12, TEXT_DIM, false);
-        guardDesc.setLineSpacing(dp(2), 1f);
-        guardSwitch = new Switch(this);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        guardSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
-        guardSwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
-        guardSwitch.setMinHeight(dp(48));
-        guardSwitch.setChecked(Prefs.sensitiveGuardEnabled(this));
-        guardSwitch.setOnCheckedChangeListener((v, on) -> {
-            Prefs.setSensitiveGuard(this, on);
-            Toast.makeText(this, on ? R.string.toast_guard_on : R.string.toast_guard_off, Toast.LENGTH_SHORT).show();
-        });
-        guardSwitch.setContentDescription(getString(R.string.guard_title));
-        accessCard.addView(settingRow(getString(R.string.guard_title), guardDesc, guardSwitch), topMargin(14));
-
-        addDivider(accessCard, 14);
-
-        TextView overlayDesc = text(getString(R.string.overlay_desc),
-                12, TEXT_DIM, false);
-        overlayDesc.setLineSpacing(dp(2), 1f);
-        overlaySwitch = new Switch(this);
-        overlaySwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
-        overlaySwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
-        overlaySwitch.setMinHeight(dp(48));
-        overlaySwitch.setChecked(Prefs.showOverlayEnabled(this));
-        overlaySwitch.setOnCheckedChangeListener((v, on) -> {
-            Prefs.setShowOverlay(this, on);
-            Toast.makeText(this, on ? R.string.toast_overlay_on : R.string.toast_overlay_off, Toast.LENGTH_SHORT).show();
-        });
-        overlaySwitch.setContentDescription(getString(R.string.overlay_title));
-        accessCard.addView(settingRow(getString(R.string.overlay_title), overlayDesc, overlaySwitch), topMargin(14));
-
-        addDivider(accessCard, 14);
+        addDivider(accessCard, 12);
 
         activityText = text("", 12, TEXT_DIM, false);
         activityText.setLineSpacing(dp(2), 1f);
         activityText.setId(R.id.activity_log);
         TextView viewActivity = inlineAction(getString(R.string.action_view), BLUE, true);
         viewActivity.setOnClickListener(v -> showActivity());
-        accessCard.addView(settingRow(getString(R.string.activity_title), activityText, viewActivity), topMargin(14));
+        accessCard.addView(settingRow(getString(R.string.activity_title), activityText, viewActivity), topMargin(12));
 
-        container.addView(accessCard, topMargin(14));
+        container.addView(accessCard, topMargin(12));
         return container;
     }
 
@@ -702,10 +790,14 @@ public class MainActivity extends Activity {
     private LinearLayout buildSettingsView() {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
+        accordions.clear();
 
-        // 1) Network & Hostname Card
-        LinearLayout netCard = card();
-        netCard.addView(text(getString(R.string.settings_network_title), 16, TEXT, true));
+        // 分区一：核心连接
+        container.addView(settingsGroupHeader(getString(R.string.settings_group_core)), topMargin(0));
+
+        // 1) 网络与 Tailscale
+        SettingAccordion netAcc = addAccordion(SEC_NETWORK, getString(R.string.settings_network_title));
+        LinearLayout netBody = netAcc.body;
 
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -724,14 +816,14 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         mlp.leftMargin = dp(4);
         modeRow.addView(modeTailnetSeg, mlp);
-        netCard.addView(modeRow, topMargin(12));
+        netBody.addView(modeRow, topMargin(2));
 
         TextView modeHint = text(getString(R.string.settings_network_mode_hint), 12, TEXT_DIM, false);
         modeHint.setLineSpacing(dp(2), 1f);
-        netCard.addView(modeHint, topMargin(8));
+        netBody.addView(modeHint, topMargin(8));
 
-        addDivider(netCard, 16);
-        netCard.addView(text(getString(R.string.settings_hostname_label), 13, TEXT_DIM, true), topMargin(14));
+        addDivider(netBody, 14);
+        netBody.addView(text(getString(R.string.settings_hostname_label), 13, TEXT_DIM, true), topMargin(12));
 
         SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
         hostInput = field(sp.getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME), "",
@@ -746,106 +838,24 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams hlp = wrap();
         hlp.leftMargin = dp(8);
         hostRow.addView(saveHost, hlp);
-        netCard.addView(hostRow, topMargin(8));
+        netBody.addView(hostRow, topMargin(8));
 
-        addDivider(netCard, 16);
+        addDivider(netBody, 14);
         TextView resetDesc = text(getString(R.string.settings_reset_tailscale_desc), 12, TEXT_DIM, false);
         resetDesc.setLineSpacing(dp(2), 1f);
         Button resetTailscale = dangerButton(getString(R.string.action_reset));
         resetTailscale.setOnClickListener(v -> confirmResetTailscale());
-        netCard.addView(settingRow(getString(R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
-                topMargin(14));
-        container.addView(netCard);
+        netBody.addView(settingRow(getString(R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
+                topMargin(12));
+        container.addView(netAcc.card, topMargin(8));
 
-        LinearLayout displayCard = card();
-        String keepTitle = getString(R.string.keep_screen_on_title);
-        TextView keepDesc = text(getString(R.string.keep_screen_on_detail), 12, TEXT_DIM, false);
-        keepDesc.setLineSpacing(dp(2), 1f);
-        Switch keepScreen = new Switch(this);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        keepScreen.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
-        keepScreen.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
-        keepScreen.setMinHeight(dp(48));
-        keepScreen.setContentDescription(keepTitle);
-        keepScreen.setChecked(Prefs.keepScreenOn(this));
-        keepScreen.setOnCheckedChangeListener((v, on) -> Prefs.setKeepScreenOn(this, on));
-        displayCard.addView(settingRow(keepTitle, keepDesc, keepScreen));
-        container.addView(displayCard, topMargin(14));
-
-        // 1.5) Background Virtual Display & Speed Card
-        container.addView(buildVirtualDisplayCard(), topMargin(14));
-
-        // 2) Notification Webhook Card
-        LinearLayout hookCard = card();
-        LinearLayout hookHeader = new LinearLayout(this);
-        hookHeader.setGravity(Gravity.CENTER_VERTICAL);
-        hookHeader.addView(text(getString(R.string.settings_webhook_title), 16, TEXT, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        webhookBadge = text("", 12, TEXT_DIM, true);
-        hookHeader.addView(webhookBadge, wrap());
-        hookCard.addView(hookHeader);
-
-        TextView hookDesc = text(getString(R.string.settings_webhook_desc),
-                12, TEXT_DIM, false);
-        hookDesc.setLineSpacing(dp(2), 1f);
-        hookCard.addView(hookDesc, topMargin(4));
-
-        hookCard.addView(text(getString(R.string.settings_webhook_url_label), 13, TEXT_DIM, true), topMargin(14));
-        // Visible-password keeps the URL readable here while PhoneAccessibilityService
-        // treats it as a password field and never reads it back to remote clients.
-        webhookUrlInput = field(Prefs.webhookUrl(this), getString(R.string.settings_webhook_url_hint),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        hookCard.addView(webhookUrlInput, fieldParams());
-
-        hookCard.addView(text(getString(R.string.settings_webhook_secret_label), 13, TEXT_DIM, true), topMargin(12));
-        webhookSecretInput = field(Prefs.webhookSecret(this), getString(R.string.settings_webhook_secret_hint),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        hookCard.addView(webhookSecretInput, fieldParams());
-
-        hookCard.addView(text(getString(R.string.settings_webhook_packages_label), 13, TEXT_DIM, true), topMargin(12));
-        webhookPackagesInput = field(Prefs.webhookPackages(this), getString(R.string.settings_webhook_packages_hint),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        hookCard.addView(webhookPackagesInput, fieldParams());
-        hookCard.addView(text(getString(R.string.settings_webhook_packages_desc), 12, TEXT_DIM, false),
-                topMargin(6));
-
-        Button saveHook = button(getString(R.string.action_save), false);
-        saveHook.setOnClickListener(v -> saveWebhook(true));
-        webhookTestButton = button(getString(R.string.action_send_test), false);
-        webhookTestButton.setOnClickListener(v -> sendTestWebhook());
-        hookCard.addView(buttonRow(saveHook, webhookTestButton), topMargin(14));
-
-        webhookStatus = text("", 12, TEXT_DIM, false);
-        webhookStatus.setLineSpacing(dp(2), 1f);
-        hookCard.addView(webhookStatus, topMargin(10));
-        container.addView(hookCard, topMargin(14));
-
-        container.addView(buildCallSettingsCard(), topMargin(14));
-
-        container.addView(buildScriptsCard(), topMargin(14));
-
-        // 3) System Checks Card (collapsible)
-        LinearLayout checksCard = card();
-        LinearLayout checksHeader = new LinearLayout(this);
-        checksHeader.setGravity(Gravity.CENTER_VERTICAL);
-        checksHeader.setMinimumHeight(dp(44));
-        checksHeader.addView(text(getString(R.string.settings_checks_title), 16, TEXT, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        checksSummaryText = text("", 13, GREEN_TEXT, true);
-        checksHeader.addView(checksSummaryText, wrap());
-        checksHeader.setOnClickListener(v -> {
-            checksExpanded = !checksExpanded;
-            updateUi();
-        });
-        checksCard.addView(checksHeader);
-
-        checksListBox = new LinearLayout(this);
-        checksListBox.setOrientation(LinearLayout.VERTICAL);
+        // 2) 系统检查与权限
+        SettingAccordion checksAcc = addAccordion(SEC_CHECKS, getString(R.string.settings_checks_title));
+        checksSummaryText = checksAcc.badge;
+        checksListBox = checksAcc.body;
 
         settingsRestrictedBox = buildRestrictedHint();
-        checksListBox.addView(settingsRestrictedBox, topMargin(12));
+        checksListBox.addView(settingsRestrictedBox, topMargin(4));
 
         String[] titles = {
             getString(R.string.setup_step_notifications_title),
@@ -859,10 +869,129 @@ public class MainActivity extends Activity {
             settingsSteps[i] = new SetupStep(i + 1, titles[i], null);
             checksListBox.addView(settingsSteps[i].view, topMargin(10));
         }
-        checksCard.addView(checksListBox);
-        container.addView(checksCard, topMargin(14));
+        container.addView(checksAcc.card, topMargin(10));
 
-        // 4) Version & security footer
+        // 分区二：能力模块
+        container.addView(settingsGroupHeader(getString(R.string.settings_group_modules)), topMargin(18));
+
+        // 3) AI 电话代接
+        SettingAccordion callAcc = addAccordion(SEC_CALL, getString(R.string.settings_call_title));
+        callBadge = callAcc.badge;
+        buildCallSettingsBody(callAcc.body);
+        container.addView(callAcc.card, topMargin(8));
+
+        // 4) 伴侣与虚拟屏
+        SettingAccordion displayAcc = addAccordion(SEC_DISPLAY, getString(R.string.settings_vdisplay_title));
+        vdisplayBadge = displayAcc.badge;
+        buildVirtualDisplayBody(displayAcc.body);
+        container.addView(displayAcc.card, topMargin(10));
+
+        // 5) 通知 Webhook
+        SettingAccordion hookAcc = addAccordion(SEC_WEBHOOK, getString(R.string.settings_webhook_title));
+        webhookBadge = hookAcc.badge;
+        LinearLayout hookBody = hookAcc.body;
+
+        TextView hookDesc = text(getString(R.string.settings_webhook_desc), 12, TEXT_DIM, false);
+        hookDesc.setLineSpacing(dp(2), 1f);
+        hookBody.addView(hookDesc, topMargin(2));
+
+        hookBody.addView(text(getString(R.string.settings_webhook_url_label), 13, TEXT_DIM, true), topMargin(12));
+        // Visible-password keeps the URL readable here while PhoneAccessibilityService
+        // treats it as a password field and never reads it back to remote clients.
+        webhookUrlInput = field(Prefs.webhookUrl(this), getString(R.string.settings_webhook_url_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        hookBody.addView(webhookUrlInput, fieldParams());
+
+        hookBody.addView(text(getString(R.string.settings_webhook_secret_label), 13, TEXT_DIM, true), topMargin(12));
+        webhookSecretInput = field(Prefs.webhookSecret(this), getString(R.string.settings_webhook_secret_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        hookBody.addView(webhookSecretInput, fieldParams());
+
+        hookBody.addView(text(getString(R.string.settings_webhook_packages_label), 13, TEXT_DIM, true), topMargin(12));
+        webhookPackagesInput = field(Prefs.webhookPackages(this), getString(R.string.settings_webhook_packages_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        hookBody.addView(webhookPackagesInput, fieldParams());
+        hookBody.addView(text(getString(R.string.settings_webhook_packages_desc), 12, TEXT_DIM, false),
+                topMargin(6));
+
+        Button saveHook = button(getString(R.string.action_save), false);
+        saveHook.setOnClickListener(v -> saveWebhook(true));
+        webhookTestButton = button(getString(R.string.action_send_test), false);
+        webhookTestButton.setOnClickListener(v -> sendTestWebhook());
+        hookBody.addView(buttonRow(saveHook, webhookTestButton), topMargin(14));
+
+        webhookStatus = text("", 12, TEXT_DIM, false);
+        webhookStatus.setLineSpacing(dp(2), 1f);
+        hookBody.addView(webhookStatus, topMargin(10));
+        container.addView(hookAcc.card, topMargin(10));
+
+        // 分区三：安全与高级
+        container.addView(settingsGroupHeader(getString(R.string.settings_group_security)), topMargin(18));
+
+        // 6) 隐私保护与显示（整合敏感应用保护 + 悬浮指示器 + 屏幕常亮）
+        SettingAccordion privacyAcc = addAccordion(SEC_PRIVACY, getString(R.string.settings_privacy_title));
+        LinearLayout privacyBody = privacyAcc.body;
+        int[][] states = {{android.R.attr.state_checked}, {}};
+
+        TextView guardDesc = text(getString(R.string.guard_desc), 12, TEXT_DIM, false);
+        guardDesc.setLineSpacing(dp(2), 1f);
+        guardSwitch = new Switch(this);
+        guardSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        guardSwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        guardSwitch.setMinHeight(dp(48));
+        guardSwitch.setChecked(Prefs.sensitiveGuardEnabled(this));
+        guardSwitch.setOnCheckedChangeListener((v, on) -> {
+            Prefs.setSensitiveGuard(this, on);
+            Toast.makeText(this, on ? R.string.toast_guard_on : R.string.toast_guard_off, Toast.LENGTH_SHORT).show();
+            updateUi();
+        });
+        guardSwitch.setContentDescription(getString(R.string.guard_title));
+        privacyBody.addView(settingRow(getString(R.string.guard_title), guardDesc, guardSwitch), topMargin(2));
+
+        addDivider(privacyBody, 12);
+
+        TextView overlayDesc = text(getString(R.string.overlay_desc), 12, TEXT_DIM, false);
+        overlayDesc.setLineSpacing(dp(2), 1f);
+        overlaySwitch = new Switch(this);
+        overlaySwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        overlaySwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        overlaySwitch.setMinHeight(dp(48));
+        overlaySwitch.setChecked(Prefs.showOverlayEnabled(this));
+        overlaySwitch.setOnCheckedChangeListener((v, on) -> {
+            Prefs.setShowOverlay(this, on);
+            Toast.makeText(this, on ? R.string.toast_overlay_on : R.string.toast_overlay_off, Toast.LENGTH_SHORT).show();
+            updateUi();
+        });
+        overlaySwitch.setContentDescription(getString(R.string.overlay_title));
+        privacyBody.addView(settingRow(getString(R.string.overlay_title), overlayDesc, overlaySwitch), topMargin(12));
+
+        addDivider(privacyBody, 12);
+
+        String keepTitle = getString(R.string.keep_screen_on_title);
+        TextView keepDesc = text(getString(R.string.keep_screen_on_detail), 12, TEXT_DIM, false);
+        keepDesc.setLineSpacing(dp(2), 1f);
+        keepScreenSwitch = new Switch(this);
+        keepScreenSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        keepScreenSwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        keepScreenSwitch.setMinHeight(dp(48));
+        keepScreenSwitch.setContentDescription(keepTitle);
+        keepScreenSwitch.setChecked(Prefs.keepScreenOn(this));
+        keepScreenSwitch.setOnCheckedChangeListener((v, on) -> {
+            Prefs.setKeepScreenOn(this, on);
+            updateUi();
+        });
+        privacyBody.addView(settingRow(keepTitle, keepDesc, keepScreenSwitch), topMargin(12));
+        container.addView(privacyAcc.card, topMargin(8));
+
+        // 7) 自动化脚本
+        SettingAccordion scriptsAcc = addAccordion(SEC_SCRIPTS, getString(R.string.settings_scripts_title));
+        scriptsBadge = scriptsAcc.badge;
+        buildScriptsBody(scriptsAcc.body);
+        container.addView(scriptsAcc.card, topMargin(10));
+
+        // 底部版本号脚注
         TextView footer = text(getString(R.string.settings_footer, appVersionName()),
                 12, HINT, false);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1000,8 +1129,21 @@ public class MainActivity extends Activity {
             renderMissingChecks(null);
         }
 
-        // Home Connect & Access cards
+        // Home Connect & Access cards (智能折叠：0 客户端自动展开，已配对默认收起)
         setText(codeText, ui.codeText);
+        if (connectCodeSummary != null) setText(connectCodeSummary, ui.codeText);
+        boolean connectExpanded = connectExpandedOverride != null
+                ? connectExpandedOverride : (ui.st.clientCount <= 0);
+        if (connectBodyBox != null) {
+            connectBodyBox.setVisibility(connectExpanded ? View.VISIBLE : View.GONE);
+        }
+        if (connectHintText != null) {
+            setText(connectHintText, getString(connectExpanded
+                    ? R.string.dash_connect_hint_expanded : R.string.dash_connect_hint_collapsed));
+        }
+        if (connectArrowText != null) setText(connectArrowText, connectExpanded ? "▾" : "▸");
+        if (connectCopyUrlQuickBtn != null) setEnabled(connectCopyUrlQuickBtn, ui.hasUrl);
+
         if (ui.pairingLockText != null) {
             setText(pairingLockText, ui.pairingLockText);
             pairingLockBox.setVisibility(View.VISIBLE);
@@ -1021,6 +1163,49 @@ public class MainActivity extends Activity {
         bindPrompt(setupPromptButton, ui.setupPrompt);
         bindPrompt(firstPromptButton, ui.firstPrompt);
 
+        // 主页 2×2 仪表板：MCP 通道 & 保护与推送
+        String modeLabel = getString(ui.tailnetOnly ? R.string.mode_tailnet_only : R.string.mode_public_funnel);
+        if (tileMcp != null) {
+            int dot;
+            String badge;
+            int badgeCol;
+            String line2;
+            boolean warn = false;
+            if (ui.paused) {
+                dot = GRAY;
+                badge = getString(R.string.dash_badge_paused);
+                badgeCol = TEXT_DIM;
+                line2 = getString(R.string.dash_mcp_paused);
+            } else if (!ui.live) {
+                dot = ui.spinning ? BLUE : AMBER;
+                badge = getString(ui.spinning ? R.string.dash_badge_connecting : R.string.dash_badge_attention);
+                badgeCol = ui.spinning ? BLUE : AMBER_TEXT;
+                line2 = ui.statusTitle;
+                warn = !ui.spinning;
+            } else if (ui.st.clientCount > 0) {
+                dot = GREEN;
+                badge = getString(R.string.dash_badge_online);
+                badgeCol = GREEN_TEXT;
+                line2 = getString(R.string.dash_mcp_clients, ui.st.clientCount);
+            } else {
+                dot = BLUE;
+                badge = getString(R.string.dash_badge_waiting);
+                badgeCol = BLUE;
+                line2 = getString(R.string.dash_mcp_no_clients);
+            }
+            tileMcp.update(dot, badge, badgeCol, modeLabel, line2, warn);
+        }
+        if (tileProtect != null) {
+            boolean allChecksOk = ui.done >= 5;
+            boolean warn = !allChecksOk || !ui.guardOn;
+            int dot = warn ? AMBER : GREEN;
+            int badgeCol = allChecksOk ? GREEN_TEXT : AMBER_TEXT;
+            String guardLine = getString(ui.guardOn ? R.string.dash_protect_guard_on : R.string.dash_protect_guard_off);
+            boolean webhookOn = !Prefs.webhookUrl(this).isEmpty();
+            String hookLine = getString(webhookOn ? R.string.dash_protect_hook_on : R.string.dash_protect_hook_off);
+            tileProtect.update(dot, ui.done + "/5", badgeCol, guardLine, hookLine, warn);
+        }
+
         setText(clientsText, ui.clientsText);
         setEnabled(revokeButton, ui.canRevoke);
         renderClientsList(ui.clientList);
@@ -1032,20 +1217,63 @@ public class MainActivity extends Activity {
         if (overlaySwitch.isChecked() != ui.overlayOn) {
             overlaySwitch.setChecked(ui.overlayOn);
         }
+        boolean keepOn = Prefs.keepScreenOn(this);
+        if (keepScreenSwitch != null && keepScreenSwitch.isChecked() != keepOn) {
+            keepScreenSwitch.setChecked(keepOn);
+        }
 
-        // ---- Settings views
+        // ---- Settings views & accordion summaries
         styleModeSegment(modeFunnelSeg, !ui.tailnetOnly);
         styleModeSegment(modeTailnetSeg, ui.tailnetOnly);
+
+        SettingAccordion netAcc = accordions.get(SEC_NETWORK);
+        if (netAcc != null) {
+            String host = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE)
+                    .getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME);
+            netAcc.setSummary(getString(R.string.settings_network_summary, modeLabel, host));
+            if (ui.paused) {
+                netAcc.setBadge(getString(R.string.dash_badge_paused), TEXT_DIM);
+            } else if (ui.live) {
+                netAcc.setBadge(getString(R.string.dash_badge_online), GREEN_TEXT);
+            } else {
+                netAcc.setBadge(getString(ui.spinning ? R.string.dash_badge_connecting : R.string.dash_badge_attention),
+                        ui.spinning ? BLUE : AMBER_TEXT);
+            }
+        }
+
+        SettingAccordion checksAcc = accordions.get(SEC_CHECKS);
+        if (checksAcc != null) {
+            checksAcc.setSummary(ui.checksSummary);
+            checksAcc.setBadge(ui.done + "/5", textOf(ui.checksTone));
+        }
 
         setText(webhookBadge, ui.webhookBadge);
         webhookBadge.setTextColor(textOf(ui.webhookBadgeTone));
         setText(webhookStatus, ui.webhookLine);
         webhookStatus.setTextColor(textOf(ui.webhookLineTone));
         setEnabled(webhookTestButton, ui.webhookTestEnabled);
+        SettingAccordion hookAcc = accordions.get(SEC_WEBHOOK);
+        if (hookAcc != null) {
+            hookAcc.setSummary(ui.webhookLine);
+        }
 
-        checksListBox.setVisibility(ui.showChecks ? View.VISIBLE : View.GONE);
-        setText(checksSummaryText, ui.checksSummary);
-        checksSummaryText.setTextColor(textOf(ui.checksTone));
+        SettingAccordion privacyAcc = accordions.get(SEC_PRIVACY);
+        if (privacyAcc != null) {
+            String onStr = getString(R.string.settings_state_on);
+            String offStr = getString(R.string.settings_state_off);
+            privacyAcc.setSummary(getString(R.string.settings_privacy_summary,
+                    ui.guardOn ? onStr : offStr,
+                    ui.overlayOn ? onStr : offStr,
+                    keepOn ? onStr : offStr));
+            privacyAcc.setBadge(ui.guardOn ? getString(R.string.dash_protect_guard_on) : getString(R.string.dash_protect_guard_off),
+                    ui.guardOn ? GREEN_TEXT : AMBER_TEXT);
+        }
+
+        // 手风琴展开状态同步（若没有显式打开项且系统检查异常且此前用户手动展开了 checks，保持一致）
+        for (Map.Entry<String, SettingAccordion> e : accordions.entrySet()) {
+            boolean expanded = e.getKey().equals(openSettingSection);
+            e.getValue().setExpanded(expanded);
+        }
         settingsRestrictedBox.setVisibility(ui.needRestricted ? View.VISIBLE : View.GONE);
         updateShellUi();
 
@@ -1084,18 +1312,9 @@ public class MainActivity extends Activity {
             case OPEN_WEB:
                 return () -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), null);
             case OPEN_SETTINGS:
-                return () -> {
-                    if (activeTab == TAB_SETTINGS) {
-                        scroll.scrollTo(0, 0);
-                    } else {
-                        selectTab(TAB_SETTINGS);
-                    }
-                };
+                return () -> openSettingsSection(SEC_NETWORK);
             case SHOW_CHECKS:
-                return () -> {
-                    checksExpanded = true;
-                    selectTab(TAB_SETTINGS);
-                };
+                return () -> openSettingsSection(SEC_CHECKS);
             case REQUEST_NOTIFICATIONS:
                 return this::requestNotifications;
             case OPEN_ACCESSIBILITY:
@@ -1523,20 +1742,12 @@ public class MainActivity extends Activity {
 
     // ---- AI phone calls ----------------------------------------------------
 
-    private LinearLayout buildCallSettingsCard() {
+    private void buildCallSettingsBody(LinearLayout card) {
         CallSettings call = new CallSettings(this);
-        LinearLayout card = card();
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text(getString(R.string.settings_call_title), 16, TEXT, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        callBadge = text("", 12, TEXT_DIM, true);
-        header.addView(callBadge, wrap());
-        card.addView(header);
 
         TextView callDesc = text(getString(R.string.settings_call_desc), 12, TEXT_DIM, false);
         callDesc.setLineSpacing(dp(2), 1f);
-        card.addView(callDesc, topMargin(4));
+        card.addView(callDesc, topMargin(2));
 
         callStatusText = text("", 12, TEXT_DIM, false);
         callStatusText.setLineSpacing(dp(3), 1f);
@@ -1551,7 +1762,7 @@ public class MainActivity extends Activity {
         Switch callEnabled = new Switch(this);
         callEnabled.setChecked(call.enabled());
         card.addView(settingRow(getString(R.string.settings_call_enabled),
-                text(getString(R.string.settings_call_enabled_desc), 12, TEXT_DIM, false), callEnabled));
+                text(getString(R.string.settings_call_enabled_desc), 12, TEXT_DIM, false), callEnabled), topMargin(8));
 
         Spinner mode = new Spinner(this);
         String[] modes = {
@@ -1593,28 +1804,64 @@ public class MainActivity extends Activity {
         pick.setOnClickListener(v -> pickCallContacts(allow));
         card.addView(pick, topMargin(8));
 
+        // 二级折叠：低频的火山凭据、开场白与人设提示词，减少主表单长度
+        LinearLayout credsBox = new LinearLayout(this);
+        credsBox.setOrientation(LinearLayout.VERTICAL);
+        credsBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable credsBg = new GradientDrawable();
+        credsBg.setCornerRadius(dp(10));
+        credsBg.setColor(BG);
+        credsBg.setStroke(dp(1), STROKE);
+        credsBox.setBackground(credsBg);
+
+        LinearLayout credsHeader = new LinearLayout(this);
+        credsHeader.setOrientation(LinearLayout.HORIZONTAL);
+        credsHeader.setGravity(Gravity.CENTER_VERTICAL);
+        credsHeader.setMinimumHeight(dp(36));
+        credsHeader.addView(text(getString(R.string.settings_call_advanced_toggle), 13, TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        callCredsArrow = text(callCredsExpanded ? "▾" : "▸", 13, BLUE, true);
+        credsHeader.addView(callCredsArrow, wrap());
+        credsHeader.setOnClickListener(v -> {
+            callCredsExpanded = !callCredsExpanded;
+            if (callCredsBody != null) {
+                callCredsBody.setVisibility(callCredsExpanded ? View.VISIBLE : View.GONE);
+            }
+            if (callCredsArrow != null) {
+                setText(callCredsArrow, callCredsExpanded ? "▾" : "▸");
+            }
+        });
+        credsBox.addView(credsHeader);
+
+        callCredsBody = new LinearLayout(this);
+        callCredsBody.setOrientation(LinearLayout.VERTICAL);
+        callCredsBody.setVisibility(callCredsExpanded ? View.VISIBLE : View.GONE);
+
         EditText greet = field(call.greeting(), getString(R.string.settings_call_greeting_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        card.addView(text(getString(R.string.settings_call_greeting_label), 13, TEXT_DIM, true), topMargin(12));
-        card.addView(greet, fieldParams());
+        callCredsBody.addView(text(getString(R.string.settings_call_greeting_label), 13, TEXT_DIM, true), topMargin(10));
+        callCredsBody.addView(greet, fieldParams());
 
         EditText persona = field(call.persona(), getString(R.string.settings_call_persona_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        card.addView(text(getString(R.string.settings_call_persona_label), 13, TEXT_DIM, true), topMargin(12));
-        card.addView(persona, fieldParams());
+        callCredsBody.addView(text(getString(R.string.settings_call_persona_label), 13, TEXT_DIM, true), topMargin(12));
+        callCredsBody.addView(persona, fieldParams());
 
         EditText apiKey = field("", getString(R.string.settings_call_api_key_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        card.addView(text(getString(R.string.settings_call_api_key_label), 13, TEXT_DIM, true), topMargin(12));
-        card.addView(apiKey, fieldParams());
+        callCredsBody.addView(text(getString(R.string.settings_call_api_key_label), 13, TEXT_DIM, true), topMargin(12));
+        callCredsBody.addView(apiKey, fieldParams());
         EditText appId = field("", getString(R.string.settings_call_app_id_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        card.addView(text(getString(R.string.settings_call_app_id_label), 13, TEXT_DIM, true), topMargin(12));
-        card.addView(appId, fieldParams());
+        callCredsBody.addView(text(getString(R.string.settings_call_app_id_label), 13, TEXT_DIM, true), topMargin(12));
+        callCredsBody.addView(appId, fieldParams());
         EditText accessKey = field("", getString(R.string.settings_call_access_key_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        card.addView(text(getString(R.string.settings_call_access_key_label), 13, TEXT_DIM, true), topMargin(12));
-        card.addView(accessKey, fieldParams());
+        callCredsBody.addView(text(getString(R.string.settings_call_access_key_label), 13, TEXT_DIM, true), topMargin(12));
+        callCredsBody.addView(accessKey, fieldParams());
+
+        credsBox.addView(callCredsBody);
+        card.addView(credsBox, topMargin(14));
 
         Button saveCall = button(getString(R.string.action_save), false);
         saveCall.setOnClickListener(v -> {
@@ -1716,7 +1963,6 @@ public class MainActivity extends Activity {
         card.addView(callCredTestText, topMargin(8));
 
         updateCallUi();
-        return card;
     }
 
     private void updateCallUi() {
@@ -1724,19 +1970,30 @@ public class MainActivity extends Activity {
         CallManager.UiSnapshot s = CallManager.get(this).uiSnapshot();
         boolean ready = s.enabled && s.phonePermissions && s.companionReady
                 && s.audioVerified && s.credentialsConfigured;
+        String badgeText;
+        int badgeColor;
+        int dotColor;
+        boolean warn = false;
         if (s.aiActive) {
-            setText(callBadge, getString(R.string.call_badge_active));
-            callBadge.setTextColor(GREEN_TEXT);
+            badgeText = getString(R.string.call_badge_active);
+            badgeColor = GREEN_TEXT;
+            dotColor = GREEN;
         } else if (!s.enabled) {
-            setText(callBadge, getString(R.string.call_badge_off));
-            callBadge.setTextColor(TEXT_DIM);
+            badgeText = getString(R.string.call_badge_off);
+            badgeColor = TEXT_DIM;
+            dotColor = GRAY;
         } else if (ready) {
-            setText(callBadge, getString(R.string.call_badge_ready));
-            callBadge.setTextColor(GREEN_TEXT);
+            badgeText = getString(R.string.call_badge_ready);
+            badgeColor = GREEN_TEXT;
+            dotColor = GREEN;
         } else {
-            setText(callBadge, getString(R.string.call_badge_not_ready));
-            callBadge.setTextColor(AMBER_TEXT);
+            badgeText = getString(R.string.call_badge_not_ready);
+            badgeColor = AMBER_TEXT;
+            dotColor = AMBER;
+            warn = true;
         }
+        setText(callBadge, badgeText);
+        callBadge.setTextColor(badgeColor);
 
         String ok = getString(R.string.call_status_yes);
         String no = getString(R.string.call_status_no);
@@ -1762,6 +2019,38 @@ public class MainActivity extends Activity {
             summary = summary + "\n" + getString(R.string.call_status_detail, s.detail);
         }
         setText(callStatusText, summary);
+
+        String modeText;
+        if (!s.enabled) {
+            modeText = getString(R.string.call_status_live_off);
+        } else if (s.answerMode == AnswerMode.ALL) {
+            modeText = getString(R.string.dash_call_mode_all);
+        } else if (s.answerMode == AnswerMode.SELECTED_CONTACTS) {
+            modeText = getString(R.string.dash_call_mode_selected);
+        } else if (s.answerMode == AnswerMode.TIMEOUT) {
+            modeText = getString(R.string.dash_call_mode_timeout, s.ringTimeoutSec);
+        } else {
+            modeText = getString(R.string.call_status_live_off);
+        }
+        String subLine;
+        if (s.lastCallEndedAt > 0L) {
+            String hhmm = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(s.lastCallEndedAt));
+            subLine = getString(R.string.dash_call_last, hhmm, s.lastCallDurationSec);
+        } else if (!s.enabled) {
+            subLine = getString(R.string.dash_call_tap_setup);
+        } else if (ready) {
+            subLine = getString(R.string.dash_call_audio_ok);
+        } else {
+            subLine = getString(R.string.dash_call_need_fix);
+        }
+
+        if (tileCall != null) {
+            tileCall.update(dotColor, badgeText, badgeColor, modeText, subLine, warn);
+        }
+        SettingAccordion callAcc = accordions.get(SEC_CALL);
+        if (callAcc != null) {
+            callAcc.setSummary(modeText + " · " + subLine);
+        }
     }
 
     private void requestCallPermissions() {
@@ -1816,19 +2105,10 @@ public class MainActivity extends Activity {
 
     private static final String[] SCRIPT_POLICIES = {"off", "saved_only", "run_approve_save", "full"};
 
-    private LinearLayout buildScriptsCard() {
-        LinearLayout card = card();
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text(getString(R.string.settings_scripts_title), 16, TEXT, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        scriptsBadge = text("", 12, TEXT_DIM, true);
-        header.addView(scriptsBadge, wrap());
-        card.addView(header);
-
+    private void buildScriptsBody(LinearLayout card) {
         TextView desc = text(getString(R.string.settings_scripts_desc), 12, TEXT_DIM, false);
         desc.setLineSpacing(dp(2), 1f);
-        card.addView(desc, topMargin(4));
+        card.addView(desc, topMargin(2));
 
         scriptPolicyDetail = text("", 12, TEXT_DIM, false);
         scriptPolicyChange = inlineAction(getString(R.string.action_change), GREEN_TEXT, true);
@@ -1867,7 +2147,6 @@ public class MainActivity extends Activity {
         scriptsListBox.setBackground(lbg);
         scriptsListBox.setVisibility(View.GONE);
         card.addView(scriptsListBox, topMargin(12));
-        return card;
     }
 
     private String scriptPolicyLabel(String policy) {
@@ -1919,6 +2198,11 @@ public class MainActivity extends Activity {
         }
 
         List<BridgeState.SavedScript> scripts = st.savedScripts;
+        SettingAccordion scriptsAcc = accordions.get(SEC_SCRIPTS);
+        if (scriptsAcc != null) {
+            scriptsAcc.setSummary(getString(R.string.settings_scripts_summary,
+                    scriptPolicyLabel(known ? effective : st.scriptPolicy), scripts.size()));
+        }
         scriptsEmpty.setVisibility(known && scripts.isEmpty() ? View.VISIBLE : View.GONE);
         scriptsListBox.setVisibility(scripts.isEmpty() ? View.GONE : View.VISIBLE);
         StringBuilder sig = new StringBuilder();
@@ -2361,19 +2645,10 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(refresher);
     }
 
-    private LinearLayout buildVirtualDisplayCard() {
-        LinearLayout vdCard = card();
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text(getString(R.string.settings_vdisplay_title), 16, TEXT, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        vdisplayBadge = text("", 12, TEXT_DIM, true);
-        header.addView(vdisplayBadge, wrap());
-        vdCard.addView(header);
-
+    private void buildVirtualDisplayBody(LinearLayout vdCard) {
         TextView desc = text(getString(R.string.settings_vdisplay_desc), 12, TEXT_DIM, false);
         desc.setLineSpacing(dp(2), 1f);
-        vdCard.addView(desc, topMargin(4));
+        vdCard.addView(desc, topMargin(2));
 
         int[][] states = {{android.R.attr.state_checked}, {}};
         vdisplaySwitch = new Switch(this);
@@ -2386,10 +2661,11 @@ public class MainActivity extends Activity {
             if (!on && VirtualDisplayController.get().isActive()) {
                 new Thread(() -> VirtualDisplayController.get().release(), "droidpod-vd-off").start();
             }
+            updateShellUi();
         });
         TextView vdDesc = text(getString(R.string.settings_vdisplay_enable_desc), 12, TEXT_DIM, false);
         vdDesc.setLineSpacing(dp(2), 1f);
-        vdCard.addView(settingRow(getString(R.string.settings_vdisplay_enable_title), vdDesc, vdisplaySwitch), topMargin(14));
+        vdCard.addView(settingRow(getString(R.string.settings_vdisplay_enable_title), vdDesc, vdisplaySwitch), topMargin(12));
 
         fastModeSwitch = new Switch(this);
         fastModeSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
@@ -2425,21 +2701,39 @@ public class MainActivity extends Activity {
         rootActionButton = button(getString(R.string.settings_shell_root_start), false);
         rootActionButton.setOnClickListener(v -> ShellManager.get().startWithRootAsync(this));
         vdCard.addView(rootActionButton, topMargin(8));
-        return vdCard;
     }
 
     private void updateShellUi() {
         if (vdisplayBadge == null) return;
         ShellManager mgr = ShellManager.get();
         boolean ready = mgr.isReady();
-        if (ready) {
-            setText(vdisplayBadge, getString(R.string.settings_vdisplay_badge_ready, mgr.getMode().wireName));
-            vdisplayBadge.setTextColor(GREEN_TEXT);
-        } else {
-            setText(vdisplayBadge, getString(R.string.settings_vdisplay_badge_off));
-            vdisplayBadge.setTextColor(TEXT_DIM);
-        }
         boolean vdOn = Prefs.virtualDisplayEnabled(this);
+        String badgeText;
+        int badgeColor;
+        if (ready) {
+            badgeText = getString(R.string.settings_vdisplay_badge_ready, mgr.getMode().wireName);
+            badgeColor = GREEN_TEXT;
+        } else {
+            badgeText = getString(R.string.settings_vdisplay_badge_off);
+            badgeColor = AMBER_TEXT;
+        }
+        setText(vdisplayBadge, badgeText);
+        vdisplayBadge.setTextColor(badgeColor);
+
+        String line1 = ready
+                ? getString(R.string.dash_companion_ready, mgr.getMode().wireName)
+                : getString(R.string.dash_companion_off);
+        String line2 = getString(vdOn ? R.string.dash_display_virtual : R.string.dash_display_main);
+        if (tileCompanion != null) {
+            tileCompanion.update(ready ? GREEN : AMBER,
+                    getString(ready ? R.string.dash_badge_ready : R.string.dash_badge_off),
+                    ready ? GREEN_TEXT : AMBER_TEXT,
+                    line1, line2, !ready && vdOn);
+        }
+        SettingAccordion displayAcc = accordions.get(SEC_DISPLAY);
+        if (displayAcc != null) {
+            displayAcc.setSummary(line1 + " · " + line2);
+        }
         if (vdisplaySwitch != null && vdisplaySwitch.isChecked() != vdOn) {
             vdisplaySwitch.setChecked(vdOn);
         }
@@ -2889,6 +3183,173 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(dps);
         return lp;
+    }
+
+    private LinearLayout tileRow(View left, View right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp1.rightMargin = dp(5);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.leftMargin = dp(5);
+        row.addView(left, lp1);
+        row.addView(right, lp2);
+        return row;
+    }
+
+    private TextView settingsGroupHeader(String label) {
+        TextView tv = text(label, 12, TEXT_DIM, true);
+        tv.setPadding(dp(4), 0, dp(4), 0);
+        return tv;
+    }
+
+    private SettingAccordion addAccordion(String key, String title) {
+        SettingAccordion acc = new SettingAccordion(key, title);
+        accordions.put(key, acc);
+        return acc;
+    }
+
+    /** 主页 2×2 仪表板状态卡片，点击直达对应设置项。 */
+    private final class DashboardTile {
+        final LinearLayout box;
+        final View dot;
+        final TextView badge;
+        final TextView line1;
+        final TextView line2;
+
+        DashboardTile(String title, Runnable onClick) {
+            box = new LinearLayout(MainActivity.this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(13), dp(12), dp(13), dp(12));
+            applyBoxStyle(false);
+            box.setOnClickListener(v -> onClick.run());
+
+            LinearLayout head = new LinearLayout(MainActivity.this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            dot = new View(MainActivity.this);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+            dlp.rightMargin = dp(6);
+            head.addView(dot, dlp);
+
+            TextView titleTv = text(title, 12, TEXT, true);
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            badge = text("", 11, TEXT_DIM, true);
+            badge.setSingleLine(true);
+            LinearLayout.LayoutParams blp = wrap();
+            blp.leftMargin = dp(6);
+            head.addView(badge, blp);
+            box.addView(head);
+
+            line1 = text("", 12, TEXT, false);
+            line1.setSingleLine(true);
+            line1.setEllipsize(TextUtils.TruncateAt.END);
+            box.addView(line1, topMargin(8));
+
+            line2 = text("", 11, TEXT_DIM, false);
+            line2.setSingleLine(true);
+            line2.setEllipsize(TextUtils.TruncateAt.END);
+            box.addView(line2, topMargin(2));
+        }
+
+        private void applyBoxStyle(boolean warn) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(14));
+            bg.setColor(warn ? AMBER_SURFACE : SURFACE);
+            bg.setStroke(dp(1), warn ? AMBER_STROKE : STROKE);
+            box.setBackground(bg);
+        }
+
+        void update(int dotColor, String badgeText, int badgeColor, String l1, String l2, boolean warn) {
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(dotColor);
+            dot.setBackground(d);
+            setText(badge, badgeText);
+            badge.setTextColor(badgeColor);
+            setText(line1, l1);
+            setText(line2, l2);
+            applyBoxStyle(warn);
+        }
+    }
+
+    /** 设置页手风琴折叠卡片：收起时只显示标题、一句话摘要和状态标签，点击展开配置表单。 */
+    private final class SettingAccordion {
+        final LinearLayout card;
+        final TextView summary;
+        final TextView badge;
+        final TextView arrow;
+        final View divider;
+        final LinearLayout body;
+
+        SettingAccordion(String key, String title) {
+            card = card();
+            card.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+            LinearLayout header = new LinearLayout(MainActivity.this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setMinimumHeight(dp(42));
+            header.setOnClickListener(v -> toggleSettingsSection(key));
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView titleTv = text(title, 15, TEXT, true);
+            col.addView(titleTv);
+            summary = text("", 12, TEXT_DIM, false);
+            summary.setSingleLine(true);
+            summary.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(summary, topMargin(2));
+            header.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            badge = text("", 11, TEXT_DIM, true);
+            badge.setSingleLine(true);
+            LinearLayout.LayoutParams blp = wrap();
+            blp.leftMargin = dp(8);
+            header.addView(badge, blp);
+
+            arrow = text("▸", 14, TEXT_DIM, true);
+            LinearLayout.LayoutParams alp = wrap();
+            alp.leftMargin = dp(10);
+            header.addView(arrow, alp);
+            card.addView(header);
+
+            divider = new View(MainActivity.this);
+            divider.setBackgroundColor(STROKE);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            dlp.topMargin = dp(12);
+            divider.setVisibility(View.GONE);
+            card.addView(divider, dlp);
+
+            body = new LinearLayout(MainActivity.this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(0, dp(12), 0, 0);
+            body.setVisibility(View.GONE);
+            card.addView(body);
+        }
+
+        void setSummary(String text) {
+            setText(summary, text);
+            summary.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        void setBadge(String text, int color) {
+            setText(badge, text);
+            badge.setTextColor(color);
+        }
+
+        void setExpanded(boolean expanded) {
+            int vis = expanded ? View.VISIBLE : View.GONE;
+            if (body.getVisibility() != vis) {
+                divider.setVisibility(vis);
+                body.setVisibility(vis);
+            }
+            setText(arrow, expanded ? "▾" : "▸");
+        }
     }
 
     private int dp(float v) {
