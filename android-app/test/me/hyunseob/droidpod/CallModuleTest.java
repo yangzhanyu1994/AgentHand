@@ -138,6 +138,11 @@ public final class CallModuleTest {
         Check.that(VolcRealtimeProtocol.parse("not-json") == null, "reject garbage");
         Check.that(VolcRealtimeProtocol.greeting("e3", "你好").contains("speech_text_buffer.commit"),
                 "greeting");
+        VolcRealtimeProtocol.Frame trDelta = VolcRealtimeProtocol.parse(
+                "{\"type\":\"response.output_audio_transcript.delta\",\"delta\":\"你好\"}");
+        Check.that(trDelta != null
+                && VolcRealtimeProtocol.OUTPUT_AUDIO_TRANSCRIPT_DELTA.equals(trDelta.type)
+                && "你好".equals(trDelta.delta), "audio transcript delta");
     }
 
     private static void testTelecomOutcome() {

@@ -94,6 +94,8 @@ public final class SimpleWebSocket implements AutoCloseable {
         if (accept == null || !expect.equals(accept)) {
             throw new IOException("bad websocket accept");
         }
+        // 握手成功后清除读超时，避免通话静默期间触发 12s SocketTimeoutException 断连
+        socket.setSoTimeout(0);
         open = true;
         listener.onOpen();
         reader = new Thread(this::readLoop, "volc-wss-read");
@@ -110,6 +112,15 @@ public final class SimpleWebSocket implements AutoCloseable {
         } catch (IOException e) {
             fail(e);
             return false;
+        }
+    }
+
+    private synchronized void sendPong(byte[] payload) {
+        if (!open) return;
+        try {
+            writeFrame((byte) 0x8a, payload != null ? payload : new byte[0], true);
+        } catch (IOException e) {
+            fail(e);
         }
     }
 
@@ -137,6 +148,8 @@ public final class SimpleWebSocket implements AutoCloseable {
     }
 
     private void readLoop() {
+        java.io.ByteArrayOutputStream textFrag = null;
+        final int maxTextBytes = VolcRealtimeProtocol.MAX_FRAME_CHARS * 4;
         try {
             while (open) {
                 int b = in.read();
@@ -152,6 +165,9 @@ public final class SimpleWebSocket implements AutoCloseable {
                 } else if (len == 127) {
                     len = 0;
                     for (int i = 0; i < 8; i++) len = (len << 8) | (in.read() & 0xff);
+                }
+                if (len < 0 || len > maxTextBytes) {
+                    throw new IOException("frame too large: " + len);
                 }
                 byte[] mask = null;
                 if (masked) {
@@ -172,11 +188,31 @@ public final class SimpleWebSocket implements AutoCloseable {
                     return;
                 }
                 if (opcode == 0x9) {
-                    writeFrame((byte) 0x8a, data, true);
+                    sendPong(data);
                     continue;
                 }
-                if (opcode == 0x1 && fin) {
-                    listener.onText(new String(data, StandardCharsets.UTF_8));
+                if (opcode == 0xA) {
+                    continue;
+                }
+                if (opcode == 0x1) {
+                    if (fin) {
+                        textFrag = null;
+                        listener.onText(new String(data, StandardCharsets.UTF_8));
+                    } else {
+                        textFrag = new java.io.ByteArrayOutputStream(data.length * 2);
+                        textFrag.write(data);
+                    }
+                } else if (opcode == 0x0 && textFrag != null) {
+                    if (textFrag.size() + data.length > maxTextBytes) {
+                        textFrag = null;
+                        throw new IOException("fragmented text too large");
+                    }
+                    textFrag.write(data);
+                    if (fin) {
+                        String full = new String(textFrag.toByteArray(), StandardCharsets.UTF_8);
+                        textFrag = null;
+                        listener.onText(full);
+                    }
                 }
             }
             if (open) {

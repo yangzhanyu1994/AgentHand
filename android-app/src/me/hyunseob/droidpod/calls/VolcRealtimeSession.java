@@ -36,6 +36,10 @@ public final class VolcRealtimeSession implements AutoCloseable {
 
         void onAssistantText(String delta);
 
+        default void onAssistantDone(String fullText) { }
+
+        default void onEvent(String type) { }
+
         void onError(RealtimeError error);
 
         void onClosed();
@@ -172,6 +176,7 @@ public final class VolcRealtimeSession implements AutoCloseable {
             return;
         }
         String type = frame.type;
+        events.onEvent(type);
         if (VolcRealtimeProtocol.SESSION_CREATED.equals(type) && phase == Phase.CREATING) {
             phase = Phase.ACTIVE;
             ready.countDown();
@@ -196,9 +201,15 @@ public final class VolcRealtimeSession implements AutoCloseable {
         } else if (VolcRealtimeProtocol.AUDIO_DELTA.equals(type)) {
             byte[] pcm = VolcRealtimeProtocol.pcm(frame);
             if (pcm != null) events.onAssistantAudio(pcm);
-        } else if (VolcRealtimeProtocol.TEXT_DELTA.equals(type)) {
+        } else if (VolcRealtimeProtocol.TEXT_DELTA.equals(type)
+                || VolcRealtimeProtocol.OUTPUT_AUDIO_TRANSCRIPT_DELTA.equals(type)) {
             String delta = frame.delta;
-            if (delta != null) events.onAssistantText(delta);
+            if (delta != null && !delta.isEmpty()) events.onAssistantText(delta);
+        } else if (VolcRealtimeProtocol.TEXT_DONE.equals(type)
+                || VolcRealtimeProtocol.OUTPUT_AUDIO_TRANSCRIPT_DONE.equals(type)
+                || VolcRealtimeProtocol.RESPONSE_DONE.equals(type)) {
+            String full = frame.transcript != null ? frame.transcript : frame.text;
+            events.onAssistantDone(full);
         }
     }
 

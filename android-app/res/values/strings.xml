@@ -487,6 +487,10 @@
     <string name="settings_call_enabled">Enable AI calls</string>
     <string name="settings_call_enabled_desc">Requires phone permissions, Shizuku shell helper, and Volcengine credentials.</string>
     <string name="settings_call_answer_mode">Answer mode</string>
+    <string name="settings_call_audio_mode">Call audio mode</string>
+    <string name="call_audio_mode_auto">Auto (Direct → Redirect)</string>
+    <string name="call_audio_mode_direct">Direct (VOICE_DOWNLINK)</string>
+    <string name="call_audio_mode_redirect">Redirect (Android 13+ PSTN)</string>
     <string name="call_mode_all">Answer all</string>
     <string name="call_mode_selected">Selected numbers only</string>
     <string name="call_mode_timeout">After ring timeout</string>

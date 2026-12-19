@@ -484,6 +484,10 @@
     <string name="settings_call_enabled">Activar llamadas IA</string>
     <string name="settings_call_enabled_desc">Requiere permisos de teléfono, Shizuku y credenciales Volcengine.</string>
     <string name="settings_call_answer_mode">Modo de respuesta</string>
+    <string name="settings_call_audio_mode">Modo de audio de llamada</string>
+    <string name="call_audio_mode_auto">Automático (Direct → Redirect)</string>
+    <string name="call_audio_mode_direct">Direct (VOICE_DOWNLINK)</string>
+    <string name="call_audio_mode_redirect">Redirect (Android 13+ PSTN)</string>
     <string name="call_mode_all">Responder a todas</string>
     <string name="call_mode_selected">Solo números seleccionados</string>
     <string name="call_mode_timeout">Tras tiempo de timbre</string>

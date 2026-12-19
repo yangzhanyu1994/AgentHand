@@ -10,6 +10,8 @@ public final class CallPcmBridge implements Runnable {
         void onTranscript(String role, String text, boolean isFinal);
 
         void onFailure(String message);
+
+        default void onDownlinkFrame(int peak, long framesSent) { }
     }
 
     private final InputStream downlink;
@@ -49,16 +51,24 @@ public final class CallPcmBridge implements Runnable {
             }
             byte[] frame = new byte[VolcRealtimeProtocol.CHUNK_BYTES];
             int pos = 0;
+            long framesSent = 0L;
             while (!stop.get()) {
                 int n = downlink.read(frame, pos, frame.length - pos);
-                if (n < 0) break;
+                if (n < 0) {
+                    // 下行管道被 Shizuku 侧提前关闭时须上报失败，不能静默退出
+                    if (!stop.get()) listener.onFailure("downlink_eof");
+                    break;
+                }
                 if (n == 0) continue;
                 pos += n;
                 if (pos == frame.length) {
+                    int peak = pcmPeak(frame, pos);
                     if (!session.sendPcm16(frame, pos)) {
                         listener.onFailure("volc_pcm_stopped");
                         break;
                     }
+                    framesSent++;
+                    listener.onDownlinkFrame(peak, framesSent);
                     pos = 0;
                 }
             }
@@ -70,7 +80,18 @@ public final class CallPcmBridge implements Runnable {
     public void writeAssistantPcm(byte[] pcm) {
         try {
             uplink.write(pcm);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            if (!stop.get()) listener.onFailure("uplink_write_" + e.getClass().getSimpleName());
         }
+    }
+
+    private static int pcmPeak(byte[] bytes, int length) {
+        int max = 0;
+        for (int i = 0; i < length - 1; i += 2) {
+            int sample = (short) ((bytes[i] & 0xff) | (bytes[i + 1] << 8));
+            int abs = sample == Short.MIN_VALUE ? 32768 : Math.abs(sample);
+            if (abs > max) max = abs;
+        }
+        return max;
     }
 }

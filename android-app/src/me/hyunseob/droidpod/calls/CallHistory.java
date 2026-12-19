@@ -36,9 +36,11 @@ public final class CallHistory {
         public final long endedAt;
         public final int durationSec;
         public final String status;
+        public final String endReason;
         public final boolean takeover;
         public final String goal;
         public final JSONArray transcript;
+        public final JSONObject diagnostics;
 
         public Entry(JSONObject o) {
             id = o.optString("id", "");
@@ -50,9 +52,11 @@ public final class CallHistory {
             endedAt = o.optLong("ended_at", 0L);
             durationSec = o.optInt("duration_sec", 0);
             status = o.optString("status", "");
+            endReason = o.optString("end_reason", "");
             takeover = o.optBoolean("takeover", false);
             goal = o.optString("goal", "");
             transcript = o.optJSONArray("transcript");
+            diagnostics = o.optJSONObject("diagnostics");
         }
 
         public JSONObject toJson() throws Exception {
@@ -66,9 +70,11 @@ public final class CallHistory {
             o.put("ended_at", endedAt);
             o.put("duration_sec", durationSec);
             o.put("status", status);
+            if (!endReason.isEmpty()) o.put("end_reason", endReason);
             o.put("takeover", takeover);
             o.put("goal", goal);
             if (transcript != null) o.put("transcript", transcript);
+            if (diagnostics != null) o.put("diagnostics", diagnostics);
             return o;
         }
     }

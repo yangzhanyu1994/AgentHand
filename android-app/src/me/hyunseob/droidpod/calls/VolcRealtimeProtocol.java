@@ -27,6 +27,8 @@ public final class VolcRealtimeProtocol {
     public static final String USER_FAILED = "conversation.item.input_audio_transcription.failed";
     public static final String TEXT_DELTA = "response.output_text.delta";
     public static final String TEXT_DONE = "response.output_text.done";
+    public static final String OUTPUT_AUDIO_TRANSCRIPT_DELTA = "response.output_audio_transcript.delta";
+    public static final String OUTPUT_AUDIO_TRANSCRIPT_DONE = "response.output_audio_transcript.done";
     public static final String AUDIO_STARTED = "response.output_audio.started";
     public static final String AUDIO_DELTA = "response.output_audio.delta";
     public static final String AUDIO_DONE = "response.output_audio.done";

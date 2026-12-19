@@ -479,6 +479,10 @@
     <string name="settings_call_enabled">启用 AI 电话</string>
     <string name="settings_call_enabled_desc">需要电话权限、Shizuku 助手与火山凭据。</string>
     <string name="settings_call_answer_mode">接听模式</string>
+    <string name="settings_call_audio_mode">通话音频模式</string>
+    <string name="call_audio_mode_auto">自动（优先 Direct）</string>
+    <string name="call_audio_mode_direct">Direct（直采下行）</string>
+    <string name="call_audio_mode_redirect">Redirect（Android 13+ 重定向）</string>
     <string name="call_mode_all">全部接听</string>
     <string name="call_mode_selected">指定联系人/号码</string>
     <string name="call_mode_timeout">超时自动接听</string>

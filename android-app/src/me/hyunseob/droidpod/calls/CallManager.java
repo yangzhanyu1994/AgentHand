@@ -359,20 +359,42 @@ public final class CallManager {
             String prompt = CallPolicy.systemPrompt(settings.persona(), !incoming, t.goal);
             VolcRealtimeSession session = new VolcRealtimeSession(prompt, settings.speaker(),
                     new VolcRealtimeSession.EventListener() {
-                        @Override public void onUserSpeaking() { }
+                        @Override public void onUserSpeaking() {
+                            AiSession s = aiSession;
+                            if (s != null && s.bridge != null) {
+                                io.execute(() -> {
+                                    try {
+                                        s.bridge.flushCallAudio(s.owner);
+                                    } catch (Exception ignored) { }
+                                });
+                            }
+                        }
                         @Override public void onUserTranscript(String text, boolean isFinal) {
-                            t.appendTranscript("user", text);
+                            if (isFinal) {
+                                t.commitTranscript("user", text);
+                            } else {
+                                t.appendDelta("user", text);
+                            }
                         }
                         @Override public void onAssistantAudio(byte[] pcm) {
-                            if (aiSession != null && aiSession.bridge_pcm != null) {
-                                aiSession.bridge_pcm.writeAssistantPcm(pcm);
+                            t.recordAssistantAudio(pcm != null ? pcm.length : 0);
+                            AiSession s = aiSession;
+                            if (s != null && s.bridge_pcm != null) {
+                                s.bridge_pcm.writeAssistantPcm(pcm);
                             }
                         }
                         @Override public void onAssistantText(String delta) {
-                            t.appendTranscript("assistant", delta);
+                            t.appendDelta("assistant", delta);
+                        }
+                        @Override public void onAssistantDone(String fullText) {
+                            t.commitTranscript("assistant", fullText);
+                        }
+                        @Override public void onEvent(String type) {
+                            t.recordVolcEvent(type);
                         }
                         @Override public void onError(VolcRealtimeSession.RealtimeError error) {
-                            stopAi("volc_error");
+                            t.lastVolcError = error != null ? error.getMessage() : "volc_error";
+                            stopAi(t.lastVolcError);
                         }
                         @Override public void onClosed() { }
                     });
@@ -449,14 +471,22 @@ public final class CallManager {
                         new FileOutputStream(up.getFileDescriptor()),
                         session, greet, new CallPcmBridge.Listener() {
                     @Override public void onTranscript(String role, String text, boolean isFinal) {
-                        t.appendTranscript(role, text);
+                        if (isFinal) t.commitTranscript(role, text);
+                        else t.appendDelta(role, text);
                     }
                     @Override public void onFailure(String message) {
                         stopAi(message);
                     }
+                    @Override public void onDownlinkFrame(int peak, long framesSent) {
+                        t.recordDownlinkFrame(peak, framesSent);
+                    }
                 });
-                pcm.start();
+                // 先赋值 aiSession 再启动 pcm，避免开场白首帧音频返回早于 aiSession 就绪
                 aiSession = new AiSession(t, owner, bridge, session, pcm, lease, svc, down, up);
+                if (greet != null && !greet.trim().isEmpty()) {
+                    t.commitTranscript("assistant", greet.trim());
+                }
+                pcm.start();
             } catch (Exception e) {
                 failAiStart(svc, t, "ai_start_failed");
             } finally {
@@ -485,23 +515,40 @@ public final class CallManager {
         AiSession s = aiSession;
         aiSession = null;
         if (s == null) return;
-        io.execute(() -> {
-            try {
-                if (s.bridge != null) s.bridge.stopCallAudio(s.owner);
-            } catch (Exception ignored) { }
-            try {
-                s.session.close();
-            } catch (Exception ignored) { }
-            if (s.bridge_pcm != null) s.bridge_pcm.requestStop();
-            if (s.muteLease != null && s.svc != null) {
-                TelecomMuteLease.Release rel = s.muteLease.beginRelease(s.svc.tracks(s.tracked.call));
-                if (rel == TelecomMuteLease.Release.REQUEST_UNMUTE) {
-                    s.svc.requestMute(s.tracked.call, false);
-                }
+        io.execute(() -> stopAiSync(s, reason));
+    }
+
+    /** 必须在 io 线程内同步清理 AI 会话，并在停止后抓取最终音频统计供落盘诊断。 */
+    private void stopAiSync(AiSession s, String reason) {
+        if (s == null) return;
+        if (s.bridge_pcm != null) s.bridge_pcm.requestStop();
+        try {
+            if (s.bridge != null) {
+                s.bridge.stopCallAudio(s.owner);
+                Bundle st = s.bridge.callAudioStats(s.owner);
+                if (st != null) s.tracked.audioStats = bundleToJson(st);
             }
-            s.tracked.takeover = "user_takeover".equals(reason);
+        } catch (Exception ignored) { }
+        try {
+            s.session.close();
+        } catch (Exception ignored) { }
+        try {
+            if (s.down != null) s.down.close();
+        } catch (Exception ignored) { }
+        try {
+            if (s.up != null) s.up.close();
+        } catch (Exception ignored) { }
+        if (s.muteLease != null && s.svc != null) {
+            TelecomMuteLease.Release rel = s.muteLease.beginRelease(s.svc.tracks(s.tracked.call));
+            if (rel == TelecomMuteLease.Release.REQUEST_UNMUTE) {
+                s.svc.requestMute(s.tracked.call, false);
+            }
+        }
+        s.tracked.flushPendingTranscripts();
+        if ("user_takeover".equals(reason)) s.tracked.takeover = true;
+        if (s.tracked.endReason == null || s.tracked.endReason.isEmpty()) {
             s.tracked.endReason = reason;
-        });
+        }
     }
 
     private void finishTracked(Tracked t, String reason) {
@@ -509,18 +556,33 @@ public final class CallManager {
         t.finished = true;
         if (pendingOutgoing == t) pendingOutgoing = null;
         main.removeCallbacks(t.timeoutRunnable);
-        if (aiSession != null && aiSession.tracked == t) stopAi(reason);
-        if (t.startedAt > 0) {
-            long end = System.currentTimeMillis();
-            try {
-                CallHistory.Entry e = new CallHistory.Entry(buildHistoryJson(t, end, reason));
-                history.append(e);
-                Webhooks.dispatchCallSummaryWebhook(app, e.toJson());
-            } catch (Exception ignored) { }
+        final AiSession activeForCall;
+        if (aiSession != null && aiSession.tracked == t) {
+            activeForCall = aiSession;
+            aiSession = null;
+        } else {
+            activeForCall = null;
         }
-        try {
-            if (t.pendingSession != null) t.pendingSession.close();
-        } catch (Exception ignored) { }
+        final long end = System.currentTimeMillis();
+        // 在 io 线程顺序完成停止、抓音频统计、落盘和 Webhook 回推，消除历史记录缺失 end_reason/diagnostics 的竞态
+        io.execute(() -> {
+            if (activeForCall != null) {
+                stopAiSync(activeForCall, reason);
+            } else {
+                t.flushPendingTranscripts();
+            }
+            if (t.startedAt > 0) {
+                try {
+                    CallHistory.Entry e = new CallHistory.Entry(buildHistoryJson(t, end, reason));
+                    history.append(e);
+                    Webhooks.dispatchCallSummaryWebhook(app, e.toJson());
+                } catch (Exception ignored) { }
+            }
+            try {
+                if (t.pendingSession != null) t.pendingSession.close();
+            } catch (Exception ignored) { }
+            t.pendingSession = null;
+        });
     }
 
     private JSONObject buildHistoryJson(Tracked t, long end, String reason) throws Exception {
@@ -534,9 +596,11 @@ public final class CallManager {
         o.put("ended_at", end);
         o.put("duration_sec", t.startedAt > 0 ? (int) ((end - t.startedAt) / 1000L) : 0);
         o.put("status", reason);
+        if (t.endReason != null && !t.endReason.isEmpty()) o.put("end_reason", t.endReason);
         o.put("takeover", t.takeover);
         o.put("goal", t.goal);
         o.put("transcript", t.transcriptJson());
+        o.put("diagnostics", t.diagnosticsJson());
         return o;
     }
 
@@ -548,9 +612,11 @@ public final class CallManager {
         o.put("companion_ready", access.ready());
         o.put("enabled", settings.enabled());
         o.put("answer_mode", settings.answerMode().wire());
+        o.put("audio_mode", settings.audioModeWire());
         o.put("ring_timeout_sec", settings.ringTimeoutSeconds());
         o.put("credentials_configured", credentials.configured());
         o.put("audio_verified", settings.audioVerified());
+        o.put("webhook_configured", Webhooks.isConfigured(app));
         ShellBridge bridge = ShellManager.get().bridge();
         if (bridge != null) {
             try {
@@ -572,6 +638,14 @@ public final class CallManager {
             o.put("caller", active.number);
             o.put("caller_name", active.name);
             o.put("transcript", active.transcriptJson());
+            AiSession cur = aiSession;
+            if (cur != null && cur.tracked == active && cur.bridge != null) {
+                try {
+                    Bundle st = cur.bridge.callAudioStats(cur.owner);
+                    if (st != null) active.audioStats = bundleToJson(st);
+                } catch (Exception ignored) { }
+            }
+            o.put("diagnostics", active.diagnosticsJson());
         }
         if (detail != null) o.put("detail", detail);
         return o;
@@ -734,9 +808,18 @@ public final class CallManager {
         String goal;
         String customOpening;
         String endReason;
+        String lastVolcError;
         long startedAt;
+        long pcmFramesSent;
+        int pcmPeak;
+        int assistantAudioFrames;
+        long assistantAudioBytes;
+        volatile JSONObject audioStats;
         VolcRealtimeSession pendingSession;
         private final JSONArray transcript = new JSONArray();
+        private final StringBuilder pendingUser = new StringBuilder();
+        private final StringBuilder pendingAssistant = new StringBuilder();
+        private final Map<String, Integer> volcEvents = new LinkedHashMap<>();
 
         Tracked(Call call) {
             this.call = call;
@@ -754,8 +837,34 @@ public final class CallManager {
             }
         }
 
-        void appendTranscript(String role, String text) {
-            if (text == null || text.isEmpty()) return;
+        synchronized void appendDelta(String role, String delta) {
+            if (delta == null || delta.isEmpty()) return;
+            StringBuilder sb = "user".equals(role) ? pendingUser : pendingAssistant;
+            sb.append(delta);
+        }
+
+        synchronized void commitTranscript(String role, String fullText) {
+            StringBuilder sb = "user".equals(role) ? pendingUser : pendingAssistant;
+            String text = (fullText != null && !fullText.trim().isEmpty())
+                    ? fullText.trim() : sb.toString().trim();
+            sb.setLength(0);
+            if (!text.isEmpty()) appendTranscriptLine(role, text);
+        }
+
+        synchronized void flushPendingTranscripts() {
+            if (pendingUser.length() > 0) {
+                String u = pendingUser.toString().trim();
+                pendingUser.setLength(0);
+                if (!u.isEmpty()) appendTranscriptLine("user", u);
+            }
+            if (pendingAssistant.length() > 0) {
+                String a = pendingAssistant.toString().trim();
+                pendingAssistant.setLength(0);
+                if (!a.isEmpty()) appendTranscriptLine("assistant", a);
+            }
+        }
+
+        private void appendTranscriptLine(String role, String text) {
             try {
                 JSONObject line = new JSONObject();
                 line.put("role", role);
@@ -765,8 +874,60 @@ public final class CallManager {
             } catch (Exception ignored) { }
         }
 
-        JSONArray transcriptJson() {
-            return transcript;
+        synchronized void recordDownlinkFrame(int peak, long framesSent) {
+            this.pcmFramesSent = framesSent;
+            if (peak > this.pcmPeak) this.pcmPeak = peak;
+        }
+
+        synchronized void recordAssistantAudio(int bytes) {
+            this.assistantAudioFrames++;
+            this.assistantAudioBytes += bytes;
+        }
+
+        synchronized void recordVolcEvent(String type) {
+            if (type == null || type.isEmpty()) return;
+            Integer prev = volcEvents.get(type);
+            volcEvents.put(type, prev == null ? 1 : prev + 1);
+        }
+
+        synchronized JSONArray transcriptJson() {
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < transcript.length(); i++) {
+                out.put(transcript.opt(i));
+            }
+            try {
+                if (pendingUser.length() > 0) {
+                    JSONObject u = new JSONObject();
+                    u.put("role", "user");
+                    u.put("text", pendingUser.toString().trim());
+                    out.put(u);
+                }
+                if (pendingAssistant.length() > 0) {
+                    JSONObject a = new JSONObject();
+                    a.put("role", "assistant");
+                    a.put("text", pendingAssistant.toString().trim());
+                    out.put(a);
+                }
+            } catch (Exception ignored) { }
+            return out;
+        }
+
+        synchronized JSONObject diagnosticsJson() throws Exception {
+            JSONObject d = new JSONObject();
+            d.put("pcm_frames_sent", pcmFramesSent);
+            d.put("pcm_peak", pcmPeak);
+            d.put("assistant_audio_frames", assistantAudioFrames);
+            d.put("assistant_audio_bytes", assistantAudioBytes);
+            if (lastVolcError != null && !lastVolcError.isEmpty()) d.put("last_volc_error", lastVolcError);
+            if (!volcEvents.isEmpty()) {
+                JSONObject ev = new JSONObject();
+                for (Map.Entry<String, Integer> e : volcEvents.entrySet()) {
+                    ev.put(e.getKey(), e.getValue());
+                }
+                d.put("volc_events", ev);
+            }
+            if (audioStats != null) d.put("audio_stats", audioStats);
+            return d;
         }
     }
 

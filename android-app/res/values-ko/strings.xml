@@ -478,6 +478,10 @@
     <string name="settings_call_enabled">AI 전화 사용</string>
     <string name="settings_call_enabled_desc">전화 권한, Shizuku 셸, Volcengine 자격 증명이 필요합니다.</string>
     <string name="settings_call_answer_mode">응답 모드</string>
+    <string name="settings_call_audio_mode">통화 오디오 모드</string>
+    <string name="call_audio_mode_auto">자동 (Direct 우선)</string>
+    <string name="call_audio_mode_direct">Direct (VOICE_DOWNLINK)</string>
+    <string name="call_audio_mode_redirect">Redirect (Android 13+ PSTN)</string>
     <string name="call_mode_all">모두 응답</string>
     <string name="call_mode_selected">선택한 번호만</string>
     <string name="call_mode_timeout">벨 타임아웃 후</string>

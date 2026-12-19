@@ -1567,6 +1567,19 @@ public class MainActivity extends Activity {
         card.addView(text(getString(R.string.settings_call_answer_mode), 13, TEXT_DIM, true), topMargin(12));
         card.addView(mode, fieldParams());
 
+        Spinner audioMode = new Spinner(this);
+        String[] audioModes = {
+            getString(R.string.call_audio_mode_auto),
+            getString(R.string.call_audio_mode_direct),
+            getString(R.string.call_audio_mode_redirect),
+        };
+        audioMode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, audioModes));
+        int curAudio = call.audioModeWire();
+        audioMode.setSelection(curAudio == me.hyunseob.droidpod.shell.ShellCallAudio.DIRECT ? 1
+                : curAudio == me.hyunseob.droidpod.shell.ShellCallAudio.REDIRECT ? 2 : 0);
+        card.addView(text(getString(R.string.settings_call_audio_mode), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(audioMode, fieldParams());
+
         EditText ringSec = field(String.valueOf(call.ringTimeoutSeconds()),
                 getString(R.string.settings_call_ring_timeout_hint), InputType.TYPE_CLASS_NUMBER);
         card.addView(text(getString(R.string.settings_call_ring_timeout_label), 13, TEXT_DIM, true), topMargin(12));
@@ -1609,6 +1622,10 @@ public class MainActivity extends Activity {
             int idx = mode.getSelectedItemPosition();
             call.setAnswerMode(idx == 0 ? AnswerMode.ALL : idx == 1 ? AnswerMode.SELECTED_CONTACTS
                     : idx == 2 ? AnswerMode.TIMEOUT : AnswerMode.OFF);
+            int aIdx = audioMode.getSelectedItemPosition();
+            call.setAudioModeWire(aIdx == 1 ? me.hyunseob.droidpod.shell.ShellCallAudio.DIRECT
+                    : aIdx == 2 ? me.hyunseob.droidpod.shell.ShellCallAudio.REDIRECT
+                    : me.hyunseob.droidpod.shell.ShellCallAudio.AUTO);
             try {
                 call.setRingTimeoutSeconds(Integer.parseInt(ringSec.getText().toString().trim()));
             } catch (NumberFormatException e) {

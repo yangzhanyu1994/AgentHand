@@ -144,6 +144,11 @@ public final class Webhooks {
         return s.length() > max ? s.substring(0, max) + "…" : s;
     }
 
+    /** 返回是否已配置 Webhook URL，供其他子包（如通话模块）查询状态而不暴露 URL 内容。 */
+    public static boolean isConfigured(Context ctx) {
+        return !Prefs.webhookUrl(ctx.getApplicationContext()).isEmpty();
+    }
+
     /** Pushes call_summary when a call ends; uses tsfunnel retry queue. */
     public static void dispatchCallSummaryWebhook(Context ctx, org.json.JSONObject summary) {
         Context app = ctx.getApplicationContext();
