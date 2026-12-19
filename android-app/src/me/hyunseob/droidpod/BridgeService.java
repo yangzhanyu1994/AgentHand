@@ -240,7 +240,7 @@ public class BridgeService extends Service {
             PhoneAccessibilityService.releaseScreenHold();
             PhoneAccessibilityService.hideOverlayNow();
             PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
-            if (ax != null) ax.hidePipOverlay();
+            if (ax != null) ax.hidePipOverlayImmediately();
             VirtualDisplayController.get().release();
             ShellManager.get().restoreAnimations();
         }
@@ -506,7 +506,7 @@ public class BridgeService extends Service {
                     if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
                         PhoneAccessibilityService.releaseScreenHold();
                         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
-                        if (ax != null) ax.hidePipOverlay();
+                        if (ax != null) ax.hidePipOverlayImmediately();
                         VirtualDisplayController.get().onMainScreenOff();
                         return;
                     }

@@ -6,12 +6,14 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -88,6 +90,16 @@ public final class PipOverlay {
     private static final int COMPLETION_FLASH_COUNT = 3;
     private static final float COMPLETION_CYCLE_SEC = 0.40f;
 
+    private static final int ANIM_IDLE = 0;
+    private static final int ANIM_ENTERING = 1;
+    private static final int ANIM_COMPLETING = 2;
+    private static final int ANIM_EXITING = 3;
+
+    private static final int VORTEX_ICE = 0xFFE0F2FE;
+    private static final int VORTEX_CYAN = 0xFF38BDF8;
+    private static final int VORTEX_BLUE = 0xFF2563EB;
+    private static final int VORTEX_DEEP = 0xFF1D4ED8;
+
     private static final int[] GEMINI_COLORS = {
             0xFF4285F4,
             0xFF9B72CB,
@@ -117,7 +129,7 @@ public final class PipOverlay {
     private final float touchSlop;
     private final Map<String, String> appLabelCache = new HashMap<>();
 
-    private FrameLayout rootView;
+    private IslandRootLayout rootView;
     private WindowManager.LayoutParams lp;
     private LinearLayout islandBar;
     private MarqueeTextView tickerView;
@@ -138,6 +150,7 @@ public final class PipOverlay {
     private TextView hideBtn;
     private TextView pauseBtn;
     private BorderOverlayView borderView;
+    private VortexOverlayView vortexView;
 
     private volatile boolean shown;
     private boolean expanded;
@@ -146,6 +159,17 @@ public final class PipOverlay {
     private boolean userDraggedExpanded;
     private boolean completionFlashing;
     private float completionElapsedSec;
+
+    // 灵动岛展开/收回蓝色漩涡动效状态机（全程纯 Canvas 裁剪绘制，零每帧 WindowManager relayout）
+    private int animPhase = ANIM_IDLE;
+    private float phaseElapsedSec;
+    private float vortexAngleDeg;
+    private float morphWidthFraction = 1f;
+    private float morphShellAlpha = 1f;
+    private float morphBorderAlpha = 1f;
+    private float morphContentAlpha = 1f;
+    private float morphVortexAlpha;
+    private float morphVortexScale = 1f;
 
     private Bitmap currentBitmap;
     private int logicalWidth;
@@ -174,24 +198,49 @@ public final class PipOverlay {
             wavePhase = (wavePhase + 5.4f * dt) % (float) (Math.PI * 2.0);
             breathPhase = (breathPhase + 3.2f * dt) % (float) (Math.PI * 2.0);
 
-            if (!expanded && tickerView != null) {
+            if (!expanded && animPhase == ANIM_IDLE && tickerView != null) {
                 tickerView.advance(dt);
             }
 
-            if (completionFlashing) {
+            if (animPhase == ANIM_ENTERING) {
+                phaseElapsedSec += dt;
+                vortexAngleDeg = (vortexAngleDeg + 760f * dt) % 360f;
+                PipPhysics.IslandMorphFrame frame = PipPhysics.sampleIslandEnter(phaseElapsedSec);
+                applyMorphFrame(frame);
+                if (frame.finished) {
+                    animPhase = ANIM_IDLE;
+                    phaseElapsedSec = 0f;
+                    applySteadyMorphVisuals();
+                }
+            } else if (animPhase == ANIM_COMPLETING) {
                 completionElapsedSec += dt;
                 float total = COMPLETION_FLASH_COUNT * COMPLETION_CYCLE_SEC;
                 if (completionElapsedSec >= total) {
+                    // 完成提示 3 次闪烁播完后，无缝衔接收拢至摄像头中心的蓝色漩涡退场动效
+                    completionFlashing = false;
+                    completionElapsedSec = 0f;
+                    borderView.setCompletionFlash(false, 0f);
+                    startExitingMorph();
+                } else {
+                    float intensity = PipPhysics.completionFlashIntensity(
+                            completionElapsedSec, COMPLETION_FLASH_COUNT, COMPLETION_CYCLE_SEC);
+                    borderView.setCompletionFlash(true, intensity);
+                    applySteadyMorphVisuals();
+                }
+            } else if (animPhase == ANIM_EXITING) {
+                phaseElapsedSec += dt;
+                vortexAngleDeg = (vortexAngleDeg - 920f * dt) % 360f;
+                PipPhysics.IslandMorphFrame frame = PipPhysics.sampleIslandExit(phaseElapsedSec);
+                applyMorphFrame(frame);
+                if (frame.finished) {
                     hideImmediatelyOnMain();
                     return;
                 }
-                float intensity = PipPhysics.completionFlashIntensity(
-                        completionElapsedSec, COMPLETION_FLASH_COUNT, COMPLETION_CYCLE_SEC);
-                borderView.setCompletionFlash(true, intensity);
             } else {
                 int attentionAlpha = Math.round((0.55f + 0.45f * (float) Math.sin(breathPhase)) * 255);
                 borderView.setCompletionFlash(false, 0f);
                 borderView.setGlowState(glowAngleDeg, needsAttention, attentionAlpha);
+                applySteadyMorphVisuals();
                 if (!expanded && waveBarsView != null) {
                     waveBarsView.setPhase(wavePhase);
                 }
@@ -226,12 +275,13 @@ public final class PipOverlay {
 
     public void show() {
         mainHandler.post(() -> {
-            cancelCompletionFlashIfActive();
             if (shown) {
+                cancelCompletionOrExitIfActive();
                 updateControlsState();
                 if (expanded && (currentBitmap == null || currentBitmap.isRecycled())) {
                     VirtualDisplayController.get().pushCachedPreview();
                 }
+                startAnimIfNeeded();
                 return;
             }
             syncInitialAspect();
@@ -240,29 +290,47 @@ public final class PipOverlay {
             userDraggedExpanded = false;
             ensureViews();
             if (wm == null) return;
+            startEnteringMorph();
             updateControlsState();
             try {
                 applyCurrentLayout(false);
                 wm.addView(rootView, lp);
                 shown = true;
                 updateLayoutSizeAndSnap(false);
+                applyMorphVisuals();
                 startAnimIfNeeded();
                 VirtualDisplayController.get().pushCachedPreview();
             } catch (Throwable ignored) {
                 shown = false;
+                animPhase = ANIM_IDLE;
             }
         });
     }
 
     public void hide() {
+        mainHandler.post(() -> {
+            if (!shown) return;
+            if (!expanded) {
+                if (animPhase != ANIM_EXITING) {
+                    startExitingMorph();
+                    startAnimIfNeeded();
+                }
+                return;
+            }
+            hideImmediatelyOnMain();
+        });
+    }
+
+    /** 立即卸载浮窗并停止动画帧回调（用于息屏、暂停与服务销毁，避免黑屏空跑）。 */
+    public void hideImmediately() {
         mainHandler.post(this::hideImmediatelyOnMain);
     }
 
-    /** 任务完成时收起为灵动岛胶囊，显示「已完成」并外圈整体闪烁 3 次后自动隐藏。 */
+    /** 任务完成时收起为灵动岛胶囊，显示「已完成」并外圈整体闪烁 3 次后自动播放漩涡收回隐藏。 */
     public void flashCompletionAndHide() {
         mainHandler.post(() -> {
             if (!shown) return;
-            if (completionFlashing) return;
+            if (animPhase == ANIM_COMPLETING || animPhase == ANIM_EXITING) return;
             if (expanded) {
                 expanded = false;
                 userDraggedExpanded = false;
@@ -273,8 +341,11 @@ public final class PipOverlay {
                 VirtualDisplayController.get().setPipExpanded(false);
                 VirtualDisplayController.get().setInteractiveQuality(false);
             }
+            animPhase = ANIM_COMPLETING;
+            phaseElapsedSec = 0f;
             completionFlashing = true;
             completionElapsedSec = 0f;
+            applySteadyMorphVisuals();
             CompletionFeedback.playAsync(service);
             updateControlsState();
             updateLayoutSizeAndSnap(true);
@@ -284,10 +355,22 @@ public final class PipOverlay {
 
     private void hideImmediatelyOnMain() {
         stopAnim();
+        animPhase = ANIM_IDLE;
+        phaseElapsedSec = 0f;
         completionFlashing = false;
         completionElapsedSec = 0f;
+        morphWidthFraction = 1f;
+        morphShellAlpha = 1f;
+        morphBorderAlpha = 1f;
+        morphContentAlpha = 1f;
+        morphVortexAlpha = 0f;
+        morphVortexScale = 1f;
         if (borderView != null) {
             borderView.setCompletionFlash(false, 0f);
+            borderView.setCapsuleMorph(false, 1f, 1f);
+        }
+        if (vortexView != null) {
+            vortexView.setVortexState(0f, 0f, 1f, false);
         }
         if (manualTakeover) {
             setTakeoverInternal(false);
@@ -313,12 +396,87 @@ public final class PipOverlay {
         }
     }
 
-    private void cancelCompletionFlashIfActive() {
-        if (!completionFlashing) return;
+    private void startEnteringMorph() {
+        animPhase = ANIM_ENTERING;
+        phaseElapsedSec = 0f;
+        vortexAngleDeg = 0f;
         completionFlashing = false;
         completionElapsedSec = 0f;
-        if (borderView != null) {
-            borderView.setCompletionFlash(false, 0f);
+        applyMorphFrame(PipPhysics.sampleIslandEnter(0f));
+    }
+
+    private void startExitingMorph() {
+        animPhase = ANIM_EXITING;
+        phaseElapsedSec = 0f;
+        completionFlashing = false;
+        completionElapsedSec = 0f;
+        applyMorphFrame(PipPhysics.sampleIslandExit(0f));
+    }
+
+    private void cancelCompletionOrExitIfActive() {
+        if (animPhase == ANIM_COMPLETING) {
+            animPhase = ANIM_IDLE;
+            phaseElapsedSec = 0f;
+            completionFlashing = false;
+            completionElapsedSec = 0f;
+            if (borderView != null) {
+                borderView.setCompletionFlash(false, 0f);
+            }
+            applySteadyMorphVisuals();
+            return;
+        }
+        if (animPhase == ANIM_EXITING) {
+            float curWidth = morphWidthFraction;
+            completionFlashing = false;
+            completionElapsedSec = 0f;
+            if (curWidth < 0.90f) {
+                animPhase = ANIM_ENTERING;
+                phaseElapsedSec = 0.34f + 0.44f * clamp(curWidth, 0f, 1f);
+                applyMorphFrame(PipPhysics.sampleIslandEnter(phaseElapsedSec));
+            } else {
+                animPhase = ANIM_IDLE;
+                phaseElapsedSec = 0f;
+                applySteadyMorphVisuals();
+            }
+        }
+    }
+
+    private void applyMorphFrame(PipPhysics.IslandMorphFrame frame) {
+        morphWidthFraction = frame.widthFraction;
+        morphShellAlpha = frame.shellAlpha;
+        morphBorderAlpha = frame.borderAlpha;
+        morphContentAlpha = frame.contentAlpha;
+        morphVortexAlpha = frame.vortexAlpha;
+        morphVortexScale = frame.vortexScale;
+        applyMorphVisuals();
+    }
+
+    private void applySteadyMorphVisuals() {
+        morphWidthFraction = 1f;
+        morphShellAlpha = 1f;
+        morphBorderAlpha = 1f;
+        morphContentAlpha = 1f;
+        morphVortexAlpha = 0f;
+        morphVortexScale = 1f;
+        applyMorphVisuals();
+    }
+
+    private void applyMorphVisuals() {
+        if (rootView == null) return;
+        if (expanded) {
+            rootView.setClipToOutline(true);
+            rootView.setMorphMode(false, 1f, 1f);
+            if (islandBar != null) islandBar.setAlpha(1f);
+            if (borderView != null) borderView.setCapsuleMorph(false, 1f, 1f);
+            if (vortexView != null) vortexView.setVortexState(0f, 0f, 1f, false);
+            return;
+        }
+        rootView.setClipToOutline(false);
+        rootView.setMorphMode(true, morphWidthFraction, morphShellAlpha);
+        if (islandBar != null) islandBar.setAlpha(morphContentAlpha);
+        if (borderView != null) borderView.setCapsuleMorph(true, morphWidthFraction, morphBorderAlpha);
+        if (vortexView != null) {
+            vortexView.setVortexState(vortexAngleDeg, morphVortexAlpha, morphVortexScale, animPhase == ANIM_EXITING);
         }
     }
 
@@ -336,9 +494,10 @@ public final class PipOverlay {
 
     public void showWithFrame(Bitmap bitmap, int lw, int lh) {
         mainHandler.post(() -> {
-            cancelCompletionFlashIfActive();
             if (shown) {
+                cancelCompletionOrExitIfActive();
                 applyFrameOnMain(bitmap, lw, lh);
+                startAnimIfNeeded();
                 return;
             }
             if (lw > 0 && lh > 0) {
@@ -360,15 +519,18 @@ public final class PipOverlay {
             if (frameView != null) {
                 frameView.setBitmap(bitmap);
             }
+            startEnteringMorph();
             updateControlsState();
             try {
                 applyCurrentLayout(false);
                 wm.addView(rootView, lp);
                 shown = true;
                 updateLayoutSizeAndSnap(false);
+                applyMorphVisuals();
                 startAnimIfNeeded();
             } catch (Throwable ignored) {
                 shown = false;
+                animPhase = ANIM_IDLE;
                 if (frameView != null) frameView.setBitmap(null);
                 if (currentBitmap != null && !currentBitmap.isRecycled()) {
                     currentBitmap.recycle();
@@ -417,14 +579,14 @@ public final class PipOverlay {
     }
 
     public void destroy() {
-        hide();
+        hideImmediately();
         touchExec.shutdownNow();
     }
 
     private void ensureViews() {
         if (rootView != null) return;
 
-        rootView = new FrameLayout(service);
+        rootView = new IslandRootLayout(service);
         rootView.setPadding(0, 0, 0, 0);
         rootView.setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -436,18 +598,19 @@ public final class PipOverlay {
                 outline.setRoundRect(0, 0, w, h, radius);
             }
         });
-        rootView.setClipToOutline(true);
+        rootView.setClipToOutline(false);
 
-        // 1. 顶部居中灵动岛胶囊态（方案 B：左侧星星 + 滚字、中间前摄、右侧应用名 + 律动条）
+        // 1. 顶部居中灵动岛胶囊态（背景交由 IslandRootLayout 按当前展开宽度统一绘制与裁剪）
         islandBar = new LinearLayout(service);
         islandBar.setOrientation(LinearLayout.HORIZONTAL);
         islandBar.setGravity(Gravity.CENTER_VERTICAL);
-        islandBar.setBackgroundColor(COLOR_ISLAND_BG);
+        islandBar.setBackgroundColor(Color.TRANSPARENT);
         islandBar.setPadding(dp(10), dp(4), dp(10), dp(4));
         islandBar.setOnClickListener(v -> {
-            cancelCompletionFlashIfActive();
+            cancelCompletionOrExitIfActive();
             setExpanded(true);
         });
+        rootView.setClippedChild(islandBar);
 
         LinearLayout leftSlot = new LinearLayout(service);
         leftSlot.setOrientation(LinearLayout.HORIZONTAL);
@@ -587,6 +750,11 @@ public final class PipOverlay {
         rootView.addView(borderView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // 4. 摄像头中心蓝色漩涡特效层（仅在展开/收回过渡时可见，不拦截触摸）
+        vortexView = new VortexOverlayView(service);
+        rootView.addView(vortexView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         lp = new WindowManager.LayoutParams(
                 dp(236),
                 dp(30),
@@ -703,11 +871,21 @@ public final class PipOverlay {
         if (!exp) {
             userDraggedExpanded = false;
         }
+        if (exp) {
+            animPhase = ANIM_IDLE;
+            phaseElapsedSec = 0f;
+            completionFlashing = false;
+            completionElapsedSec = 0f;
+            if (borderView != null) {
+                borderView.setCompletionFlash(false, 0f);
+            }
+        }
         VirtualDisplayController.get().setPipExpanded(exp);
         VirtualDisplayController.get().setInteractiveQuality(exp);
         if (exp && !hasUsableFrame()) {
             VirtualDisplayController.get().pushCachedPreview();
         }
+        applySteadyMorphVisuals();
         updateControlsState();
         updateLayoutSizeAndSnap(true);
     }
@@ -1222,6 +1400,7 @@ public final class PipOverlay {
 
     /**
      * 在最外沿绘制旋转的 Gemini 四色流光边框：
+     * - 胶囊展开/收回态下跟随当前动态宽度从正圆向左右平滑延展与收缩；
      * - 注意态切换为琥珀色脉冲呼吸边框；
      * - 任务完成闪烁态切换为全周翡翠绿高亮 3 次脉冲提示。
      */
@@ -1238,6 +1417,9 @@ public final class PipOverlay {
         private int attentionAlpha = 230;
         private boolean completionFlashing;
         private float completionIntensity;
+        private boolean capsuleMorph = true;
+        private float widthFraction = 1f;
+        private float borderAlpha = 1f;
 
         BorderOverlayView(Context ctx) {
             super(ctx);
@@ -1248,6 +1430,17 @@ public final class PipOverlay {
             if (this.radiusPx != radiusPx || this.strokePx != strokePx) {
                 this.radiusPx = radiusPx;
                 this.strokePx = strokePx;
+                invalidate();
+            }
+        }
+
+        void setCapsuleMorph(boolean active, float widthFraction, float alpha) {
+            float wf = clamp(widthFraction, 0f, 1f);
+            float a = clamp(alpha, 0f, 1f);
+            if (this.capsuleMorph != active || this.widthFraction != wf || this.borderAlpha != a) {
+                this.capsuleMorph = active;
+                this.widthFraction = wf;
+                this.borderAlpha = a;
                 invalidate();
             }
         }
@@ -1268,22 +1461,34 @@ public final class PipOverlay {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (strokePx <= 0f) return;
+            if (strokePx <= 0f || borderAlpha <= 0.005f) return;
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
+
+            float left = 0f;
+            float right = w;
+            if (capsuleMorph) {
+                float minW = Math.min(w, h);
+                float curW = minW + (w - minW) * widthFraction;
+                left = (w - curW) / 2f;
+                right = left + curW;
+            }
 
             float drawStroke = strokePx;
             float cx = w / 2f;
             float cy = h / 2f;
             if (completionFlashing) {
                 drawStroke = strokePx * (1f + 0.65f * completionIntensity);
-                int alpha = Math.round((0.12f + 0.88f * completionIntensity) * 255);
+                int alpha = Math.round((0.12f + 0.88f * completionIntensity) * borderAlpha * 255f);
                 paint.setShader(null);
+                paint.setAlpha(alpha);
                 paint.setColor((COLOR_COMPLETE_GLOW & 0x00FFFFFF) | ((alpha & 0xFF) << 24));
             } else if (attention) {
+                int alpha = Math.round(attentionAlpha * borderAlpha);
                 paint.setShader(null);
-                paint.setColor((COLOR_AMBER & 0x00FFFFFF) | ((attentionAlpha & 0xFF) << 24));
+                paint.setAlpha(alpha);
+                paint.setColor((COLOR_AMBER & 0x00FFFFFF) | ((alpha & 0xFF) << 24));
             } else {
                 if (gradient == null || w != lastW || h != lastH) {
                     lastW = w;
@@ -1294,12 +1499,222 @@ public final class PipOverlay {
                 gradient.setLocalMatrix(shaderMatrix);
                 paint.setColor(0xFFFFFFFF);
                 paint.setShader(gradient);
+                paint.setAlpha(Math.round(borderAlpha * 255f));
             }
 
             paint.setStrokeWidth(drawStroke);
             float inset = drawStroke / 2f;
-            float r = Math.max(0f, radiusPx - inset);
-            canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, paint);
+            float baseRadius = capsuleMorph ? (h / 2f) : radiusPx;
+            float r = Math.max(0f, Math.min(baseRadius - inset, (right - left) / 2f - inset));
+            canvas.drawRoundRect(left + inset, inset, right - inset, h - inset, r, r, paint);
+        }
+    }
+
+    /**
+     * 零抖动灵动岛动态裁剪根容器：
+     * 保持 WindowManager 尺寸固定，仅在画布层以摄像头中心对称缩放深空黑底与胶囊内容裁剪路径。
+     */
+    private static final class IslandRootLayout extends FrameLayout {
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path capsulePath = new Path();
+        private View clippedChild;
+        private boolean morphActive = true;
+        private float widthFraction = 1f;
+        private float shellAlpha = 1f;
+
+        IslandRootLayout(Context ctx) {
+            super(ctx);
+            bgPaint.setStyle(Paint.Style.FILL);
+            bgPaint.setColor(COLOR_ISLAND_BG);
+        }
+
+        void setClippedChild(View child) {
+            this.clippedChild = child;
+        }
+
+        void setMorphMode(boolean active, float widthFraction, float shellAlpha) {
+            float wf = clamp(widthFraction, 0f, 1f);
+            float sa = clamp(shellAlpha, 0f, 1f);
+            if (this.morphActive != active || this.widthFraction != wf || this.shellAlpha != sa) {
+                this.morphActive = active;
+                this.widthFraction = wf;
+                this.shellAlpha = sa;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (!morphActive || w <= 0 || h <= 0) {
+                super.dispatchDraw(canvas);
+                return;
+            }
+            float minW = Math.min(w, h);
+            float curW = minW + (w - minW) * widthFraction;
+            float left = (w - curW) / 2f;
+            float right = left + curW;
+            float radius = h / 2f;
+
+            if (shellAlpha > 0.005f) {
+                bgPaint.setColor(COLOR_ISLAND_BG);
+                bgPaint.setAlpha(Math.round(shellAlpha * 255f));
+                canvas.drawRoundRect(left, 0f, right, h, radius, radius, bgPaint);
+            }
+            capsulePath.reset();
+            capsulePath.addRoundRect(left, 0f, right, h, radius, radius, Path.Direction.CW);
+            super.dispatchDraw(canvas);
+        }
+
+        @Override
+        protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+            if (morphActive && child == clippedChild) {
+                int save = canvas.save();
+                canvas.clipPath(capsulePath);
+                boolean result = super.drawChild(canvas, child, drawingTime);
+                canvas.restoreToCount(save);
+                return result;
+            }
+            return super.drawChild(canvas, child, drawingTime);
+        }
+    }
+
+    /**
+     * 摄像头正中心科技蓝漩涡特效层（全预分配对象，零每帧 GC）：
+     * 由柔和蓝色光晕、双弧旋转外环和 3 主 + 3 副对称螺旋臂组成。
+     */
+    private static final class VortexOverlayView extends View {
+        private static final int[] RING_COLORS = {
+                0x001D4ED8, VORTEX_BLUE, VORTEX_CYAN, VORTEX_ICE,
+                0x001D4ED8, VORTEX_BLUE, VORTEX_CYAN, 0x001D4ED8
+        };
+        private static final float[] RING_POSITIONS = {
+                0.00f, 0.14f, 0.28f, 0.36f,
+                0.50f, 0.64f, 0.78f, 1.00f
+        };
+
+        private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint armPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint subArmPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix shaderMatrix = new Matrix();
+        private final RectF arcRect = new RectF();
+        private final Path armPath = new Path();
+        private RadialGradient haloShader;
+        private SweepGradient ringShader;
+        private int lastW;
+        private int lastH;
+
+        private float angleDeg;
+        private float alpha;
+        private float scale = 1f;
+        private boolean inward;
+
+        VortexOverlayView(Context ctx) {
+            super(ctx);
+            haloPaint.setStyle(Paint.Style.FILL);
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeCap(Paint.Cap.ROUND);
+            armPaint.setStyle(Paint.Style.STROKE);
+            armPaint.setStrokeCap(Paint.Cap.ROUND);
+            subArmPaint.setStyle(Paint.Style.STROKE);
+            subArmPaint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        void setVortexState(float angleDeg, float alpha, float scale, boolean inward) {
+            float a = clamp(alpha, 0f, 1f);
+            float s = Math.max(0.1f, scale);
+            if (this.angleDeg != angleDeg || this.alpha != a || this.scale != s || this.inward != inward) {
+                this.angleDeg = angleDeg;
+                this.alpha = a;
+                this.scale = s;
+                this.inward = inward;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (alpha <= 0.005f) return;
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float baseR = Math.max(4f, h / 2f);
+            if (haloShader == null || ringShader == null || w != lastW || h != lastH) {
+                lastW = w;
+                lastH = h;
+                haloShader = new RadialGradient(
+                        cx, cy, baseR * 1.15f,
+                        new int[]{0x9938BDF8, 0x662563EB, 0x001D4ED8},
+                        new float[]{0.15f, 0.58f, 1.0f},
+                        Shader.TileMode.CLAMP);
+                ringShader = new SweepGradient(cx, cy, RING_COLORS, RING_POSITIONS);
+            }
+
+            float maxR = baseR * scale;
+
+            // 1. 柔和蓝色背景光晕
+            canvas.save();
+            canvas.scale(scale, scale, cx, cy);
+            haloPaint.setShader(haloShader);
+            haloPaint.setAlpha(Math.round(alpha * 220f));
+            canvas.drawCircle(cx, cy, baseR * 1.15f, haloPaint);
+            canvas.restore();
+
+            // 2. 双弧电光蓝旋转外环
+            shaderMatrix.setRotate(angleDeg, cx, cy);
+            ringShader.setLocalMatrix(shaderMatrix);
+            ringPaint.setShader(ringShader);
+            ringPaint.setStrokeWidth(Math.max(1.8f, baseR * 0.16f));
+            ringPaint.setAlpha(Math.round(alpha * 245f));
+            float ringR = maxR * 0.78f;
+            arcRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
+            canvas.drawOval(arcRect, ringPaint);
+
+            // 3. 3 条主螺旋臂 + 偏转 60° 的 3 条副旋臂（随展开/收回方向旋出或旋入）
+            float dir = inward ? -1f : 1f;
+            float mainStroke = Math.max(1.4f, baseR * 0.13f);
+            float subStroke = Math.max(1.0f, baseR * 0.08f);
+            armPaint.setStrokeWidth(mainStroke);
+            subArmPaint.setStrokeWidth(subStroke);
+
+            for (int arm = 0; arm < 3; arm++) {
+                float baseAngle = angleDeg + arm * 120f;
+                drawSpiralArm(canvas, cx, cy, maxR * 0.36f, maxR * 0.90f, baseAngle, 128f * dir, armPaint, VORTEX_CYAN, Math.round(alpha * 235f));
+                drawSpiralArm(canvas, cx, cy, maxR * 0.32f, maxR * 0.72f, baseAngle + 60f, 102f * dir, subArmPaint, VORTEX_ICE, Math.round(alpha * 195f));
+            }
+        }
+
+        private void drawSpiralArm(
+                Canvas canvas,
+                float cx,
+                float cy,
+                float rStart,
+                float rEnd,
+                float startDeg,
+                float sweepDeg,
+                Paint paint,
+                int color,
+                int paintAlpha) {
+            final int segs = 10;
+            armPath.reset();
+            for (int i = 0; i <= segs; i++) {
+                float t = (float) i / segs;
+                float r = rStart + (rEnd - rStart) * t;
+                double rad = Math.toRadians(startDeg + sweepDeg * t);
+                float x = cx + (float) (Math.cos(rad) * r);
+                float y = cy + (float) (Math.sin(rad) * r);
+                if (i == 0) armPath.moveTo(x, y);
+                else armPath.lineTo(x, y);
+            }
+            paint.setColor(color);
+            paint.setAlpha(paintAlpha);
+            canvas.drawPath(armPath, paint);
         }
     }
 }

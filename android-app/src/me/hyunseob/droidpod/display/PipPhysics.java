@@ -203,6 +203,107 @@ public final class PipPhysics {
         return Math.max(0f, Math.min(1f, val));
     }
 
+    public static final float ISLAND_ENTER_DURATION_SEC = 0.78f;
+    public static final float ISLAND_EXIT_DURATION_SEC = 0.72f;
+
+    /** 灵动岛展开/收回动画某一时刻的归一化几何与透明度采样帧。 */
+    public static final class IslandMorphFrame {
+        public final float widthFraction;
+        public final float contentAlpha;
+        public final float shellAlpha;
+        public final float borderAlpha;
+        public final float vortexAlpha;
+        public final float vortexScale;
+        public final boolean finished;
+
+        public IslandMorphFrame(
+                float widthFraction,
+                float contentAlpha,
+                float shellAlpha,
+                float borderAlpha,
+                float vortexAlpha,
+                float vortexScale,
+                boolean finished) {
+            this.widthFraction = widthFraction;
+            this.contentAlpha = contentAlpha;
+            this.shellAlpha = shellAlpha;
+            this.borderAlpha = borderAlpha;
+            this.vortexAlpha = vortexAlpha;
+            this.vortexScale = vortexScale;
+            this.finished = finished;
+        }
+    }
+
+    /** 采样灵动岛启动展开帧：前 0.34s 摄像头中心蓝色漩涡聚能，后 0.44s 向左右对称展开并淡入内容。 */
+    public static IslandMorphFrame sampleIslandEnter(float elapsedSec) {
+        if (elapsedSec <= 0f) {
+            return new IslandMorphFrame(0f, 0f, 0f, 0f, 0f, 0.45f, false);
+        }
+        if (elapsedSec >= ISLAND_ENTER_DURATION_SEC) {
+            return new IslandMorphFrame(1f, 1f, 1f, 1f, 0f, 1.25f, true);
+        }
+        if (elapsedSec < 0.34f) {
+            float u = elapsedSec / 0.34f;
+            float shellAlpha = clamp01(elapsedSec / 0.12f);
+            float vortexAlpha = clamp01(elapsedSec / 0.14f);
+            float vortexScale = 0.45f + 0.55f * easeOutCubic(u);
+            return new IslandMorphFrame(0f, 0f, shellAlpha, 0f, vortexAlpha, vortexScale, false);
+        }
+        float p = (elapsedSec - 0.34f) / 0.44f;
+        float widthFraction = easeOutCubic(p);
+        float vortexAlpha = 1f - clamp01(p / 0.65f);
+        float vortexScale = 1.0f + 0.25f * p;
+        float borderAlpha = clamp01((p - 0.22f) / 0.60f);
+        float contentAlpha = clamp01((p - 0.35f) / 0.65f);
+        return new IslandMorphFrame(widthFraction, contentAlpha, 1f, borderAlpha, vortexAlpha, vortexScale, false);
+    }
+
+    /** 采样灵动岛退场收回帧：前 0.38s 左右收拢至摄像头正圆并显出蓝色漩涡，后 0.34s 漩涡收缩消散。 */
+    public static IslandMorphFrame sampleIslandExit(float elapsedSec) {
+        if (elapsedSec <= 0f) {
+            return new IslandMorphFrame(1f, 1f, 1f, 1f, 0f, 1.15f, false);
+        }
+        if (elapsedSec >= ISLAND_EXIT_DURATION_SEC) {
+            return new IslandMorphFrame(0f, 0f, 0f, 0f, 0f, 0.28f, true);
+        }
+        if (elapsedSec < 0.38f) {
+            float p = elapsedSec / 0.38f;
+            float widthFraction = 1f - easeInOutCubic(p);
+            float contentAlpha = 1f - clamp01(p / 0.42f);
+            float borderAlpha = 1f - clamp01(p / 0.70f);
+            float vortexAlpha = clamp01((p - 0.22f) / 0.65f);
+            float vortexScale = 1.15f - 0.15f * clamp01((p - 0.22f) / 0.78f);
+            return new IslandMorphFrame(widthFraction, contentAlpha, 1f, borderAlpha, vortexAlpha, vortexScale, false);
+        }
+        float q = (elapsedSec - 0.38f) / 0.34f;
+        float vortexScale = 1.0f - 0.72f * easeInCubic(q);
+        float vortexAlpha = 1f - q * q;
+        float shellAlpha = q < 0.35f ? 1f : clamp01(1f - (q - 0.35f) / 0.65f);
+        return new IslandMorphFrame(0f, 0f, shellAlpha, 0f, vortexAlpha, vortexScale, false);
+    }
+
+    private static float clamp01(float v) {
+        return v <= 0f ? 0f : (v >= 1f ? 1f : v);
+    }
+
+    private static float easeOutCubic(float t) {
+        float c = clamp01(t);
+        float inv = 1f - c;
+        return 1f - inv * inv * inv;
+    }
+
+    private static float easeInCubic(float t) {
+        float c = clamp01(t);
+        return c * c * c;
+    }
+
+    private static float easeInOutCubic(float t) {
+        float c = clamp01(t);
+        if (c < 0.5f) return 4f * c * c * c;
+        float f = -2f * c + 2f;
+        return 1f - (f * f * f) / 2f;
+    }
+
     /** 拼装灵动岛左侧滚动文本，如 "Muse执行 · 点击「待收货」"。 */
     public static String buildIslandTicker(String callerExecPrefix, String stepText) {
         String prefix = callerExecPrefix == null ? "" : callerExecPrefix.trim();

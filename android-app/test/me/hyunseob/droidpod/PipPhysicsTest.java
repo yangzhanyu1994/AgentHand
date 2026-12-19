@@ -110,5 +110,36 @@ final class PipPhysicsTest {
             if (abs > peak) peak = abs;
         }
         Check.that(peak > 5000 && peak <= Short.MAX_VALUE, "ding PCM has clean audible peak without clipping");
+
+        // 灵动岛蓝色漩涡展开/收回时间线采样校验
+        PipPhysics.IslandMorphFrame enterStart = PipPhysics.sampleIslandEnter(0.20f);
+        Check.eq(0f, enterStart.widthFraction, "enter early keeps compact circle at cutout");
+        Check.that(enterStart.vortexAlpha > 0.9f, "enter early shows full blue vortex");
+        Check.eq(0f, enterStart.contentAlpha, "enter early hides island content");
+        Check.that(!enterStart.finished, "enter early is not finished");
+
+        PipPhysics.IslandMorphFrame enterMid = PipPhysics.sampleIslandEnter(0.56f);
+        Check.that(enterMid.widthFraction > 0f && enterMid.widthFraction < 1f, "enter mid expands symmetrically");
+        Check.eq(1f, enterMid.shellAlpha, "enter mid keeps opaque shell");
+
+        PipPhysics.IslandMorphFrame enterEnd = PipPhysics.sampleIslandEnter(PipPhysics.ISLAND_ENTER_DURATION_SEC);
+        Check.eq(1f, enterEnd.widthFraction, "enter end reaches full width");
+        Check.eq(1f, enterEnd.contentAlpha, "enter end shows full content");
+        Check.eq(0f, enterEnd.vortexAlpha, "enter end fades vortex out");
+        Check.that(enterEnd.finished, "enter end marks finished");
+
+        PipPhysics.IslandMorphFrame exitStart = PipPhysics.sampleIslandExit(0.20f);
+        Check.that(exitStart.widthFraction > 0f && exitStart.widthFraction < 1f, "exit early shrinks toward cutout");
+        Check.that(exitStart.contentAlpha < 0.2f, "exit early fades content out");
+
+        PipPhysics.IslandMorphFrame exitMid = PipPhysics.sampleIslandExit(0.40f);
+        Check.eq(0f, exitMid.widthFraction, "exit mid converges to circle at cutout");
+        Check.that(exitMid.vortexAlpha > 0.9f, "exit mid lights up blue vortex");
+
+        PipPhysics.IslandMorphFrame exitEnd = PipPhysics.sampleIslandExit(PipPhysics.ISLAND_EXIT_DURATION_SEC);
+        Check.eq(0f, exitEnd.widthFraction, "exit end stays converged");
+        Check.eq(0f, exitEnd.vortexAlpha, "exit end fades vortex completely");
+        Check.eq(0f, exitEnd.shellAlpha, "exit end fades shell completely");
+        Check.that(exitEnd.finished, "exit end marks finished");
     }
 }

@@ -406,6 +406,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (pip != null) pip.hide();
     }
 
+    public void hidePipOverlayImmediately() {
+        PipOverlay pip = pipOverlay;
+        if (pip != null) pip.hideImmediately();
+    }
+
     public void beginVirtualStep() {
         if (!isVirtualMode()) {
             stepBeforeLuma = null;
