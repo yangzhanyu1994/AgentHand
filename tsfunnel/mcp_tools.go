@@ -41,6 +41,7 @@ var toolActions = map[string]toolSpec{
 	"phone_batch":              {"", false, screenControl, true},
 	"phone_set_execution_mode": {"", true, screenNone, true},
 	"call_status":              {"call_status", false, screenNone, false},
+	"call_summaries":           {"call_summaries", false, screenNone, false},
 	"call_dial":                {"call_dial", true, screenNone, false},
 	"call_answer":              {"call_answer", true, screenNone, false},
 	"call_hangup":              {"call_hangup", true, screenNone, false},
@@ -385,6 +386,30 @@ var mcpTools = []map[string]any{
 		"name":        "call_status",
 		"description": "Cellular call companion status: answer mode, audio probe, active call_id, scheduled dial tasks, and recent call history with transcripts.",
 		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
+		"name":        "call_summaries",
+		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids and optional long-polling (wait_ms up to 25000).",
+		"inputSchema": schema(nil, map[string]any{
+			"unread_only": prop("boolean", "Default true: return only summaries not yet acknowledged via ack_ids (oldest first). Set false to return recent summaries regardless of ack state."),
+			"ack_ids": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "string"},
+				"description": "Optional call IDs to mark as acknowledged (persisted on device) before listing remaining summaries.",
+			},
+			"limit": map[string]any{
+				"type":        "integer",
+				"minimum":     1,
+				"maximum":     100,
+				"description": "Maximum number of summaries to return (default 20, max 100).",
+			},
+			"wait_ms": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"maximum":     25000,
+				"description": "Optional long-poll wait in milliseconds (0-25000, default 0). When unread_only is true and no unread summaries exist yet, waits until a call finishes or wait_ms elapses.",
+			},
+		}),
 	},
 	{
 		"name":        "call_dial",

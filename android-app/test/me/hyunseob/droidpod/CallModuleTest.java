@@ -1,12 +1,19 @@
 package me.hyunseob.droidpod;
 
+import java.io.File;
+import java.nio.file.Files;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.hyunseob.droidpod.calls.AnswerMode;
 import me.hyunseob.droidpod.calls.CallCredentialCipher;
 import me.hyunseob.droidpod.calls.CallPolicy;
+import me.hyunseob.droidpod.calls.CallSummaryAckStore;
 import me.hyunseob.droidpod.calls.CallTelecomCommandOutcome;
 import me.hyunseob.droidpod.calls.ContactLookup;
 import me.hyunseob.droidpod.calls.DialScheduleTime;
@@ -26,6 +33,7 @@ public final class CallModuleTest {
         testTelecomCommandAllowlist();
         testSystemPromptDirection();
         testHandshakeStatusParsing();
+        testSummaryAckStore();
     }
 
     private static void testPolicy() {
@@ -199,5 +207,48 @@ public final class CallModuleTest {
         Check.eq(Long.valueOf(502L), VolcRealtimeProtocol.parseHandshakeHttpStatus("handshake HTTP/2 502 Bad Gateway"), "502");
         Check.eq(null, VolcRealtimeProtocol.parseHandshakeHttpStatus(null), "null");
         Check.eq(null, VolcRealtimeProtocol.parseHandshakeHttpStatus("connection reset"), "no http");
+    }
+
+    private static void testSummaryAckStore() throws Exception {
+        File dir = Files.createTempDirectory("call-ack-test").toFile();
+        try {
+            CallSummaryAckStore store = new CallSummaryAckStore(dir);
+            List<String> all = Arrays.asList("c1", "c2", "c3");
+            Check.eq(Integer.valueOf(3), Integer.valueOf(store.countPending(all, s -> s)), "all pending initially");
+            Check.eq(Arrays.asList("c1", "c2"), store.select(all, s -> s, true, 2), "unread fifo limit 2");
+            Check.eq(Arrays.asList("c2", "c3"), store.select(all, s -> s, false, 2), "all recent limit 2");
+
+            Check.eq(Integer.valueOf(2), Integer.valueOf(store.ack(Arrays.asList("c1", "c2", "c1", " "))), "ack deduped");
+            Check.eq(Integer.valueOf(0), Integer.valueOf(store.ack(Collections.singletonList("c1"))), "re-ack is idempotent");
+            Check.eq(Integer.valueOf(1), Integer.valueOf(store.countPending(all, s -> s)), "one pending left");
+            Check.eq(Collections.singletonList("c3"), store.select(all, s -> s, true, 10), "only c3 unread");
+
+            // 模拟重启后从磁盘重载已确认记录
+            CallSummaryAckStore reloaded = new CallSummaryAckStore(dir);
+            Check.that(reloaded.isAcked("c1") && reloaded.isAcked("c2") && !reloaded.isAcked("c3"),
+                    "ack persisted across reload");
+
+            // 验证长轮询等待与新摘要到达即时唤醒
+            AtomicBoolean hasNew = new AtomicBoolean(false);
+            Check.that(!reloaded.waitForUnread(40L, hasNew::get), "times out when still empty");
+            Thread notifier = new Thread(() -> {
+                try {
+                    Thread.sleep(60L);
+                } catch (InterruptedException ignored) {
+                }
+                hasNew.set(true);
+                reloaded.notifyNewSummary();
+            });
+            long t0 = System.nanoTime();
+            notifier.start();
+            boolean woke = reloaded.waitForUnread(2000L, hasNew::get);
+            long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+            notifier.join(1000L);
+            Check.that(woke && elapsedMs < 1000L, "long-poll wakes immediately on new summary");
+        } finally {
+            File f = new File(dir, "call_summary_acked.txt");
+            if (f.exists()) f.delete();
+            dir.delete();
+        }
     }
 }

@@ -18,7 +18,9 @@ import android.telecom.TelecomManager;
 import android.telecom.VideoProfile;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -648,6 +650,30 @@ public final class CallManager {
             o.put("diagnostics", active.diagnosticsJson());
         }
         if (detail != null) o.put("detail", detail);
+        return o;
+    }
+
+    /** 轻量拉取通话摘要并支持已读确认（ack_ids）与可选长轮询（wait_ms），不触发音频探针。 */
+    public JSONObject rpcSummaries(JSONObject p) throws Exception {
+        List<String> ackIds = new ArrayList<>();
+        JSONArray ackArr = p != null ? p.optJSONArray("ack_ids") : null;
+        if (ackArr != null) {
+            for (int i = 0; i < ackArr.length(); i++) {
+                String id = ackArr.optString(i, "").trim();
+                if (!id.isEmpty()) ackIds.add(id);
+            }
+        }
+        int acked = history.ackSummaries(ackIds);
+        boolean unreadOnly = p == null || p.optBoolean("unread_only", true);
+        int limit = Math.max(1, Math.min(100, p != null ? p.optInt("limit", 20) : 20));
+        long waitMs = Math.max(0L, Math.min(25_000L, p != null ? p.optLong("wait_ms", 0L) : 0L));
+        if (unreadOnly && waitMs > 0L) {
+            history.waitForUnreadSummary(waitMs);
+        }
+        JSONObject o = new JSONObject();
+        o.put("summaries", history.summariesJsonArray(unreadOnly, limit));
+        o.put("pending_count", history.pendingSummaryCount());
+        o.put("acked_count", acked);
         return o;
     }
 

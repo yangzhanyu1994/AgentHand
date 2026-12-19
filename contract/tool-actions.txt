@@ -31,6 +31,7 @@ phone_scripts | - | no | none
 phone_batch | - | no | control
 phone_set_execution_mode | - | yes | none
 call_status | call_status | no | none
+call_summaries | call_summaries | no | none
 call_dial | call_dial | yes | none
 call_answer | call_answer | yes | none
 call_hangup | call_hangup | yes | none

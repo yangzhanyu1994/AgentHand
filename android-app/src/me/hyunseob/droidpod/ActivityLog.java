@@ -130,6 +130,8 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_set_execution_mode);
             case "call_status":
                 return ctx.getString(R.string.activity_tool_call_status);
+            case "call_summaries":
+                return ctx.getString(R.string.activity_tool_call_summaries);
             case "call_dial":
                 return ctx.getString(R.string.activity_tool_call_dial);
             case "call_answer":

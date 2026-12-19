@@ -650,6 +650,9 @@ final class RpcDispatcher {
         if ("call_status".equals(action)) {
             return me.hyunseob.droidpod.calls.CallManager.get(ctx).rpcStatus();
         }
+        if ("call_summaries".equals(action)) {
+            return me.hyunseob.droidpod.calls.CallManager.get(ctx).rpcSummaries(p);
+        }
         if ("call_dial".equals(action)) {
             return me.hyunseob.droidpod.calls.CallManager.get(ctx).rpcDial(p);
         }

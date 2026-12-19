@@ -375,6 +375,7 @@
     <string name="activity_tool_open_app">打开应用</string>
     <string name="activity_tool_close_app">关闭应用</string>
     <string name="activity_tool_call_status">查看通话状态</string>
+    <string name="activity_tool_call_summaries">读取通话摘要</string>
     <string name="activity_tool_call_dial">拨打或预约电话</string>
     <string name="activity_tool_call_answer">接听电话</string>
     <string name="activity_tool_call_hangup">挂断电话</string>

@@ -32,7 +32,7 @@ func phoneBudgetFor(action string) int64 {
 	if action == "status" {
 		return statusPhoneBudgetMs
 	}
-	if action == "read_list" {
+	if action == "read_list" || action == "call_summaries" {
 		return longPhoneBudgetMs
 	}
 	return phoneBudgetMs

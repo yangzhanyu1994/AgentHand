@@ -374,6 +374,7 @@
     <string name="activity_tool_open_app">앱 열기</string>
     <string name="activity_tool_close_app">앱 닫기</string>
     <string name="activity_tool_call_status">통화 상태 확인</string>
+    <string name="activity_tool_call_summaries">통화 요약 읽기</string>
     <string name="activity_tool_call_dial">전화 발신 또는 예약</string>
     <string name="activity_tool_call_answer">전화 받기</string>
     <string name="activity_tool_call_hangup">전화 끊기</string>

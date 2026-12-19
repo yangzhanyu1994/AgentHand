@@ -10,6 +10,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import org.json.JSONArray;
@@ -20,9 +21,12 @@ public final class CallHistory {
     private static final int MAX_ENTRIES = 200;
     private final File file;
     private final List<Entry> entries = new ArrayList<>();
+    private final CallSummaryAckStore ackStore;
 
     public CallHistory(Context ctx) {
-        file = new File(ctx.getApplicationContext().getFilesDir(), "call_history.jsonl");
+        File dir = ctx.getApplicationContext().getFilesDir();
+        file = new File(dir, "call_history.jsonl");
+        ackStore = new CallSummaryAckStore(dir);
         load();
     }
 
@@ -84,10 +88,44 @@ public final class CallHistory {
         return Collections.unmodifiableList(new ArrayList<>(entries.subList(from, entries.size())));
     }
 
-    public synchronized void append(Entry entry) {
-        entries.add(entry);
-        while (entries.size() > MAX_ENTRIES) entries.remove(0);
-        persist();
+    public void append(Entry entry) {
+        synchronized (this) {
+            entries.add(entry);
+            while (entries.size() > MAX_ENTRIES) entries.remove(0);
+            persist();
+        }
+        ackStore.notifyNewSummary();
+    }
+
+    /** 标记指定通话摘要为已读并返回本次新增确认条数。 */
+    public int ackSummaries(Collection<String> ids) {
+        return ackStore.ack(ids);
+    }
+
+    /** 当前未确认摘要数量（先快照再查 ackStore，避免嵌套两把锁）。 */
+    public int pendingSummaryCount() {
+        List<Entry> snapshot;
+        synchronized (this) {
+            snapshot = new ArrayList<>(entries);
+        }
+        return ackStore.countPending(snapshot, e -> e.id);
+    }
+
+    /** 最多阻塞等待 waitMs 毫秒直到出现未确认摘要。 */
+    public boolean waitForUnreadSummary(long waitMs) {
+        return ackStore.waitForUnread(waitMs, () -> pendingSummaryCount() > 0);
+    }
+
+    /** 返回摘要 JSON 数组（unreadOnly=true 时按 FIFO 返回未读）。 */
+    public JSONArray summariesJsonArray(boolean unreadOnly, int limit) throws Exception {
+        List<Entry> snapshot;
+        synchronized (this) {
+            snapshot = new ArrayList<>(entries);
+        }
+        List<Entry> selected = ackStore.select(snapshot, e -> e.id, unreadOnly, limit);
+        JSONArray arr = new JSONArray();
+        for (Entry e : selected) arr.put(e.toJson());
+        return arr;
     }
 
     private void load() {

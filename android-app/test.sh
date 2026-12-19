@@ -49,6 +49,7 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/shell/ShellPolicy.java" \
   "$PKG/calls/AnswerMode.java" \
   "$PKG/calls/CallPolicy.java" \
+  "$PKG/calls/CallSummaryAckStore.java" \
   "$PKG/calls/ContactLookup.java" \
   "$PKG/calls/TelecomMuteLease.java" \
   "$PKG/calls/TelecomMuteState.java" \
