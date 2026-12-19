@@ -43,6 +43,13 @@ import android.view.inputmethod.EditorInfo;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.ArrayAdapter;
+import android.widget.Spinner;
+import me.hyunseob.droidpod.calls.AnswerMode;
+import me.hyunseob.droidpod.calls.CallCredentialStore;
+import me.hyunseob.droidpod.calls.CallManager;
+import me.hyunseob.droidpod.calls.CallPolicy;
+import me.hyunseob.droidpod.calls.CallSettings;
+import me.hyunseob.droidpod.calls.PhoneContacts;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -811,6 +818,8 @@ public class MainActivity extends Activity {
         hookCard.addView(webhookStatus, topMargin(10));
         container.addView(hookCard, topMargin(14));
 
+        container.addView(buildCallSettingsCard(), topMargin(14));
+
         container.addView(buildScriptsCard(), topMargin(14));
 
         // 3) System Checks Card (collapsible)
@@ -1501,6 +1510,156 @@ public class MainActivity extends Activity {
                 if (!isDestroyed()) updateUi();
             });
         }, "droidpod-activity-clear").start();
+    }
+
+    // ---- AI phone calls ----------------------------------------------------
+
+    private LinearLayout buildCallSettingsCard() {
+        CallSettings call = new CallSettings(this);
+        LinearLayout card = card();
+        card.addView(text(getString(R.string.settings_call_title), 16, TEXT, true));
+        TextView callDesc = text(getString(R.string.settings_call_desc), 12, TEXT_DIM, false);
+        callDesc.setLineSpacing(dp(2), 1f);
+        card.addView(callDesc, topMargin(4));
+
+        Switch callEnabled = new Switch(this);
+        callEnabled.setChecked(call.enabled());
+        card.addView(settingRow(getString(R.string.settings_call_enabled),
+                text(getString(R.string.settings_call_enabled_desc), 12, TEXT_DIM, false), callEnabled));
+
+        Spinner mode = new Spinner(this);
+        String[] modes = {
+            getString(R.string.call_mode_all),
+            getString(R.string.call_mode_selected),
+            getString(R.string.call_mode_timeout),
+            getString(R.string.call_mode_off),
+        };
+        mode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, modes));
+        AnswerMode am = call.answerMode();
+        mode.setSelection(am == AnswerMode.ALL ? 0 : am == AnswerMode.SELECTED_CONTACTS ? 1
+                : am == AnswerMode.TIMEOUT ? 2 : 3);
+        card.addView(text(getString(R.string.settings_call_answer_mode), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(mode, fieldParams());
+
+        EditText ringSec = field(String.valueOf(call.ringTimeoutSeconds()),
+                getString(R.string.settings_call_ring_timeout_hint), InputType.TYPE_CLASS_NUMBER);
+        card.addView(text(getString(R.string.settings_call_ring_timeout_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(ringSec, fieldParams());
+
+        EditText allow = field(TextUtils.join(",", call.selectedNumbers()),
+                getString(R.string.settings_call_selected_hint), InputType.TYPE_CLASS_TEXT);
+        card.addView(text(getString(R.string.settings_call_selected_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(allow, fieldParams());
+        Button pick = button(getString(R.string.settings_call_pick_contacts), false);
+        pick.setOnClickListener(v -> pickCallContacts(allow));
+        card.addView(pick, topMargin(8));
+
+        EditText greet = field(call.greeting(), getString(R.string.settings_call_greeting_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        card.addView(text(getString(R.string.settings_call_greeting_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(greet, fieldParams());
+
+        EditText persona = field(call.persona(), getString(R.string.settings_call_persona_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        card.addView(text(getString(R.string.settings_call_persona_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(persona, fieldParams());
+
+        EditText apiKey = field("", getString(R.string.settings_call_api_key_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        card.addView(text(getString(R.string.settings_call_api_key_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(apiKey, fieldParams());
+        EditText appId = field("", getString(R.string.settings_call_app_id_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        card.addView(text(getString(R.string.settings_call_app_id_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(appId, fieldParams());
+        EditText accessKey = field("", getString(R.string.settings_call_access_key_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        card.addView(text(getString(R.string.settings_call_access_key_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(accessKey, fieldParams());
+
+        Button saveCall = button(getString(R.string.action_save), false);
+        saveCall.setOnClickListener(v -> {
+            call.setEnabled(callEnabled.isChecked());
+            int idx = mode.getSelectedItemPosition();
+            call.setAnswerMode(idx == 0 ? AnswerMode.ALL : idx == 1 ? AnswerMode.SELECTED_CONTACTS
+                    : idx == 2 ? AnswerMode.TIMEOUT : AnswerMode.OFF);
+            try {
+                call.setRingTimeoutSeconds(Integer.parseInt(ringSec.getText().toString().trim()));
+            } catch (NumberFormatException e) {
+                call.setRingTimeoutSeconds(CallPolicy.DEFAULT_RING_TIMEOUT_SECONDS);
+            }
+            java.util.HashSet<String> nums = new java.util.HashSet<>();
+            for (String part : allow.getText().toString().split("[,;\\s]+")) {
+                if (!part.trim().isEmpty()) nums.add(part.trim());
+            }
+            call.setSelectedNumbers(nums);
+            call.setGreeting(greet.getText().toString().trim());
+            call.setPersona(persona.getText().toString().trim());
+            requestCallPermissions();
+            String key = apiKey.getText().toString().trim();
+            String id = appId.getText().toString().trim();
+            String access = accessKey.getText().toString().trim();
+            if (!key.isEmpty() || (!id.isEmpty() && !access.isEmpty())) {
+                try {
+                    new CallCredentialStore(this).save(key, id, access);
+                } catch (Exception ex) {
+                    Toast.makeText(this, R.string.settings_call_save_failed, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            Toast.makeText(this, R.string.toast_call_saved, Toast.LENGTH_SHORT).show();
+            CallManager.get(this).onShellReady();
+        });
+        card.addView(saveCall, topMargin(14));
+        return card;
+    }
+
+    private void requestCallPermissions() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        java.util.ArrayList<String> need = new java.util.ArrayList<>();
+        String[] perms = {
+            Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_CONTACTS, Manifest.permission.RECORD_AUDIO
+        };
+        for (String p : perms) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) need.add(p);
+        }
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 71);
+    }
+
+    private void pickCallContacts(EditText allow) {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            requestCallPermissions();
+            Toast.makeText(this, R.string.settings_call_contacts_needed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.List<String[]> rows = PhoneContacts.listContacts(this);
+        if (rows.isEmpty()) {
+            Toast.makeText(this, R.string.settings_call_contacts_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[rows.size()];
+        boolean[] checked = new boolean[rows.size()];
+        java.util.HashSet<String> current = new java.util.HashSet<>();
+        for (String part : allow.getText().toString().split("[,;\\s]+")) {
+            if (!part.trim().isEmpty()) current.add(part.trim());
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            labels[i] = rows.get(i)[0] + "  " + rows.get(i)[1];
+            checked[i] = current.contains(rows.get(i)[1]);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.settings_call_pick_contacts)
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    java.util.ArrayList<String> nums = new java.util.ArrayList<>();
+                    for (int i = 0; i < rows.size(); i++) {
+                        if (checked[i]) nums.add(rows.get(i)[1]);
+                    }
+                    allow.setText(TextUtils.join(",", nums));
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     // ---- Scripts ------------------------------------------------------------

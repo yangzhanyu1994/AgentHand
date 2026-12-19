@@ -1041,6 +1041,79 @@
           "type": "object"
         },
         "name": "phone_set_execution_mode"
+      },
+      {
+        "description": "Cellular call companion status: answer mode, audio probe, active call_id, scheduled dial tasks, and recent call history with transcripts.",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "call_status"
+      },
+      {
+        "description": "Place or schedule an outbound cellular call with optional goal/opening for the on-device Volcengine voice assistant. Carrier charges may apply.",
+        "inputSchema": {
+          "properties": {
+            "at_ms": {
+              "description": "Optional epoch milliseconds for scheduled dial.",
+              "type": "integer"
+            },
+            "contact_name": {
+              "description": "Alternative to number: resolve a saved contact display name.",
+              "type": "string"
+            },
+            "goal": {
+              "description": "What the assistant should accomplish on this call.",
+              "type": "string"
+            },
+            "number": {
+              "description": "E.164 or local digits to dial.",
+              "type": "string"
+            },
+            "opening": {
+              "description": "Custom opening line (overrides default greeting).",
+              "type": "string"
+            },
+            "schedule_at": {
+              "description": "Optional local schedule phrase or ISO-style datetime for later dialing.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "call_dial"
+      },
+      {
+        "description": "Answer the ringing call identified by call_id from call_status using the configured AI assistant.",
+        "inputSchema": {
+          "properties": {
+            "call_id": {
+              "description": "call_id from call_status for the ringing call.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call_id"
+          ],
+          "type": "object"
+        },
+        "name": "call_answer"
+      },
+      {
+        "description": "Hang up the cellular call identified by call_id from call_status.",
+        "inputSchema": {
+          "properties": {
+            "call_id": {
+              "description": "call_id from call_status.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call_id"
+          ],
+          "type": "object"
+        },
+        "name": "call_hangup"
       }
     ]
   }

@@ -40,6 +40,9 @@ const (
 
 	eventNotification = "notification"
 	eventTest         = "test"
+	eventCallSummary  = "call_summary"
+
+	callSummaryMaxRetries = 5
 )
 
 var (
@@ -74,16 +77,22 @@ type webhookRequest struct {
 	Secret       string               `json:"secret"`
 	Event        string               `json:"event"`
 	Notification *webhookNotification `json:"notification"`
+	Call         json.RawMessage      `json:"call"`
 	// Wait delivers before answering and reports the result (the Send Test
 	// button). Without it the delivery is queued and the call returns at once.
 	Wait bool `json:"wait"`
+	// Retry enables exponential backoff re-delivery for call_summary events.
+	Retry bool `json:"retry"`
 }
 
 type webhookJob struct {
-	url    string
-	secret string
-	event  string
-	body   []byte
+	url       string
+	secret    string
+	event     string
+	body      []byte
+	attempt   int
+	maxRetry  int
+	retryBase time.Duration
 }
 
 // webhookResult is what became of one delivery. It never holds the URL, the
@@ -114,6 +123,7 @@ type webhookSender struct {
 
 	// How a public name is resolved and a public address dialed. Tests
 	// replace them; the guard in dialContext stays in front of both.
+	retryBaseForTest time.Duration
 	resolve    func(ctx context.Context, host string) ([]netip.Addr, error)
 	directDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
@@ -344,8 +354,28 @@ func webhookBody(req webhookRequest, now time.Time) ([]byte, error) {
 			Event string `json:"event"`
 			webhookNotification
 		}{eventNotification, *req.Notification})
+	case eventCallSummary:
+		if len(req.Call) == 0 {
+			return nil, errors.New("call metadata is required for call_summary")
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(req.Call, &payload); err != nil {
+			// Accept any JSON object: wrap with event name.
+			return json.Marshal(struct {
+				Event string          `json:"event"`
+				Call  json.RawMessage `json:"call"`
+			}{eventCallSummary, req.Call})
+		}
+		out := make(map[string]any, len(payload)+1)
+		out["event"] = eventCallSummary
+		for k, v := range payload {
+			var anyVal any
+			_ = json.Unmarshal(v, &anyVal)
+			out[k] = anyVal
+		}
+		return json.Marshal(out)
 	}
-	return nil, errors.New("event must be \"notification\" or \"test\"")
+	return nil, errors.New("event must be \"notification\", \"test\", or \"call_summary\"")
 }
 
 // webhookErrText describes a failed delivery without the URL: a webhook URL
@@ -425,13 +455,26 @@ func (s *webhookSender) deliver(ctx context.Context, job webhookJob) webhookResu
 
 func (s *webhookSender) worker() {
 	for job := range s.queue {
-		if job.event == eventNotification && s.paused != nil && s.paused() {
+		if (job.event == eventNotification || job.event == eventCallSummary) && s.paused != nil && s.paused() {
 			s.countDropped()
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), webhookTimeout)
-		s.deliver(ctx, job)
+		res := s.deliver(ctx, job)
 		cancel()
+		if !res.OK && job.maxRetry > 0 && job.attempt < job.maxRetry {
+			job.attempt++
+			base := job.retryBase
+			if base <= 0 {
+				base = time.Second
+			}
+			delay := base * time.Duration(1<<uint(job.attempt-1))
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+			retry := job
+			time.AfterFunc(delay, func() { s.enqueue(retry) })
+		}
 	}
 }
 
@@ -493,12 +536,19 @@ func (a *App) handleControlWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// The kill switch stops phone content from leaving. A test carries none
 	// and is started by the person holding the phone, so it still goes out.
-	if req.Event == eventNotification && a.isPaused() {
+	if (req.Event == eventNotification || req.Event == eventCallSummary) && a.isPaused() {
 		a.webhooks.countDropped()
 		writeControlJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "paused"})
 		return
 	}
 	job := webhookJob{url: u.String(), secret: req.Secret, event: req.Event, body: body}
+	if req.Retry && req.Event == eventCallSummary {
+		job.maxRetry = callSummaryMaxRetries
+		job.retryBase = time.Second
+		if a.webhooks.retryBaseForTest > 0 {
+			job.retryBase = a.webhooks.retryBaseForTest
+		}
+	}
 
 	if req.Wait {
 		ctx, cancel := context.WithTimeout(r.Context(), webhookTimeout)

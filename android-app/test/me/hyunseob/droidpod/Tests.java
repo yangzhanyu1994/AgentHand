@@ -17,6 +17,7 @@ public final class Tests {
         PipPhysicsTest.run();
         ChangeWaitTest.run();
         ShellPolicyTest.run();
+        CallModuleTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

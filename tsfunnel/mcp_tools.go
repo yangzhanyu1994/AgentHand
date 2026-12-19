@@ -40,6 +40,10 @@ var toolActions = map[string]toolSpec{
 	"phone_scripts":            {"", false, screenNone, true},
 	"phone_batch":              {"", false, screenControl, true},
 	"phone_set_execution_mode": {"", true, screenNone, true},
+	"call_status":              {"call_status", false, screenNone, false},
+	"call_dial":                {"call_dial", true, screenNone, false},
+	"call_answer":              {"call_answer", true, screenNone, false},
+	"call_hangup":              {"call_hangup", true, screenNone, false},
 }
 
 // readOnlyTools is the tool list for a token without the control scope.
@@ -375,6 +379,37 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"mode"}, map[string]any{
 			"mode":        enumProp("Target execution mode.", "virtual_display", "main_screen"),
 			"approval_id": prop("string", "One-time approval_id obtained after the phone owner confirms on approval_url."),
+		}),
+	},
+	{
+		"name":        "call_status",
+		"description": "Cellular call companion status: answer mode, audio probe, active call_id, scheduled dial tasks, and recent call history with transcripts.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
+		"name":        "call_dial",
+		"description": "Place or schedule an outbound cellular call with optional goal/opening for the on-device Volcengine voice assistant. Carrier charges may apply.",
+		"inputSchema": schema(nil, map[string]any{
+			"number":       prop("string", "E.164 or local digits to dial."),
+			"contact_name": prop("string", "Alternative to number: resolve a saved contact display name."),
+			"goal":         prop("string", "What the assistant should accomplish on this call."),
+			"opening":      prop("string", "Custom opening line (overrides default greeting)."),
+			"schedule_at":  prop("string", "Optional local schedule phrase or ISO-style datetime for later dialing."),
+			"at_ms":        prop("integer", "Optional epoch milliseconds for scheduled dial."),
+		}),
+	},
+	{
+		"name":        "call_answer",
+		"description": "Answer the ringing call identified by call_id from call_status using the configured AI assistant.",
+		"inputSchema": schema([]string{"call_id"}, map[string]any{
+			"call_id": prop("string", "call_id from call_status for the ringing call."),
+		}),
+	},
+	{
+		"name":        "call_hangup",
+		"description": "Hang up the cellular call identified by call_id from call_status.",
+		"inputSchema": schema([]string{"call_id"}, map[string]any{
+			"call_id": prop("string", "call_id from call_status."),
 		}),
 	},
 }
