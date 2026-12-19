@@ -94,16 +94,150 @@ public final class CallManager {
         this.access = new CallTelecomAccess(app);
     }
 
+    public static final class UiSnapshot {
+        public final boolean enabled;
+        public final AnswerMode answerMode;
+        public final boolean phonePermissions;
+        public final boolean companionSupported;
+        public final boolean companionReady;
+        public final boolean shellConnected;
+        public final boolean audioVerified;
+        public final boolean credentialsConfigured;
+        public final boolean aiActive;
+        public final String activePhase;
+        public final String activeCaller;
+        public final String detail;
+
+        UiSnapshot(boolean enabled, AnswerMode answerMode, boolean phonePermissions,
+                   boolean companionSupported, boolean companionReady, boolean shellConnected,
+                   boolean audioVerified, boolean credentialsConfigured, boolean aiActive,
+                   String activePhase, String activeCaller, String detail) {
+            this.enabled = enabled;
+            this.answerMode = answerMode;
+            this.phonePermissions = phonePermissions;
+            this.companionSupported = companionSupported;
+            this.companionReady = companionReady;
+            this.shellConnected = shellConnected;
+            this.audioVerified = audioVerified;
+            this.credentialsConfigured = credentialsConfigured;
+            this.aiActive = aiActive;
+            this.activePhase = activePhase != null ? activePhase : "";
+            this.activeCaller = activeCaller != null ? activeCaller : "";
+            this.detail = detail != null ? detail : "";
+        }
+    }
+
+    public interface CredentialTestCallback {
+        void onResult(boolean ok, String kind, Long code, long elapsedMs);
+    }
+
+    /** 主线程安全的无阻塞状态快照，供设置界面状态栏刷新。 */
+    public UiSnapshot uiSnapshot() {
+        Tracked active = activeTracked();
+        String phase = "";
+        String caller = "";
+        if (active != null) {
+            phase = active.call == null ? "dialing" : phaseName(active.call.getState());
+            caller = (active.name != null && !active.name.isEmpty()) ? active.name
+                    : (active.number != null ? active.number : "");
+        }
+        return new UiSnapshot(
+                settings.enabled(),
+                settings.answerMode(),
+                access.hasPhonePermissions(),
+                access.supported(),
+                access.ready(),
+                ShellManager.get().bridge() != null,
+                settings.audioVerified(),
+                credentials.configured(),
+                aiSession != null,
+                phase,
+                caller,
+                detail);
+    }
+
     public void onShellReady() {
+        refreshReadiness(null);
+    }
+
+    /** 在后台线程重新核验电话伴侣模式与音频通路，完成后回到主线程通知界面刷新。 */
+    public void refreshReadiness(Runnable onDone) {
         io.execute(() -> {
-            ShellBridge bridge = ShellManager.get().bridge();
-            if (bridge == null) return;
-            if (settings.enabled() && access.supported()) {
-                String err = access.prepare(bridge);
-                if (err != null) detail = err;
-                probeAudio(bridge);
+            if (!settings.enabled()) {
+                detail = null;
+            } else {
+                ShellBridge bridge = ShellManager.get().bridge();
+                if (bridge == null) {
+                    settings.setAudioVerified(false);
+                    detail = "shizuku_not_connected";
+                } else if (!access.supported()) {
+                    detail = "companion_unsupported";
+                } else if (!access.hasPhonePermissions()) {
+                    detail = "phone_permission_missing";
+                } else {
+                    String err = access.prepare(bridge);
+                    detail = err;
+                    probeAudio(bridge);
+                    if (err == null && settings.audioVerified()) {
+                        detail = null;
+                    }
+                }
             }
+            if (onDone != null) main.post(onDone);
         });
+    }
+
+    /** 在线验证火山实时语音凭据：完成 session.created 握手后立即断开，绝不记录凭据明文。 */
+    public void testVolcCredentials(String inputApiKey, String inputAppId, String inputAccessKey,
+                                    CredentialTestCallback cb) {
+        String apiKey = inputApiKey == null ? "" : inputApiKey.trim();
+        String appId = inputAppId == null ? "" : inputAppId.trim();
+        String accessKey = inputAccessKey == null ? "" : inputAccessKey.trim();
+        Thread t = new Thread(() -> {
+            VolcRealtimeCredentials cred;
+            if (!apiKey.isEmpty() || (!appId.isEmpty() && !accessKey.isEmpty())) {
+                cred = new VolcRealtimeCredentials(apiKey, appId, accessKey);
+            } else {
+                try {
+                    cred = credentials.load();
+                } catch (Exception e) {
+                    main.post(() -> cb.onResult(false, "load_failed", null, 0L));
+                    return;
+                }
+            }
+            if (!cred.valid()) {
+                main.post(() -> cb.onResult(false, "not_configured", null, 0L));
+                return;
+            }
+            long start = SystemClock.elapsedRealtime();
+            VolcRealtimeSession session = new VolcRealtimeSession(
+                    "连接测试", settings.speaker(),
+                    new VolcRealtimeSession.EventListener() {
+                        @Override public void onUserSpeaking() { }
+                        @Override public void onUserTranscript(String text, boolean isFinal) { }
+                        @Override public void onAssistantAudio(byte[] pcm) { }
+                        @Override public void onAssistantText(String delta) { }
+                        @Override public void onError(VolcRealtimeSession.RealtimeError error) { }
+                        @Override public void onClosed() { }
+                    });
+            try {
+                session.connect(cred, 10_000);
+                long elapsed = SystemClock.elapsedRealtime() - start;
+                main.post(() -> cb.onResult(true, "ok", null, elapsed));
+            } catch (VolcRealtimeSession.RealtimeError e) {
+                long elapsed = SystemClock.elapsedRealtime() - start;
+                String kind = e.kind.name().toLowerCase(java.util.Locale.ROOT);
+                Long code = e.code;
+                main.post(() -> cb.onResult(false, kind, code, elapsed));
+            } catch (Exception e) {
+                long elapsed = SystemClock.elapsedRealtime() - start;
+                main.post(() -> cb.onResult(false, "network", null, elapsed));
+            } finally {
+                session.close();
+            }
+        }, "droidpod-volc-test");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void probeAudio(ShellBridge bridge) {

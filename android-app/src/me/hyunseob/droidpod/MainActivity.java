@@ -200,6 +200,10 @@ public class MainActivity extends Activity {
     private TextView scriptsEmpty;
     private String lastScriptsSignature = "";
     private TextView vdisplayBadge;
+    private TextView callBadge;
+    private TextView callStatusText;
+    private TextView callCredTestText;
+    private Button callTestVolcButton;
     private Switch vdisplaySwitch;
     private Switch fastModeSwitch;
     private Switch autoHealAccSwitch;
@@ -898,6 +902,7 @@ public class MainActivity extends Activity {
         }
         manualSetupStep = ui.manualSetupStep;
         render(ui);
+        updateCallUi();
     }
 
     /** Reads everything one pass over the screen depends on. */
@@ -1186,6 +1191,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 71) {
+            CallManager.get(this).refreshReadiness(this::updateCallUi);
+            return;
+        }
         if (requestCode != REQ_NOTIFICATIONS || Build.VERSION.SDK_INT < 33) return;
         boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
@@ -1517,10 +1526,27 @@ public class MainActivity extends Activity {
     private LinearLayout buildCallSettingsCard() {
         CallSettings call = new CallSettings(this);
         LinearLayout card = card();
-        card.addView(text(getString(R.string.settings_call_title), 16, TEXT, true));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(text(getString(R.string.settings_call_title), 16, TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        callBadge = text("", 12, TEXT_DIM, true);
+        header.addView(callBadge, wrap());
+        card.addView(header);
+
         TextView callDesc = text(getString(R.string.settings_call_desc), 12, TEXT_DIM, false);
         callDesc.setLineSpacing(dp(2), 1f);
         card.addView(callDesc, topMargin(4));
+
+        callStatusText = text("", 12, TEXT_DIM, false);
+        callStatusText.setLineSpacing(dp(3), 1f);
+        callStatusText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable callStatusBg = new GradientDrawable();
+        callStatusBg.setColor(0xFF14181E);
+        callStatusBg.setStroke(dp(1), 0xFF2B313A);
+        callStatusBg.setCornerRadius(dp(10));
+        callStatusText.setBackground(callStatusBg);
+        card.addView(callStatusText, topMargin(10));
 
         Switch callEnabled = new Switch(this);
         callEnabled.setChecked(call.enabled());
@@ -1608,10 +1634,117 @@ public class MainActivity extends Activity {
                 }
             }
             Toast.makeText(this, R.string.toast_call_saved, Toast.LENGTH_SHORT).show();
-            CallManager.get(this).onShellReady();
+            updateCallUi();
+            CallManager.get(this).refreshReadiness(this::updateCallUi);
         });
         card.addView(saveCall, topMargin(14));
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        callTestVolcButton = button(getString(R.string.settings_call_test_volc), false);
+        callTestVolcButton.setOnClickListener(v -> {
+            callTestVolcButton.setEnabled(false);
+            callCredTestText.setVisibility(View.VISIBLE);
+            callCredTestText.setTextColor(TEXT_DIM);
+            callCredTestText.setText(getString(R.string.call_test_testing));
+            CallManager.get(this).testVolcCredentials(
+                    apiKey.getText().toString().trim(),
+                    appId.getText().toString().trim(),
+                    accessKey.getText().toString().trim(),
+                    (ok, kind, code, elapsedMs) -> {
+                        if (callTestVolcButton != null) callTestVolcButton.setEnabled(true);
+                        if (callCredTestText == null) return;
+                        callCredTestText.setVisibility(View.VISIBLE);
+                        if (ok) {
+                            callCredTestText.setTextColor(GREEN_TEXT);
+                            callCredTestText.setText(getString(R.string.call_test_ok, elapsedMs));
+                        } else if ("not_configured".equals(kind)) {
+                            callCredTestText.setTextColor(AMBER_TEXT);
+                            callCredTestText.setText(getString(R.string.call_test_not_configured));
+                        } else if ("auth".equals(kind)) {
+                            callCredTestText.setTextColor(RED);
+                            callCredTestText.setText(getString(R.string.call_test_auth_failed,
+                                    code != null ? String.valueOf(code) : "401/403"));
+                        } else if ("rate_limited".equals(kind)) {
+                            callCredTestText.setTextColor(AMBER_TEXT);
+                            callCredTestText.setText(getString(R.string.call_test_rate_limited));
+                        } else if ("timeout".equals(kind)) {
+                            callCredTestText.setTextColor(RED);
+                            callCredTestText.setText(getString(R.string.call_test_timeout));
+                        } else if ("load_failed".equals(kind)) {
+                            callCredTestText.setTextColor(RED);
+                            callCredTestText.setText(getString(R.string.call_test_load_failed));
+                        } else if ("provider".equals(kind)) {
+                            callCredTestText.setTextColor(RED);
+                            callCredTestText.setText(getString(R.string.call_test_provider,
+                                    code != null ? String.valueOf(code) : "unknown"));
+                        } else {
+                            callCredTestText.setTextColor(RED);
+                            callCredTestText.setText(getString(R.string.call_test_network));
+                        }
+                    });
+        });
+        LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        testLp.rightMargin = dp(8);
+        actionRow.addView(callTestVolcButton, testLp);
+
+        Button refreshCallBtn = button(getString(R.string.settings_call_refresh_status), false);
+        refreshCallBtn.setOnClickListener(v -> CallManager.get(this).refreshReadiness(this::updateCallUi));
+        actionRow.addView(refreshCallBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(actionRow, topMargin(8));
+
+        callCredTestText = text("", 12, TEXT_DIM, false);
+        callCredTestText.setLineSpacing(dp(2), 1f);
+        callCredTestText.setVisibility(View.GONE);
+        card.addView(callCredTestText, topMargin(8));
+
+        updateCallUi();
         return card;
+    }
+
+    private void updateCallUi() {
+        if (callBadge == null || callStatusText == null) return;
+        CallManager.UiSnapshot s = CallManager.get(this).uiSnapshot();
+        boolean ready = s.enabled && s.phonePermissions && s.companionReady
+                && s.audioVerified && s.credentialsConfigured;
+        if (s.aiActive) {
+            setText(callBadge, getString(R.string.call_badge_active));
+            callBadge.setTextColor(GREEN_TEXT);
+        } else if (!s.enabled) {
+            setText(callBadge, getString(R.string.call_badge_off));
+            callBadge.setTextColor(TEXT_DIM);
+        } else if (ready) {
+            setText(callBadge, getString(R.string.call_badge_ready));
+            callBadge.setTextColor(GREEN_TEXT);
+        } else {
+            setText(callBadge, getString(R.string.call_badge_not_ready));
+            callBadge.setTextColor(AMBER_TEXT);
+        }
+
+        String ok = getString(R.string.call_status_yes);
+        String no = getString(R.string.call_status_no);
+        String live;
+        if (s.aiActive) {
+            live = getString(R.string.call_status_live_active,
+                    s.activeCaller.isEmpty() ? s.activePhase : s.activeCaller);
+        } else if (!s.activePhase.isEmpty()) {
+            live = getString(R.string.call_status_live_ringing,
+                    s.activeCaller.isEmpty() ? s.activePhase : s.activeCaller);
+        } else if (s.enabled) {
+            live = getString(R.string.call_status_live_idle);
+        } else {
+            live = getString(R.string.call_status_live_off);
+        }
+        String summary = getString(R.string.call_status_summary,
+                s.phonePermissions ? ok : no,
+                s.companionReady ? ok : no,
+                s.audioVerified ? ok : no,
+                s.credentialsConfigured ? getString(R.string.call_status_saved) : getString(R.string.call_status_not_saved),
+                live);
+        if (!s.detail.isEmpty()) {
+            summary = summary + "\n" + getString(R.string.call_status_detail, s.detail);
+        }
+        setText(callStatusText, summary);
     }
 
     private void requestCallPermissions() {
@@ -2314,6 +2447,7 @@ public class MainActivity extends Activity {
                 setEnabled(shizukuActionButton, true);
             }
         }
+        updateCallUi();
         if (rootActionButton != null) {
             rootActionButton.setVisibility(ShellManager.isSuAvailable() && !ready ? View.VISIBLE : View.GONE);
         }

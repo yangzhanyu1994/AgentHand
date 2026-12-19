@@ -25,6 +25,7 @@ public final class CallModuleTest {
         testTelecomOutcome();
         testTelecomCommandAllowlist();
         testSystemPromptDirection();
+        testHandshakeStatusParsing();
     }
 
     private static void testPolicy() {
@@ -184,5 +185,14 @@ public final class CallModuleTest {
         Check.that(out.contains("本次拨打目标：确认快递时间"), "outgoing prompt carries goal");
         String in = CallPolicy.systemPrompt("", false, "不应出现");
         Check.that(in.contains("仅代接电话并记下可转告的简短留言"), "incoming prompt uses incoming text");
+    }
+
+    private static void testHandshakeStatusParsing() {
+        Check.eq(Long.valueOf(401L), VolcRealtimeProtocol.parseHandshakeHttpStatus("handshake HTTP/1.1 401 Unauthorized"), "401");
+        Check.eq(Long.valueOf(403L), VolcRealtimeProtocol.parseHandshakeHttpStatus("handshake HTTP/1.1 403 Forbidden"), "403");
+        Check.eq(Long.valueOf(429L), VolcRealtimeProtocol.parseHandshakeHttpStatus("handshake HTTP/1.1 429 Too Many Requests"), "429");
+        Check.eq(Long.valueOf(502L), VolcRealtimeProtocol.parseHandshakeHttpStatus("handshake HTTP/2 502 Bad Gateway"), "502");
+        Check.eq(null, VolcRealtimeProtocol.parseHandshakeHttpStatus(null), "null");
+        Check.eq(null, VolcRealtimeProtocol.parseHandshakeHttpStatus("connection reset"), "no http");
     }
 }

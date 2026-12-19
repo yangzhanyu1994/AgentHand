@@ -51,6 +51,7 @@ public final class VolcRealtimeSession implements AutoCloseable {
     private Phase phase = Phase.CONNECTING;
     private SimpleWebSocket socket;
     private CountDownLatch ready = new CountDownLatch(1);
+    private volatile RealtimeError lastError;
     private boolean muted;
     private final List<byte[]> audioQueue = new ArrayList<>();
     private boolean audioActive;
@@ -90,16 +91,29 @@ public final class VolcRealtimeSession implements AutoCloseable {
                 throw new RealtimeError(Kind.TIMEOUT, null);
             }
             if (phase != Phase.ACTIVE) {
-                throw new RealtimeError(Kind.PROVIDER, null);
+                throw lastError != null ? lastError : new RealtimeError(Kind.PROVIDER, null);
             }
         } catch (RealtimeError e) {
             abort(e);
             throw e;
         } catch (Exception e) {
-            RealtimeError err = new RealtimeError(Kind.NETWORK, null);
+            RealtimeError err = classifyConnectException(e);
             abort(err);
             throw err;
         }
+    }
+
+    private static RealtimeError classifyConnectException(Exception e) {
+        if (e instanceof java.net.SocketTimeoutException) {
+            return new RealtimeError(Kind.TIMEOUT, null);
+        }
+        Long httpCode = VolcRealtimeProtocol.parseHandshakeHttpStatus(e != null ? e.getMessage() : null);
+        if (httpCode != null) {
+            if (httpCode == 401L || httpCode == 403L) return new RealtimeError(Kind.AUTH, httpCode);
+            if (httpCode == 429L) return new RealtimeError(Kind.RATE_LIMITED, httpCode);
+            if (httpCode >= 400L) return new RealtimeError(Kind.PROVIDER, httpCode);
+        }
+        return new RealtimeError(Kind.NETWORK, null);
     }
 
     private String safeCreate() {
@@ -195,6 +209,7 @@ public final class VolcRealtimeSession implements AutoCloseable {
     private synchronized void end(RealtimeError error) {
         if (phase == Phase.ENDED) return;
         phase = Phase.ENDED;
+        if (error != null) lastError = error;
         ready.countDown();
         if (socket != null) {
             try {

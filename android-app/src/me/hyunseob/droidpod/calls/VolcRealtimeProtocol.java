@@ -219,4 +219,14 @@ public final class VolcRealtimeProtocol {
             return null;
         }
     }
+
+    /** 从 SimpleWebSocket 握手异常信息（如 "handshake HTTP/1.1 401 Unauthorized"）中提取 HTTP 状态码。 */
+    public static Long parseHandshakeHttpStatus(String message) {
+        if (message == null || message.isEmpty()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("HTTP/[0-9.]+\\s+([1-5][0-9]{2})\\b")
+                .matcher(message);
+        if (!m.find()) return null;
+        return parseLong(m.group(1));
+    }
 }
