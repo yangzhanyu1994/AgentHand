@@ -671,4 +671,9 @@ func TestActivityKnowsTheAppsErrorCodes(t *testing.T) {
 			t.Errorf("%s has a hint but is not in activityCodes", code)
 		}
 	}
+	for _, code := range []string{"invalid_number", "no_incall", "not_ringing", "permission", "telecom", "unknown_call"} {
+		if !activityCodes[code] {
+			t.Errorf("call error code %s is not in activityCodes", code)
+		}
+	}
 }

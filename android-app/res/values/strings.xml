@@ -382,6 +382,10 @@
     <string name="activity_tool_global_action">Pressed a system button</string>
     <string name="activity_tool_open_app">Opened an app</string>
     <string name="activity_tool_close_app">Closed an app</string>
+    <string name="activity_tool_call_status">Checked call status</string>
+    <string name="activity_tool_call_dial">Placed or scheduled a call</string>
+    <string name="activity_tool_call_answer">Answered a call</string>
+    <string name="activity_tool_call_hangup">Hung up a call</string>
     <string name="activity_tool_open_url">Opened a link</string>
     <string name="activity_tool_reply_notification">Replied to a notification</string>
     <string name="activity_tool_read_list">Read a list</string>

@@ -8,6 +8,10 @@ import java.util.regex.Pattern;
 public final class CallPolicy {
     private CallPolicy() {}
 
+    public static final int TELECOM_OP_GET_APPOP = 1;
+    public static final int TELECOM_OP_SET_APPOP = 2;
+    public static final int TELECOM_OP_SET_COMPANION = 3;
+
     public static final int MIN_RING_TIMEOUT_SECONDS = 3;
     public static final int MAX_RING_TIMEOUT_SECONDS = 120;
     public static final int DEFAULT_RING_TIMEOUT_SECONDS = 15;
@@ -25,6 +29,8 @@ public final class CallPolicy {
     private static final Pattern MAINLAND_MOBILE = Pattern.compile("(?:(?:\\+|00)86)?(1[3-9][0-9]{9})");
     private static final Pattern MAINLAND_LANDLINE =
             Pattern.compile("(?:0|(?:\\+|00)86)((?:10|2[0-9]|[3-9][0-9]{2})[0-9]{7,8})");
+    private static final Pattern SAFE_PACKAGE_NAME = Pattern.compile("[a-zA-Z0-9._]{1,128}");
+    private static final Pattern SAFE_APP_OP_SET_MODE = Pattern.compile("allow|ignore|deny|default|foreground");
     private static final Pattern APP_OP_MODE = Pattern.compile(
             "^\\s*(?:Uid mode: )?MANAGE_ONGOING_CALLS:\\s*(allow|ignore|deny|default|foreground|errored)(?:[;\\s].*)?$");
 
@@ -174,5 +180,25 @@ public final class CallPolicy {
         }
         sb.append("\n收尾：事项说清后可自然简短结束；对方明确要求挂断时答‘好的，再见’。");
         return sb.toString();
+    }
+
+    /** 构造受严格白名单约束的电话伴侣权限命令参数数组，彻底替代 sh -c 执行。 */
+    public static String[] buildCallTelecomCommand(int op, int userId, String packageName, String arg) {
+        if (userId < 0 || packageName == null || !SAFE_PACKAGE_NAME.matcher(packageName).matches()) {
+            return null;
+        }
+        String user = String.valueOf(userId);
+        switch (op) {
+            case TELECOM_OP_GET_APPOP:
+                return new String[]{"cmd", "appops", "get", "--user", user, packageName, "MANAGE_ONGOING_CALLS"};
+            case TELECOM_OP_SET_APPOP:
+                if (arg == null || !SAFE_APP_OP_SET_MODE.matcher(arg).matches()) return null;
+                return new String[]{"cmd", "appops", "set", "--user", user, packageName, "MANAGE_ONGOING_CALLS", arg};
+            case TELECOM_OP_SET_COMPANION:
+                if (!"0".equals(arg) && !"1".equals(arg)) return null;
+                return new String[]{"cmd", "telecom", "add-or-remove-call-companion-app", packageName, arg};
+            default:
+                return null;
+        }
     }
 }

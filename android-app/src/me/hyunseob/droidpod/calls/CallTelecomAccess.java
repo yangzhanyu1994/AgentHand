@@ -9,6 +9,7 @@ import android.os.Process;
 import android.provider.Settings;
 import android.telecom.TelecomManager;
 import me.hyunseob.droidpod.shell.ShellBridge;
+import me.hyunseob.droidpod.shell.ShellManager;
 
 /** Only modifies this app's Telecom registration and MANAGE_ONGOING_CALLS; never changes the dialer. */
 public final class CallTelecomAccess {
@@ -22,6 +23,7 @@ public final class CallTelecomAccess {
     private final String pkg;
     private final int user;
     private volatile boolean currentBootPrepared;
+    private volatile boolean sawOldHelper;
 
     public CallTelecomAccess(Context context) {
         this.context = context.getApplicationContext();
@@ -61,7 +63,9 @@ public final class CallTelecomAccess {
     public String prepare(ShellBridge shell) {
         if (!supported()) return "电话伴侣模式需要 Android 12 及以上、主用户及运营商通话功能";
         if (!hasPhonePermissions()) return "请在 AgentHand 的系统权限中允许电话权限";
+        sawOldHelper = false;
         String original = readOp(shell);
+        if (sawOldHelper) return "正在重连新版 Shizuku 助手，请稍后重试";
         if (original == null) return "无法读回电话权限状态";
         String systemDialer;
         try {
@@ -76,9 +80,9 @@ public final class CallTelecomAccess {
             if (!journal.edit().putString(PREVIOUS_OP, original).commit()) {
                 return "无法保存电话权限还原信息";
             }
-            if (command(shell, "cmd appops set --user " + user + " " + pkg + " MANAGE_ONGOING_CALLS allow")
-                    != CallTelecomCommandOutcome.OK
+            if (setAppOp(shell, "allow") != CallTelecomCommandOutcome.OK
                     || !"allow".equals(readOp(shell)) || !managePermission()) {
+                if (sawOldHelper) return "正在重连新版 Shizuku 助手，请稍后重试";
                 rollback(shell);
                 return CallTelecomCommandOutcome.FAILED.appOpsFailureMessage();
             }
@@ -90,8 +94,8 @@ public final class CallTelecomAccess {
                 rollback(shell);
                 return "无法保存电话伴侣还原信息";
             }
-            if (command(shell, "cmd telecom add-or-remove-call-companion-app " + pkg + " 1")
-                    != CallTelecomCommandOutcome.OK) {
+            if (setCompanion(shell, true) != CallTelecomCommandOutcome.OK) {
+                if (sawOldHelper) return "正在重连新版 Shizuku 助手，请稍后重试";
                 rollback(shell);
                 return "此系统未接受电话伴侣注册";
             }
@@ -122,8 +126,7 @@ public final class CallTelecomAccess {
         if (shell == null) return false;
         boolean restored = disabled;
         if (journal.getBoolean(COMPANION, false)) {
-            if (command(shell, "cmd telecom add-or-remove-call-companion-app " + pkg + " 0")
-                    == CallTelecomCommandOutcome.OK) {
+            if (setCompanion(shell, false) == CallTelecomCommandOutcome.OK) {
                 if (!journal.edit().remove(COMPANION).commit()) restored = false;
             } else restored = false;
         }
@@ -132,8 +135,7 @@ public final class CallTelecomAccess {
             String current = readOp(shell);
             String normalized = "errored".equals(original) ? "deny" : original;
             boolean reverted = current != null && (!"allow".equals(current)
-                    || (command(shell, "cmd appops set --user " + user + " " + pkg + " MANAGE_ONGOING_CALLS "
-                    + normalized) == CallTelecomCommandOutcome.OK && original.equals(readOp(shell))));
+                    || (setAppOp(shell, normalized) == CallTelecomCommandOutcome.OK && original.equals(readOp(shell))));
             if (reverted) {
                 if (!journal.edit().remove(PREVIOUS_OP).commit()) restored = false;
             } else restored = false;
@@ -143,7 +145,8 @@ public final class CallTelecomAccess {
 
     private String readOp(ShellBridge shell) {
         try {
-            Bundle b = shell.runCommand("cmd appops get --user " + user + " " + pkg + " MANAGE_ONGOING_CALLS");
+            Bundle b = shell.runCallTelecomOp(ShellBridge.CALL_TELECOM_OP_GET_APPOP, user, pkg, "");
+            if (checkOldHelper(b)) return null;
             if (b == null || b.getInt("exitCode", -1) != 0) return null;
             return CallPolicy.previousAppOpMode(b.getString("output", ""));
         } catch (Exception e) {
@@ -151,13 +154,31 @@ public final class CallTelecomAccess {
         }
     }
 
-    private static CallTelecomCommandOutcome command(ShellBridge shell, String cmd) {
+    private CallTelecomCommandOutcome setAppOp(ShellBridge shell, String mode) {
+        return runOp(shell, ShellBridge.CALL_TELECOM_OP_SET_APPOP, mode);
+    }
+
+    private CallTelecomCommandOutcome setCompanion(ShellBridge shell, boolean enabled) {
+        return runOp(shell, ShellBridge.CALL_TELECOM_OP_SET_COMPANION, enabled ? "1" : "0");
+    }
+
+    private CallTelecomCommandOutcome runOp(ShellBridge shell, int op, String arg) {
         try {
-            Bundle b = shell.runCommand(cmd);
+            Bundle b = shell.runCallTelecomOp(op, user, pkg, arg);
+            if (checkOldHelper(b)) return CallTelecomCommandOutcome.FAILED;
             if (b == null) return CallTelecomCommandOutcome.FAILED;
             return CallTelecomCommandOutcome.classify(b.getInt("exitCode", -1), b.getString("output", ""));
         } catch (Exception e) {
             return CallTelecomCommandOutcome.FAILED;
         }
+    }
+
+    private boolean checkOldHelper(Bundle b) {
+        if (b != null && b.getBoolean("old_helper", false)) {
+            sawOldHelper = true;
+            ShellManager.get().rebindShizukuUserServiceIfNeeded(context);
+            return true;
+        }
+        return false;
     }
 }

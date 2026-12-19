@@ -14,11 +14,11 @@ public final class DialAlarmReceiver extends BroadcastReceiver {
         for (ScheduledDialStore.Task t : store.list()) {
             if (id.equals(t.id) && "pending".equals(t.status)) {
                 try {
-                    CallManager.get(context).rpcDial(new org.json.JSONObject()
+                    org.json.JSONObject res = CallManager.get(context).rpcDial(new org.json.JSONObject()
                             .put("number", t.number)
                             .put("goal", t.goal)
                             .put("opening", t.opening));
-                    store.updateStatus(id, "fired");
+                    store.updateStatus(id, res != null && res.optBoolean("ok", false) ? "fired" : "failed");
                 } catch (Exception e) {
                     store.updateStatus(id, "failed");
                 }

@@ -128,6 +128,14 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_batch);
             case "phone_set_execution_mode":
                 return ctx.getString(R.string.activity_tool_set_execution_mode);
+            case "call_status":
+                return ctx.getString(R.string.activity_tool_call_status);
+            case "call_dial":
+                return ctx.getString(R.string.activity_tool_call_dial);
+            case "call_answer":
+                return ctx.getString(R.string.activity_tool_call_answer);
+            case "call_hangup":
+                return ctx.getString(R.string.activity_tool_call_hangup);
             case "phone_scripts":
                 if ("save".equals(e.detail)) return ctx.getString(R.string.activity_tool_save_script);
                 if ("delete".equals(e.detail)) return ctx.getString(R.string.activity_tool_delete_script);

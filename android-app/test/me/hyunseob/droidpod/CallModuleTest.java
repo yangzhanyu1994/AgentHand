@@ -23,6 +23,8 @@ public final class CallModuleTest {
         testCredentials();
         testProtocol();
         testTelecomOutcome();
+        testTelecomCommandAllowlist();
+        testSystemPromptDirection();
     }
 
     private static void testPolicy() {
@@ -144,5 +146,43 @@ public final class CallModuleTest {
                 "appops denied");
         Check.eq(CallTelecomCommandOutcome.FAILED, CallTelecomCommandOutcome.classify(1, "error: nope"),
                 "failed");
+    }
+
+    private static void testTelecomCommandAllowlist() {
+        String[] getCmd = CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_GET_APPOP, 0, "me.hyunseob.droidpod", "");
+        Check.that(getCmd != null && getCmd.length == 7 && "get".equals(getCmd[2])
+                && "MANAGE_ONGOING_CALLS".equals(getCmd[6]), "get appop allowed");
+        String[] setCmd = CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_SET_APPOP, 0, "me.hyunseob.droidpod", "allow");
+        Check.that(setCmd != null && setCmd.length == 8 && "allow".equals(setCmd[7]), "set appop allowed");
+        String[] compCmd = CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_SET_COMPANION, 0, "me.hyunseob.droidpod", "1");
+        Check.that(compCmd != null && compCmd.length == 5 && "1".equals(compCmd[4]), "companion allowed");
+        Check.that(CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_SET_APPOP, 0, "me.hyunseob.droidpod", "allow; id") == null,
+                "reject injected mode");
+        Check.that(CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_GET_APPOP, 0, "a.b; rm -rf /", "") == null,
+                "reject injected package");
+        Check.that(CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_GET_APPOP, 0, " ", "") == null,
+                "reject blank package");
+        Check.that(CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_GET_APPOP, -1, "me.hyunseob.droidpod", "") == null,
+                "reject negative user");
+        Check.that(CallPolicy.buildCallTelecomCommand(
+                CallPolicy.TELECOM_OP_SET_COMPANION, 0, "me.hyunseob.droidpod", "2") == null,
+                "reject invalid companion arg");
+        Check.that(CallPolicy.buildCallTelecomCommand(
+                99, 0, "me.hyunseob.droidpod", "") == null,
+                "reject unknown op");
+    }
+
+    private static void testSystemPromptDirection() {
+        String out = CallPolicy.systemPrompt("", true, "确认快递时间");
+        Check.that(out.contains("本次拨打目标：确认快递时间"), "outgoing prompt carries goal");
+        String in = CallPolicy.systemPrompt("", false, "不应出现");
+        Check.that(in.contains("仅代接电话并记下可转告的简短留言"), "incoming prompt uses incoming text");
     }
 }

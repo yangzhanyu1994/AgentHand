@@ -188,8 +188,8 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     }
 
     @Override
-    public android.os.Bundle runCommand(String command) {
-        return delegate.runCommand(command);
+    public android.os.Bundle runCallTelecomOp(int op, int userId, String packageName, String arg) {
+        return delegate.runCallTelecomOp(op, userId, packageName, arg);
     }
 
     @Override

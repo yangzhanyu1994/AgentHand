@@ -12,15 +12,29 @@ public final class DialAlarm {
 
     private DialAlarm() {}
 
-    public static void schedule(Context ctx, String taskId, long atMs) {
+    /** 返回 true 表示已注册精确闹钟，false 表示因无权限或系统拒绝降级为非精确闹钟。 */
+    public static boolean schedule(Context ctx, String taskId, long atMs) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
+        if (am == null) return false;
         PendingIntent pi = pending(ctx, taskId);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (am.canScheduleExactAlarms()) {
+                try {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+                    return true;
+                } catch (SecurityException ignored) {
+                    // 精确闹钟权限被撤销时安全降级，避免进程崩溃
+                }
+            }
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+            return false;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
-        } else {
-            am.setExact(AlarmManager.RTC_WAKEUP, atMs, pi);
+            return true;
         }
+        am.setExact(AlarmManager.RTC_WAKEUP, atMs, pi);
+        return true;
     }
 
     public static PendingIntent pending(Context ctx, String taskId) {

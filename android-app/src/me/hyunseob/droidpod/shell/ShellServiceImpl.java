@@ -871,9 +871,15 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     }
 
     @Override
-    public Bundle runCommand(String command) {
-        String[] res = sh("sh", "-c", command != null ? command : "");
+    public Bundle runCallTelecomOp(int op, int userId, String packageName, String arg) {
         Bundle out = new Bundle();
+        String[] argv = me.hyunseob.droidpod.calls.CallPolicy.buildCallTelecomCommand(op, userId, packageName, arg);
+        if (argv == null) {
+            out.putInt("exitCode", -1);
+            out.putString("output", "rejected");
+            return out;
+        }
+        String[] res = sh(argv);
         try {
             out.putInt("exitCode", Integer.parseInt(res[0]));
         } catch (NumberFormatException e) {

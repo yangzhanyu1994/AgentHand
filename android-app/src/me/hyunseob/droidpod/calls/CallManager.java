@@ -52,6 +52,20 @@ public final class CallManager {
         return true;
     }
 
+    /** 根据通话状态与系统方向标识判断是否为来电（纯逻辑便于单测）。 */
+    public static boolean isIncomingDirection(int state, int callDirection) {
+        return state == Call.STATE_RINGING || callDirection == Call.Details.DIRECTION_INCOMING;
+    }
+
+    private static boolean isIncomingCall(Call call) {
+        if (call == null) return false;
+        int dir = Call.Details.DIRECTION_UNKNOWN;
+        if (Build.VERSION.SDK_INT >= 29 && call.getDetails() != null) {
+            dir = call.getDetails().getCallDirection();
+        }
+        return isIncomingDirection(call.getState(), dir);
+    }
+
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
@@ -66,8 +80,10 @@ public final class CallManager {
     private final CallTelecomAccess access;
     private final Map<Call, Tracked> tracked = new LinkedHashMap<>();
     private AiSession aiSession;
+    private volatile boolean aiStarting;
     private String detail;
     private Tracked pendingOutgoing;
+    private long pendingOutgoingAt;
 
     private CallManager(Context app) {
         this.app = app;
@@ -93,17 +109,32 @@ public final class CallManager {
     private void probeAudio(ShellBridge bridge) {
         try {
             Bundle probe = bridge.probeCallAudio(settings.audioModeWire());
-            boolean ready = probe.getBoolean("ready", false);
+            if (probe != null && probe.getBoolean("old_helper", false)) {
+                ShellManager.get().rebindShizukuUserServiceIfNeeded(app);
+                settings.setAudioVerified(false);
+                detail = "old_shell_helper_rebinding";
+                return;
+            }
+            boolean ready = probe != null && probe.getBoolean("ready", false);
             settings.setAudioVerified(ready);
-            if (!ready) detail = probe.getString("reason", "");
+            if (!ready) detail = probe != null ? probe.getString("reason", "") : "probe_null";
         } catch (Exception e) {
             settings.setAudioVerified(false);
         }
     }
 
     public void onCallAdded(PhoneInCallService svc, Call call) {
-        Tracked t = pendingOutgoing != null ? pendingOutgoing : new Tracked(call);
-        pendingOutgoing = null;
+        // 丢弃超时未绑定的残留外呼记录，并防止误绑到来电上
+        if (pendingOutgoing != null && SystemClock.elapsedRealtime() - pendingOutgoingAt > 30_000L) {
+            pendingOutgoing = null;
+        }
+        Tracked t;
+        if (pendingOutgoing != null && !isIncomingCall(call)) {
+            t = pendingOutgoing;
+            pendingOutgoing = null;
+        } else {
+            t = new Tracked(call);
+        }
         t.attach(call);
         t.name = PhoneContacts.displayName(app, t.number);
         tracked.put(call, t);
@@ -163,8 +194,11 @@ public final class CallManager {
     }
 
     private void attemptAnswer(PhoneInCallService svc, Tracked t) {
+        if (t.answering || t.answeredByAi) return;
+        t.answering = true;
         io.execute(() -> {
             if (!preconnectVolc(t, true)) {
+                t.answering = false;
                 detail = "volc_unavailable";
                 return;
             }
@@ -172,9 +206,13 @@ public final class CallManager {
                 try {
                     t.call.answer(VideoProfile.STATE_AUDIO_ONLY);
                     t.answeredByAi = true;
-                    startAi(svc, t, true);
+                    // 仅在系统已切入 ACTIVE 时立即启动 AI；若仍为 RINGING 则交由 onCallChanged 接管，避免 requestMute 必败
+                    if (t.call.getState() == Call.STATE_ACTIVE) {
+                        startAi(svc, t, true);
+                    }
                 } catch (Throwable e) {
-                    stopAi("answer_failed");
+                    t.answering = false;
+                    failAiStart(svc, t, "answer_failed");
                 }
             });
         });
@@ -213,14 +251,17 @@ public final class CallManager {
     }
 
     private void startAi(PhoneInCallService svc, Tracked t, boolean freshAnswer) {
-        if (aiSession != null) return;
+        synchronized (this) {
+            if (aiSession != null || aiStarting) return;
+            aiStarting = true;
+        }
         io.execute(() -> {
-            ShellBridge bridge = ShellManager.get().bridge();
-            if (bridge == null) {
-                failAiStart(svc, t, "no_shell");
-                return;
-            }
             try {
+                ShellBridge bridge = ShellManager.get().bridge();
+                if (bridge == null) {
+                    failAiStart(svc, t, "no_shell");
+                    return;
+                }
                 boolean hardwareMuted = false;
                 try {
                     android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
@@ -245,7 +286,12 @@ public final class CallManager {
                 }
                 AudioOwner owner = new AudioOwner();
                 Bundle open = bridge.openCallAudio(settings.audioModeWire(), owner);
-                if (!open.getBoolean("ready", false)) {
+                if (open != null && open.getBoolean("old_helper", false)) {
+                    ShellManager.get().rebindShizukuUserServiceIfNeeded(app);
+                    failAiStart(svc, t, "old_shell_helper_rebinding");
+                    return;
+                }
+                if (open == null || !open.getBoolean("ready", false)) {
                     failAiStart(svc, t, "audio_open_failed");
                     return;
                 }
@@ -256,7 +302,8 @@ public final class CallManager {
                     return;
                 }
                 VolcRealtimeSession session = t.pendingSession;
-                if (session == null && !preconnectVolc(t, t.outgoing)) {
+                // preconnectVolc 第二个参数为 incoming，须传 !t.outgoing
+                if (session == null && !preconnectVolc(t, !t.outgoing)) {
                     failAiStart(svc, t, "volc_missing");
                     return;
                 }
@@ -278,6 +325,8 @@ public final class CallManager {
                 aiSession = new AiSession(t, owner, bridge, session, pcm, lease, svc, down, up);
             } catch (Exception e) {
                 failAiStart(svc, t, "ai_start_failed");
+            } finally {
+                aiStarting = false;
             }
         });
     }
@@ -322,6 +371,9 @@ public final class CallManager {
     }
 
     private void finishTracked(Tracked t, String reason) {
+        if (t.finished) return;
+        t.finished = true;
+        if (pendingOutgoing == t) pendingOutgoing = null;
         main.removeCallbacks(t.timeoutRunnable);
         if (aiSession != null && aiSession.tracked == t) stopAi(reason);
         if (t.startedAt > 0) {
@@ -369,7 +421,11 @@ public final class CallManager {
         if (bridge != null) {
             try {
                 Bundle probe = bridge.probeCallAudio(settings.audioModeWire());
-                o.put("audio_probe", bundleToJson(probe));
+                if (probe != null && probe.getBoolean("old_helper", false)) {
+                    ShellManager.get().rebindShizukuUserServiceIfNeeded(app);
+                    detail = "old_shell_helper_rebinding";
+                }
+                if (probe != null) o.put("audio_probe", bundleToJson(probe));
             } catch (Exception ignored) { }
         }
         o.put("scheduled_tasks", tasks.toJson());
@@ -406,10 +462,12 @@ public final class CallManager {
         if (at > System.currentTimeMillis() + 1000L) {
             String id = UUID.randomUUID().toString();
             tasks.add(new ScheduledDialStore.Task(id, number, "", goal, opening, at, "pending"));
-            DialAlarm.schedule(app, id, at);
+            boolean exact = DialAlarm.schedule(app, id, at);
             JSONObject ok = new JSONObject();
             ok.put("ok", true);
+            ok.put("outcome", "sent");
             ok.put("scheduled", true);
+            ok.put("exact_alarm", exact);
             ok.put("task_id", id);
             ok.put("at_ms", at);
             return ok;
@@ -427,6 +485,7 @@ public final class CallManager {
         attemptAnswer(svc, t);
         JSONObject ok = new JSONObject();
         ok.put("ok", true);
+        ok.put("outcome", "sent");
         return ok;
     }
 
@@ -438,6 +497,7 @@ public final class CallManager {
         t.call.disconnect();
         JSONObject ok = new JSONObject();
         ok.put("ok", true);
+        ok.put("outcome", "sent");
         return ok;
     }
 
@@ -456,10 +516,12 @@ public final class CallManager {
         t.startedAt = System.currentTimeMillis();
         t.aiPlanned = true;
         pendingOutgoing = t;
+        pendingOutgoingAt = SystemClock.elapsedRealtime();
         Uri uri = Uri.fromParts("tel", number, null);
         telecom.placeCall(uri, new Bundle());
         JSONObject ok = new JSONObject();
         ok.put("ok", true);
+        ok.put("outcome", "sent");
         ok.put("call_id", t.id);
         return ok;
     }
@@ -485,7 +547,9 @@ public final class CallManager {
     private static JSONObject error(String code, String msg) throws Exception {
         JSONObject o = new JSONObject();
         o.put("ok", false);
+        o.put("outcome", "not_sent");
         o.put("error_code", code);
+        o.put("error", msg);
         o.put("message", msg);
         return o;
     }
@@ -526,7 +590,9 @@ public final class CallManager {
         final long ringingSince = SystemClock.elapsedRealtime();
         Runnable timeoutRunnable = () -> { };
         boolean aiPlanned;
+        boolean answering;
         boolean answeredByAi;
+        boolean finished;
         boolean outgoing;
         boolean takeover;
         String number;

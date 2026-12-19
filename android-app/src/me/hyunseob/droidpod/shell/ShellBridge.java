@@ -103,7 +103,11 @@ public interface ShellBridge extends IInterface {
 
     int forceStopApp(String packageName) throws RemoteException;
 
-    Bundle runCommand(String command) throws RemoteException;
+    int CALL_TELECOM_OP_GET_APPOP = me.hyunseob.droidpod.calls.CallPolicy.TELECOM_OP_GET_APPOP;
+    int CALL_TELECOM_OP_SET_APPOP = me.hyunseob.droidpod.calls.CallPolicy.TELECOM_OP_SET_APPOP;
+    int CALL_TELECOM_OP_SET_COMPANION = me.hyunseob.droidpod.calls.CallPolicy.TELECOM_OP_SET_COMPANION;
+
+    Bundle runCallTelecomOp(int op, int userId, String packageName, String arg) throws RemoteException;
 
     Bundle probeCallAudio(int mode) throws RemoteException;
 
@@ -151,7 +155,7 @@ public interface ShellBridge extends IInterface {
         static final int TX_ENABLE_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 25;
         static final int TX_ENABLE_ACCESSIBILITY_STATUS = FIRST_CALL_TRANSACTION + 26;
         static final int TX_FORCE_STOP_APP = FIRST_CALL_TRANSACTION + 27;
-        static final int TX_RUN_COMMAND = FIRST_CALL_TRANSACTION + 28;
+        static final int TX_CALL_TELECOM_OP = FIRST_CALL_TRANSACTION + 28;
         static final int TX_PROBE_CALL_AUDIO = FIRST_CALL_TRANSACTION + 29;
         static final int TX_OPEN_CALL_AUDIO = FIRST_CALL_TRANSACTION + 30;
         static final int TX_STOP_CALL_AUDIO = FIRST_CALL_TRANSACTION + 31;
@@ -432,9 +436,12 @@ public interface ShellBridge extends IInterface {
                     reply.writeInt(res);
                     return true;
                 }
-                case TX_RUN_COMMAND: {
-                    String command = data.readString();
-                    Bundle res = runCommand(command);
+                case TX_CALL_TELECOM_OP: {
+                    int op = data.readInt();
+                    int userId = data.readInt();
+                    String pkg = data.readString();
+                    String arg = data.readString();
+                    Bundle res = runCallTelecomOp(op, userId, pkg, arg);
                     reply.writeNoException();
                     reply.writeBundle(res);
                     return true;
@@ -967,13 +974,23 @@ public interface ShellBridge extends IInterface {
         }
 
         @Override
-        public Bundle runCommand(String command) throws RemoteException {
+        public Bundle runCallTelecomOp(int op, int userId, String packageName, String arg) throws RemoteException {
             Parcel data = Parcel.obtain();
             Parcel reply = Parcel.obtain();
             try {
                 data.writeInterfaceToken(DESCRIPTOR);
-                data.writeString(command);
-                remote.transact(Stub.TX_RUN_COMMAND, data, reply, 0);
+                data.writeInt(op);
+                data.writeInt(userId);
+                data.writeString(packageName);
+                data.writeString(arg);
+                boolean ok = remote.transact(Stub.TX_CALL_TELECOM_OP, data, reply, 0);
+                if (!ok) {
+                    Bundle old = new Bundle();
+                    old.putInt("exitCode", -2);
+                    old.putBoolean("old_helper", true);
+                    old.putString("output", "old_helper");
+                    return old;
+                }
                 reply.readException();
                 return reply.readBundle(getClass().getClassLoader());
             } finally {
@@ -989,7 +1006,14 @@ public interface ShellBridge extends IInterface {
             try {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeInt(mode);
-                remote.transact(Stub.TX_PROBE_CALL_AUDIO, data, reply, 0);
+                boolean ok = remote.transact(Stub.TX_PROBE_CALL_AUDIO, data, reply, 0);
+                if (!ok) {
+                    Bundle old = new Bundle();
+                    old.putBoolean("ready", false);
+                    old.putBoolean("old_helper", true);
+                    old.putString("reason", "old_helper");
+                    return old;
+                }
                 reply.readException();
                 return reply.readBundle(getClass().getClassLoader());
             } finally {
@@ -1006,7 +1030,14 @@ public interface ShellBridge extends IInterface {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeInt(mode);
                 data.writeStrongBinder(owner);
-                remote.transact(Stub.TX_OPEN_CALL_AUDIO, data, reply, 0);
+                boolean ok = remote.transact(Stub.TX_OPEN_CALL_AUDIO, data, reply, 0);
+                if (!ok) {
+                    Bundle old = new Bundle();
+                    old.putBoolean("ready", false);
+                    old.putBoolean("old_helper", true);
+                    old.putString("reason", "old_helper");
+                    return old;
+                }
                 reply.readException();
                 return reply.readBundle(getClass().getClassLoader());
             } finally {
@@ -1022,7 +1053,8 @@ public interface ShellBridge extends IInterface {
             try {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeStrongBinder(owner);
-                remote.transact(Stub.TX_STOP_CALL_AUDIO, data, reply, 0);
+                boolean ok = remote.transact(Stub.TX_STOP_CALL_AUDIO, data, reply, 0);
+                if (!ok) return;
                 reply.readException();
             } finally {
                 reply.recycle();
@@ -1037,7 +1069,8 @@ public interface ShellBridge extends IInterface {
             try {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeStrongBinder(owner);
-                remote.transact(Stub.TX_FLUSH_CALL_AUDIO, data, reply, 0);
+                boolean ok = remote.transact(Stub.TX_FLUSH_CALL_AUDIO, data, reply, 0);
+                if (!ok) return false;
                 reply.readException();
                 return reply.readInt() != 0;
             } finally {
@@ -1053,7 +1086,12 @@ public interface ShellBridge extends IInterface {
             try {
                 data.writeInterfaceToken(DESCRIPTOR);
                 data.writeStrongBinder(owner);
-                remote.transact(Stub.TX_CALL_AUDIO_STATS, data, reply, 0);
+                boolean ok = remote.transact(Stub.TX_CALL_AUDIO_STATS, data, reply, 0);
+                if (!ok) {
+                    Bundle old = new Bundle();
+                    old.putBoolean("old_helper", true);
+                    return old;
+                }
                 reply.readException();
                 return reply.readBundle(getClass().getClassLoader());
             } finally {
