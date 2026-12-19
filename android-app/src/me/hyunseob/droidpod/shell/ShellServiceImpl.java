@@ -86,7 +86,6 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private static final String EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE";
 
     private final Context context;
-    private final ShellCallAudio callAudio;
     private final DisplayManager displayManager;
     private final Object taskManager;
     private final Field taskIdField;
@@ -105,6 +104,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private final Object clipLock = new Object();
     private final Object muteLock = new Object();
     private final File muteLedgerFile;
+    private final ShellCallAudio callAudio;
     private final Map<String, String> mutedPackages = new LinkedHashMap<>();
 
     private ClipData savedClip;
@@ -150,7 +150,6 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     public ShellServiceImpl(int allowedUid) {
         super(allowedUid);
         this.context = ShellContext.create();
-        this.callAudio = new ShellCallAudio(this.context);
         try {
             Constructor<DisplayManager> ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
             ctor.setAccessible(true);
@@ -198,6 +197,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             throw new IllegalStateException("Cannot bind ActivityTaskManager", t);
         }
         this.muteLedgerFile = new File("/data/local/tmp", "droidpod_audio_mute_" + allowedUid);
+        this.callAudio = new ShellCallAudio(this.context);
     }
 
     public void recoverMuted() {
@@ -871,6 +871,44 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     }
 
     @Override
+    public Bundle runCommand(String command) {
+        String[] res = sh("sh", "-c", command != null ? command : "");
+        Bundle out = new Bundle();
+        try {
+            out.putInt("exitCode", Integer.parseInt(res[0]));
+        } catch (NumberFormatException e) {
+            out.putInt("exitCode", -1);
+        }
+        out.putString("output", res[1] != null ? res[1] : "");
+        return out;
+    }
+
+    @Override
+    public Bundle probeCallAudio(int mode) {
+        return callAudio.probe(mode);
+    }
+
+    @Override
+    public Bundle openCallAudio(int mode, IBinder owner) {
+        return callAudio.open(mode, owner);
+    }
+
+    @Override
+    public void stopCallAudio(IBinder owner) {
+        callAudio.stop(owner);
+    }
+
+    @Override
+    public boolean flushCallAudio(IBinder owner) {
+        return callAudio.flush(owner);
+    }
+
+    @Override
+    public Bundle callAudioStats(IBinder owner) {
+        return callAudio.stats(owner);
+    }
+
+    @Override
     public void releaseAll() {
         callAudio.stopAll();
         restoreClip();
@@ -1145,50 +1183,6 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         boolean stopped = exec("am", "force-stop", "--user", "current", packageName) == 0
                 || exec("am", "force-stop", packageName) == 0;
         return stopped ? CLOSE_OK : CLOSE_ERROR;
-    }
-
-    @Override
-    public Bundle runCommand(String command) {
-        return runCommandCaptured(command);
-    }
-
-    private Bundle runCommandCaptured(String command) {
-        String[] result = sh("sh", "-c", command != null ? command : "");
-        Bundle out = new Bundle();
-        int exitCode;
-        try {
-            exitCode = Integer.parseInt(result[0]);
-        } catch (NumberFormatException e) {
-            exitCode = -1;
-        }
-        out.putInt("exitCode", exitCode);
-        out.putString("output", result[1] != null ? result[1] : "");
-        return out;
-    }
-
-    @Override
-    public Bundle probeCallAudio(int mode) {
-        return callAudio.probe(mode);
-    }
-
-    @Override
-    public Bundle openCallAudio(int mode, IBinder owner) {
-        return callAudio.open(mode, owner);
-    }
-
-    @Override
-    public void stopCallAudio(IBinder owner) {
-        callAudio.stop(owner, "Stopped.");
-    }
-
-    @Override
-    public boolean flushCallAudio(IBinder owner) {
-        return callAudio.flush(owner);
-    }
-
-    @Override
-    public Bundle callAudioStats(IBinder owner) {
-        return callAudio.stats(owner);
     }
 
     private String readSecureSetting(String key) {
