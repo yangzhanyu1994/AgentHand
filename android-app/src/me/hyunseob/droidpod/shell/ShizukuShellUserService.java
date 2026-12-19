@@ -186,4 +186,34 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public int forceStopApp(String packageName) {
         return delegate.forceStopApp(packageName);
     }
+
+    @Override
+    public android.os.Bundle runCommand(String command) {
+        return delegate.runCommand(command);
+    }
+
+    @Override
+    public android.os.Bundle probeCallAudio(int mode) {
+        return delegate.probeCallAudio(mode);
+    }
+
+    @Override
+    public android.os.Bundle openCallAudio(int mode, android.os.IBinder owner) {
+        return delegate.openCallAudio(mode, owner);
+    }
+
+    @Override
+    public void stopCallAudio(android.os.IBinder owner) {
+        delegate.stopCallAudio(owner);
+    }
+
+    @Override
+    public boolean flushCallAudio(android.os.IBinder owner) {
+        return delegate.flushCallAudio(owner);
+    }
+
+    @Override
+    public android.os.Bundle callAudioStats(android.os.IBinder owner) {
+        return delegate.callAudioStats(owner);
+    }
 }
