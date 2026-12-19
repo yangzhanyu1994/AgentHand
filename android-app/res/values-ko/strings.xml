@@ -158,6 +158,8 @@
 
     <string name="guard_title">민감한 앱 보호</string>
     <string name="guard_desc">금융, 2단계 인증기, 비밀번호 관리자, 지갑 앱을 차단합니다</string>
+    <string name="keep_screen_on_title">제어 중 화면 켜짐 유지</string>
+    <string name="keep_screen_on_detail">각 제어 동작 후 잠금이 해제된 화면을 최대 30초 동안 켜 둡니다. 읽기 동작은 시간을 연장하지 않습니다. 일시정지하면 즉시 해제됩니다.</string>
     <string name="overlay_title">제어 표시기</string>
     <string name="overlay_desc">에이전트가 제어하는 동안 화면 테두리 빛, 상태 라벨, 탭과 스와이프를 따라 이동하는 커서를 표시합니다. 입력은 커서를 위해 최대 0.3초 대기합니다.</string>
     <string name="overlay_controlling">%1$s 제어 중</string>
@@ -467,6 +469,35 @@
     <string name="settings_shell_root_start">Root로 시작</string>
     <string name="settings_shell_adb_copy">ADB 명령 복사</string>
     <string name="toast_adb_command_copied">ADB 도우미 명령을 복사했습니다.</string>
+    <string name="settings_call_title">AI 전화</string>
+    <string name="settings_call_desc">Volcengine 실시간 음성으로 수신/발신 통화 처리(Android 12+ 동반 모드).</string>
+    <string name="settings_call_enabled">AI 전화 사용</string>
+    <string name="settings_call_enabled_desc">전화 권한, Shizuku 셸, Volcengine 자격 증명이 필요합니다.</string>
+    <string name="settings_call_answer_mode">응답 모드</string>
+    <string name="call_mode_all">모두 응답</string>
+    <string name="call_mode_selected">선택한 번호만</string>
+    <string name="call_mode_timeout">벨 타임아웃 후</string>
+    <string name="call_mode_off">끔</string>
+    <string name="settings_call_ring_timeout_label">벨 타임아웃(초)</string>
+    <string name="settings_call_ring_timeout_hint">예: 15</string>
+    <string name="settings_call_selected_label">선택 번호</string>
+    <string name="settings_call_selected_hint">선택 모드용 쉼표 구분</string>
+    <string name="settings_call_greeting_label">인사말</string>
+    <string name="settings_call_greeting_hint">AI가 받을 때 재생</string>
+    <string name="settings_call_persona_label">페르소나 지침</string>
+    <string name="settings_call_persona_hint">음성 도우미 추가 지침</string>
+    <string name="settings_call_api_key_label">Volcengine API 키</string>
+    <string name="settings_call_api_key_hint">비우면 기존 유지</string>
+    <string name="settings_call_app_id_label">Volcengine App ID</string>
+    <string name="settings_call_app_id_hint">API 키가 없을 때 Access Key와 함께 사용</string>
+    <string name="settings_call_access_key_label">Volcengine Access Key</string>
+    <string name="settings_call_access_key_hint">비우면 기존 유지</string>
+    <string name="settings_call_pick_contacts">연락처 선택</string>
+    <string name="settings_call_contacts_needed">번호를 고르려면 연락처 권한이 필요합니다.</string>
+    <string name="settings_call_contacts_empty">전화번호가 있는 연락처가 없습니다.</string>
+    <string name="settings_call_save_failed">통화 자격 증명을 저장하지 못했습니다.</string>
+    <string name="toast_call_saved">통화 설정을 저장했습니다.</string>
+
     <plurals name="activity_steps">
         <item quantity="other">%1$d단계</item>
     </plurals>

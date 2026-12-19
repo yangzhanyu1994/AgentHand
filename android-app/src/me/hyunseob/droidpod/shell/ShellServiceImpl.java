@@ -17,6 +17,7 @@ import android.hardware.display.VirtualDisplay;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.PersistableBundle;
 import android.os.Process;
 import android.os.SystemClock;
@@ -103,6 +104,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private final Object clipLock = new Object();
     private final Object muteLock = new Object();
     private final File muteLedgerFile;
+    private final ShellCallAudio callAudio;
     private final Map<String, String> mutedPackages = new LinkedHashMap<>();
 
     private ClipData savedClip;
@@ -195,6 +197,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
             throw new IllegalStateException("Cannot bind ActivityTaskManager", t);
         }
         this.muteLedgerFile = new File("/data/local/tmp", "droidpod_audio_mute_" + allowedUid);
+        this.callAudio = new ShellCallAudio(this.context);
     }
 
     public void recoverMuted() {
@@ -868,7 +871,46 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     }
 
     @Override
+    public Bundle runCommand(String command) {
+        String[] res = sh("sh", "-c", command != null ? command : "");
+        Bundle out = new Bundle();
+        try {
+            out.putInt("exitCode", Integer.parseInt(res[0]));
+        } catch (NumberFormatException e) {
+            out.putInt("exitCode", -1);
+        }
+        out.putString("output", res[1] != null ? res[1] : "");
+        return out;
+    }
+
+    @Override
+    public Bundle probeCallAudio(int mode) {
+        return callAudio.probe(mode);
+    }
+
+    @Override
+    public Bundle openCallAudio(int mode, IBinder owner) {
+        return callAudio.open(mode, owner);
+    }
+
+    @Override
+    public void stopCallAudio(IBinder owner) {
+        callAudio.stop(owner);
+    }
+
+    @Override
+    public boolean flushCallAudio(IBinder owner) {
+        return callAudio.flush(owner);
+    }
+
+    @Override
+    public Bundle callAudioStats(IBinder owner) {
+        return callAudio.stats(owner);
+    }
+
+    @Override
     public void releaseAll() {
+        callAudio.stopAll();
         restoreClip();
         List<String> toUnmute;
         synchronized (muteLock) {

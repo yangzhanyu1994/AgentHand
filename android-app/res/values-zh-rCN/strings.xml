@@ -470,6 +470,35 @@
     <string name="settings_shell_root_start">用 Root 启动</string>
     <string name="settings_shell_adb_copy">复制 ADB 命令</string>
     <string name="toast_adb_command_copied">已复制 ADB 助手启动命令。</string>
+    <string name="settings_call_title">AI 电话</string>
+    <string name="settings_call_desc">使用火山引擎实时语音助手接听/拨打电话（Android 12+ 伴侣模式）。</string>
+    <string name="settings_call_enabled">启用 AI 电话</string>
+    <string name="settings_call_enabled_desc">需要电话权限、Shizuku 助手与火山凭据。</string>
+    <string name="settings_call_answer_mode">接听模式</string>
+    <string name="call_mode_all">全部接听</string>
+    <string name="call_mode_selected">指定联系人/号码</string>
+    <string name="call_mode_timeout">超时自动接听</string>
+    <string name="call_mode_off">关闭</string>
+    <string name="settings_call_ring_timeout_label">响铃超时（秒）</string>
+    <string name="settings_call_ring_timeout_hint">例如 15</string>
+    <string name="settings_call_selected_label">指定号码</string>
+    <string name="settings_call_selected_hint">逗号分隔，用于指定接听模式</string>
+    <string name="settings_call_greeting_label">开场白</string>
+    <string name="settings_call_greeting_hint">AI 接听时播放</string>
+    <string name="settings_call_persona_label">人设说明</string>
+    <string name="settings_call_persona_hint">给语音助手的额外说明</string>
+    <string name="settings_call_api_key_label">火山 API Key</string>
+    <string name="settings_call_api_key_hint">留空表示不更改</string>
+    <string name="settings_call_app_id_label">火山 App ID</string>
+    <string name="settings_call_app_id_hint">无 API Key 时与 Access Key 一起使用</string>
+    <string name="settings_call_access_key_label">火山 Access Key</string>
+    <string name="settings_call_access_key_hint">留空表示不更改</string>
+    <string name="settings_call_pick_contacts">选择联系人</string>
+    <string name="settings_call_contacts_needed">请允许读取通讯录后再选择号码。</string>
+    <string name="settings_call_contacts_empty">没有带电话号码的联系人。</string>
+    <string name="settings_call_save_failed">无法保存电话凭据。</string>
+    <string name="toast_call_saved">电话设置已保存。</string>
+
     <plurals name="activity_steps">
         <item quantity="other">%1$d 步</item>
     </plurals>

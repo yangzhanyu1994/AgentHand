@@ -47,6 +47,16 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/display/PipPhysics.java" \
   "$PKG/display/ChangeWait.java" \
   "$PKG/shell/ShellPolicy.java" \
+  "$PKG/calls/AnswerMode.java" \
+  "$PKG/calls/CallPolicy.java" \
+  "$PKG/calls/ContactLookup.java" \
+  "$PKG/calls/TelecomMuteLease.java" \
+  "$PKG/calls/TelecomMuteState.java" \
+  "$PKG/calls/DialScheduleTime.java" \
+  "$PKG/calls/VolcRealtimeCredentials.java" \
+  "$PKG/calls/CallCredentialCipher.java" \
+  "$PKG/calls/VolcRealtimeProtocol.java" \
+  "$PKG/calls/CallTelecomCommandOutcome.java" \
   $(find "$DIR/test" -name "*.java")
 java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.Tests
 

@@ -667,3 +667,68 @@ func TestClipTextKeepsCharactersWhole(t *testing.T) {
 		t.Errorf("ASCII is cut at the limit, got %d bytes", len(got))
 	}
 }
+
+func TestWebhookCallSummaryRetriesTransientFailure(t *testing.T) {
+	rig := newHookRig(t)
+	rig.app.webhooks.retryBaseForTest = 20 * time.Millisecond
+	var n int
+	rig.respond = func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if n < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	status, out := rig.post(t, map[string]any{
+		"url": "http://hooks.example/call", "event": "call_summary", "retry": true,
+		"call": map[string]any{"id": "c1", "direction": "incoming"},
+	})
+	if status != http.StatusAccepted || out["ok"] != true {
+		t.Fatalf("queue call_summary: status %d body %v", status, out)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		calls, _, _ := rig.counts()
+		if calls >= 3 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	calls, _, _ := rig.counts()
+	if calls < 3 {
+		t.Fatalf("call_summary retries = %d, want at least 3 attempts", calls)
+	}
+	if !rig.app.webhooks.snapshot().Last.OK {
+		t.Fatalf("last delivery not ok: %+v", rig.app.webhooks.snapshot().Last)
+	}
+}
+
+func TestWebhookCallSummaryPaused(t *testing.T) {
+	rig := newHookRig(t)
+	rig.app.setPaused(true)
+	status, out := rig.post(t, map[string]any{
+		"url": "http://hooks.example/call", "event": "call_summary",
+		"call": map[string]any{"id": "c1"},
+	})
+	if status != http.StatusConflict || out["error"] != "paused" {
+		t.Fatalf("call_summary while paused: status %d body %v", status, out)
+	}
+}
+
+func TestWebhookCallSummaryBody(t *testing.T) {
+	body, err := webhookBody(webhookRequest{
+		Event: eventCallSummary,
+		Call:  json.RawMessage(`{"id":"c1","direction":"incoming"}`),
+	}, time.Unix(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "call_summary") || !strings.Contains(string(body), "c1") {
+		t.Fatalf("unexpected body %s", body)
+	}
+	_, err = webhookBody(webhookRequest{Event: eventCallSummary}, time.Now())
+	if err == nil {
+		t.Fatal("empty call should fail")
+	}
+}

@@ -310,6 +310,7 @@ public class BridgeService extends Service {
         // Periodically sync Tailscale health & battery/data restrictions in the
         // background so alerts surface even when the user hasn't opened the app.
         ShellManager.get().setServiceListener(() -> {
+            me.hyunseob.droidpod.calls.CallManager.get(this).onShellReady();
             if (running && !monitorScheduler.isShutdown()) {
                 try {
                     monitorScheduler.schedule(this::checkShellHealth, 3, TimeUnit.SECONDS);

@@ -1,0 +1,607 @@
+package me.hyunseob.droidpod.calls;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.telecom.Call;
+import android.telecom.TelecomManager;
+import android.telecom.VideoProfile;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import me.hyunseob.droidpod.Webhooks;
+import me.hyunseob.droidpod.shell.ShellBridge;
+import me.hyunseob.droidpod.shell.ShellCallAudio;
+import me.hyunseob.droidpod.shell.ShellManager;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Owns one AI call attempt at a time; default dialer keeps carrier call UI. */
+public final class CallManager {
+    private static final String TAG = "DroidPodCall";
+    private static volatile CallManager instance;
+
+    public static CallManager get(Context ctx) {
+        if (instance == null) {
+            synchronized (CallManager.class) {
+                if (instance == null) instance = new CallManager(ctx.getApplicationContext());
+            }
+        }
+        return instance;
+    }
+
+    public static boolean canReleaseTelecomMute(boolean attached, int state, java.util.List<Integer> otherStates) {
+        if (!attached || (state != Call.STATE_ACTIVE && state != Call.STATE_HOLDING)) return false;
+        for (int s : otherStates) {
+            if (s != Call.STATE_RINGING && s != Call.STATE_DISCONNECTED) return false;
+        }
+        return true;
+    }
+
+    private final Context app;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "droidpod-call-io");
+        t.setDaemon(true);
+        return t;
+    });
+    private final CallSettings settings;
+    private final CallCredentialStore credentials;
+    private final CallHistory history;
+    private final ScheduledDialStore tasks;
+    private final CallTelecomAccess access;
+    private final Map<Call, Tracked> tracked = new LinkedHashMap<>();
+    private AiSession aiSession;
+    private String detail;
+    private Tracked pendingOutgoing;
+
+    private CallManager(Context app) {
+        this.app = app;
+        this.settings = new CallSettings(app);
+        this.credentials = new CallCredentialStore(app);
+        this.history = new CallHistory(app);
+        this.tasks = new ScheduledDialStore(app);
+        this.access = new CallTelecomAccess(app);
+    }
+
+    public void onShellReady() {
+        io.execute(() -> {
+            ShellBridge bridge = ShellManager.get().bridge();
+            if (bridge == null) return;
+            if (settings.enabled() && access.supported()) {
+                String err = access.prepare(bridge);
+                if (err != null) detail = err;
+                probeAudio(bridge);
+            }
+        });
+    }
+
+    private void probeAudio(ShellBridge bridge) {
+        try {
+            Bundle probe = bridge.probeCallAudio(settings.audioModeWire());
+            boolean ready = probe.getBoolean("ready", false);
+            settings.setAudioVerified(ready);
+            if (!ready) detail = probe.getString("reason", "");
+        } catch (Exception e) {
+            settings.setAudioVerified(false);
+        }
+    }
+
+    public void onCallAdded(PhoneInCallService svc, Call call) {
+        Tracked t = pendingOutgoing != null ? pendingOutgoing : new Tracked(call);
+        pendingOutgoing = null;
+        t.attach(call);
+        t.name = PhoneContacts.displayName(app, t.number);
+        tracked.put(call, t);
+        maybeScheduleAutoAnswer(svc, t);
+    }
+
+    public void onCallChanged(PhoneInCallService svc, Call call) {
+        Tracked t = tracked.get(call);
+        if (t == null) return;
+        int state = call.getState();
+        if (state == Call.STATE_RINGING) {
+            maybeScheduleAutoAnswer(svc, t);
+        } else if (state == Call.STATE_ACTIVE && aiSession == null
+                && (t.answeredByAi || t.outgoing)) {
+            startAi(svc, t, t.answeredByAi);
+        } else if (state == Call.STATE_DISCONNECTED) {
+            finishTracked(t, "disconnected");
+        }
+    }
+
+    public void onCallRemoved(PhoneInCallService svc, Call call) {
+        Tracked t = tracked.remove(call);
+        if (t != null) finishTracked(t, "removed");
+    }
+
+    public void onTelecomMuteChanged(PhoneInCallService svc, boolean muted) {
+        if (aiSession != null && aiSession.muteLease != null && aiSession.muteLease.observeTelecomMute(muted)) {
+            stopAi("user_takeover");
+        }
+    }
+
+    private void maybeScheduleAutoAnswer(PhoneInCallService svc, Tracked t) {
+        if (!settings.enabled() || !credentials.configured() || !settings.audioVerified()) return;
+        Call call = t.call;
+        if (call == null || call.getState() != Call.STATE_RINGING) return;
+        if (call.getState() != Call.STATE_RINGING) return;
+        String number = number(call);
+        ContactLookup contacts = PhoneContacts.lookup(app);
+        long ringMs = SystemClock.elapsedRealtime() - t.ringingSince;
+        CallPolicy.IncomingAiPlan plan = CallPolicy.incomingAiPlan(
+                settings.answerMode(), number, credentials.configured(), settings.audioVerified(),
+                settings.allowHiddenNumbers(), settings.selectedNumbers(), settings.ringTimeoutSeconds(),
+                ringMs, contacts);
+        t.aiPlanned = plan != CallPolicy.IncomingAiPlan.NEVER;
+        if (plan == CallPolicy.IncomingAiPlan.IMMEDIATE
+                && CallPolicy.shouldAnswerNow(plan, ringMs, settings.ringTimeoutSeconds())) {
+            attemptAnswer(svc, t);
+        } else if (plan == CallPolicy.IncomingAiPlan.AFTER_RING_TIMEOUT) {
+            long delay = CallPolicy.ringTimeoutMs(settings.ringTimeoutSeconds()) - ringMs;
+            if (delay < 0) delay = 0;
+            main.removeCallbacks(t.timeoutRunnable);
+            t.timeoutRunnable = () -> {
+                if (call.getState() == Call.STATE_RINGING) attemptAnswer(svc, t);
+            };
+            main.postDelayed(t.timeoutRunnable, delay);
+        }
+    }
+
+    private void attemptAnswer(PhoneInCallService svc, Tracked t) {
+        io.execute(() -> {
+            if (!preconnectVolc(t, true)) {
+                detail = "volc_unavailable";
+                return;
+            }
+            main.post(() -> {
+                try {
+                    t.call.answer(VideoProfile.STATE_AUDIO_ONLY);
+                    t.answeredByAi = true;
+                    startAi(svc, t, true);
+                } catch (Throwable e) {
+                    stopAi("answer_failed");
+                }
+            });
+        });
+    }
+
+    private boolean preconnectVolc(Tracked t, boolean incoming) {
+        try {
+            VolcRealtimeCredentials cred = credentials.load();
+            if (!cred.valid()) return false;
+            String prompt = CallPolicy.systemPrompt(settings.persona(), !incoming, t.goal);
+            VolcRealtimeSession session = new VolcRealtimeSession(prompt, settings.speaker(),
+                    new VolcRealtimeSession.EventListener() {
+                        @Override public void onUserSpeaking() { }
+                        @Override public void onUserTranscript(String text, boolean isFinal) {
+                            t.appendTranscript("user", text);
+                        }
+                        @Override public void onAssistantAudio(byte[] pcm) {
+                            if (aiSession != null && aiSession.bridge_pcm != null) {
+                                aiSession.bridge_pcm.writeAssistantPcm(pcm);
+                            }
+                        }
+                        @Override public void onAssistantText(String delta) {
+                            t.appendTranscript("assistant", delta);
+                        }
+                        @Override public void onError(VolcRealtimeSession.RealtimeError error) {
+                            stopAi("volc_error");
+                        }
+                        @Override public void onClosed() { }
+                    });
+            session.connect(cred, 12_000);
+            t.pendingSession = session;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void startAi(PhoneInCallService svc, Tracked t, boolean freshAnswer) {
+        if (aiSession != null) return;
+        io.execute(() -> {
+            ShellBridge bridge = ShellManager.get().bridge();
+            if (bridge == null) {
+                failAiStart(svc, t, "no_shell");
+                return;
+            }
+            try {
+                boolean hardwareMuted = false;
+                try {
+                    android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+                    hardwareMuted = am != null && am.isMicrophoneMute();
+                } catch (Throwable ignored) { }
+                TelecomMuteLease lease = TelecomMuteLease.fromBaseline(svc.telecomMuted(), hardwareMuted);
+                if (lease == null) {
+                    failAiStart(svc, t, "mute_baseline");
+                    return;
+                }
+                if (lease.needsMuteRequest()) {
+                    if (!svc.requestMute(t.call, true)) {
+                        failAiStart(svc, t, "mute_failed");
+                        return;
+                    }
+                    lease.markMuteRequested();
+                    long muteDeadline = SystemClock.elapsedRealtime() + 1500L;
+                    while (SystemClock.elapsedRealtime() < muteDeadline
+                            && (svc.telecomMuted() == null || !svc.telecomMuted())) {
+                        SystemClock.sleep(40);
+                    }
+                }
+                AudioOwner owner = new AudioOwner();
+                Bundle open = bridge.openCallAudio(settings.audioModeWire(), owner);
+                if (!open.getBoolean("ready", false)) {
+                    failAiStart(svc, t, "audio_open_failed");
+                    return;
+                }
+                ParcelFileDescriptor down = open.getParcelable("downlink");
+                ParcelFileDescriptor up = open.getParcelable("uplink");
+                if (down == null || up == null) {
+                    failAiStart(svc, t, "audio_pipe_missing");
+                    return;
+                }
+                VolcRealtimeSession session = t.pendingSession;
+                if (session == null && !preconnectVolc(t, t.outgoing)) {
+                    failAiStart(svc, t, "volc_missing");
+                    return;
+                }
+                session = t.pendingSession;
+                String greet = t.outgoing ? settings.outgoingGreeting() : settings.greeting();
+                if (t.customOpening != null && !t.customOpening.isEmpty()) greet = t.customOpening;
+                CallPcmBridge pcm = new CallPcmBridge(
+                        new FileInputStream(down.getFileDescriptor()),
+                        new FileOutputStream(up.getFileDescriptor()),
+                        session, greet, new CallPcmBridge.Listener() {
+                    @Override public void onTranscript(String role, String text, boolean isFinal) {
+                        t.appendTranscript(role, text);
+                    }
+                    @Override public void onFailure(String message) {
+                        stopAi(message);
+                    }
+                });
+                pcm.start();
+                aiSession = new AiSession(t, owner, bridge, session, pcm, lease, svc, down, up);
+            } catch (Exception e) {
+                failAiStart(svc, t, "ai_start_failed");
+            }
+        });
+    }
+
+    private void failAiStart(PhoneInCallService svc, Tracked t, String reason) {
+        if (aiSession != null) {
+            stopAi(reason);
+            return;
+        }
+        detail = reason;
+        t.endReason = reason;
+        if (svc != null && t.call != null) {
+            svc.requestMute(t.call, false);
+        }
+        try {
+            if (t.pendingSession != null) t.pendingSession.close();
+        } catch (Exception ignored) { }
+        t.pendingSession = null;
+    }
+
+    private void stopAi(String reason) {
+        AiSession s = aiSession;
+        aiSession = null;
+        if (s == null) return;
+        io.execute(() -> {
+            try {
+                if (s.bridge != null) s.bridge.stopCallAudio(s.owner);
+            } catch (Exception ignored) { }
+            try {
+                s.session.close();
+            } catch (Exception ignored) { }
+            if (s.bridge_pcm != null) s.bridge_pcm.requestStop();
+            if (s.muteLease != null && s.svc != null) {
+                TelecomMuteLease.Release rel = s.muteLease.beginRelease(s.svc.tracks(s.tracked.call));
+                if (rel == TelecomMuteLease.Release.REQUEST_UNMUTE) {
+                    s.svc.requestMute(s.tracked.call, false);
+                }
+            }
+            s.tracked.takeover = "user_takeover".equals(reason);
+            s.tracked.endReason = reason;
+        });
+    }
+
+    private void finishTracked(Tracked t, String reason) {
+        main.removeCallbacks(t.timeoutRunnable);
+        if (aiSession != null && aiSession.tracked == t) stopAi(reason);
+        if (t.startedAt > 0) {
+            long end = System.currentTimeMillis();
+            try {
+                CallHistory.Entry e = new CallHistory.Entry(buildHistoryJson(t, end, reason));
+                history.append(e);
+                Webhooks.dispatchCallSummaryWebhook(app, e.toJson());
+            } catch (Exception ignored) { }
+        }
+        try {
+            if (t.pendingSession != null) t.pendingSession.close();
+        } catch (Exception ignored) { }
+    }
+
+    private JSONObject buildHistoryJson(Tracked t, long end, String reason) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("id", t.id);
+        o.put("number", t.number);
+        o.put("name", t.name);
+        o.put("direction", t.outgoing ? "outgoing" : "incoming");
+        o.put("mode", settings.answerMode().wire());
+        o.put("started_at", t.startedAt);
+        o.put("ended_at", end);
+        o.put("duration_sec", t.startedAt > 0 ? (int) ((end - t.startedAt) / 1000L) : 0);
+        o.put("status", reason);
+        o.put("takeover", t.takeover);
+        o.put("goal", t.goal);
+        o.put("transcript", t.transcriptJson());
+        return o;
+    }
+
+    // --- RPC for RpcDispatcher ---
+
+    public JSONObject rpcStatus() throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("companion_supported", access.supported());
+        o.put("companion_ready", access.ready());
+        o.put("enabled", settings.enabled());
+        o.put("answer_mode", settings.answerMode().wire());
+        o.put("ring_timeout_sec", settings.ringTimeoutSeconds());
+        o.put("credentials_configured", credentials.configured());
+        o.put("audio_verified", settings.audioVerified());
+        ShellBridge bridge = ShellManager.get().bridge();
+        if (bridge != null) {
+            try {
+                Bundle probe = bridge.probeCallAudio(settings.audioModeWire());
+                o.put("audio_probe", bundleToJson(probe));
+            } catch (Exception ignored) { }
+        }
+        o.put("scheduled_tasks", tasks.toJson());
+        o.put("history", history.toJsonArray(10));
+        Tracked active = activeTracked();
+        if (active != null) {
+            o.put("call_id", active.id);
+            o.put("phase", active.call == null ? "dialing" : phaseName(active.call.getState()));
+            o.put("ai_active", aiSession != null);
+            o.put("caller", active.number);
+            o.put("caller_name", active.name);
+            o.put("transcript", active.transcriptJson());
+        }
+        if (detail != null) o.put("detail", detail);
+        return o;
+    }
+
+    public JSONObject rpcDial(JSONObject p) throws Exception {
+        String number = CallPolicy.outgoingNumber(p.optString("number", ""));
+        if (number == null) {
+            String contact = p.optString("contact_name", "").trim();
+            number = resolveContactNumber(contact);
+        }
+        if (number == null) return error("invalid_number", "Invalid dial target");
+        String goal = p.optString("goal", p.optString("task", ""));
+        String opening = p.optString("opening", "");
+        long at = p.optLong("at_ms", 0L);
+        if (at <= 0) {
+            String when = p.optString("schedule_at", "");
+            if (!when.isEmpty()) {
+                at = DialScheduleTime.resolveEpochMs(when, java.time.ZoneId.systemDefault());
+            }
+        }
+        if (at > System.currentTimeMillis() + 1000L) {
+            String id = UUID.randomUUID().toString();
+            tasks.add(new ScheduledDialStore.Task(id, number, "", goal, opening, at, "pending"));
+            DialAlarm.schedule(app, id, at);
+            JSONObject ok = new JSONObject();
+            ok.put("ok", true);
+            ok.put("scheduled", true);
+            ok.put("task_id", id);
+            ok.put("at_ms", at);
+            return ok;
+        }
+        return dialNow(number, goal, opening);
+    }
+
+    public JSONObject rpcAnswer(JSONObject p) throws Exception {
+        String id = p.optString("call_id", "");
+        Tracked t = findById(id);
+        if (t == null) return error("unknown_call", "Unknown call_id");
+        if (t.call == null || t.call.getState() != Call.STATE_RINGING) return error("not_ringing", "Call is not ringing");
+        PhoneInCallService svc = PhoneInCallServiceHolder.get();
+        if (svc == null) return error("no_incall", "InCallService not bound");
+        attemptAnswer(svc, t);
+        JSONObject ok = new JSONObject();
+        ok.put("ok", true);
+        return ok;
+    }
+
+    public JSONObject rpcHangup(JSONObject p) throws Exception {
+        String id = p.optString("call_id", "");
+        Tracked t = findById(id);
+        if (t == null) return error("unknown_call", "Unknown call_id");
+        if (t.call == null) return error("unknown_call", "Call is not active");
+        t.call.disconnect();
+        JSONObject ok = new JSONObject();
+        ok.put("ok", true);
+        return ok;
+    }
+
+    private JSONObject dialNow(String number, String goal, String opening) throws Exception {
+        if (app.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            return error("permission", "CALL_PHONE not granted");
+        }
+        TelecomManager telecom = (TelecomManager) app.getSystemService(Context.TELECOM_SERVICE);
+        if (telecom == null) return error("telecom", "Telecom unavailable");
+        Tracked t = new Tracked(null);
+        t.outgoing = true;
+        t.number = number;
+        t.name = PhoneContacts.displayName(app, number);
+        t.goal = goal;
+        t.customOpening = opening;
+        t.startedAt = System.currentTimeMillis();
+        t.aiPlanned = true;
+        pendingOutgoing = t;
+        Uri uri = Uri.fromParts("tel", number, null);
+        telecom.placeCall(uri, new Bundle());
+        JSONObject ok = new JSONObject();
+        ok.put("ok", true);
+        ok.put("call_id", t.id);
+        return ok;
+    }
+
+    private Tracked findById(String id) {
+        for (Tracked t : tracked.values()) {
+            if (t.id.equals(id)) return t;
+        }
+        if (aiSession != null && aiSession.tracked.id.equals(id)) return aiSession.tracked;
+        if (pendingOutgoing != null && pendingOutgoing.id.equals(id)) return pendingOutgoing;
+        return null;
+    }
+
+    private Tracked activeTracked() {
+        if (aiSession != null) return aiSession.tracked;
+        if (pendingOutgoing != null) return pendingOutgoing;
+        for (Tracked t : tracked.values()) {
+            if (t.call != null && t.call.getState() != Call.STATE_DISCONNECTED) return t;
+        }
+        return null;
+    }
+
+    private static JSONObject error(String code, String msg) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("ok", false);
+        o.put("error_code", code);
+        o.put("message", msg);
+        return o;
+    }
+
+    private static JSONObject bundleToJson(Bundle b) throws Exception {
+        JSONObject o = new JSONObject();
+        for (String k : b.keySet()) {
+            Object v = b.get(k);
+            if (v instanceof Bundle) o.put(k, bundleToJson((Bundle) v));
+            else o.put(k, v);
+        }
+        return o;
+    }
+
+    private static String phaseName(int state) {
+        switch (state) {
+            case Call.STATE_RINGING: return "ringing";
+            case Call.STATE_ACTIVE: return "active";
+            case Call.STATE_DIALING: return "dialing";
+            case Call.STATE_DISCONNECTED: return "disconnected";
+            default: return "unknown";
+        }
+    }
+
+    private String number(Call call) {
+        if (call.getDetails() == null || call.getDetails().getHandle() == null) return null;
+        String s = call.getDetails().getHandle().getSchemeSpecificPart();
+        return CallPolicy.incomingNumber(s);
+    }
+
+    private String resolveContactNumber(String name) {
+        return PhoneContacts.numberForName(app, name);
+    }
+
+    static final class Tracked {
+        final String id = UUID.randomUUID().toString();
+        Call call;
+        final long ringingSince = SystemClock.elapsedRealtime();
+        Runnable timeoutRunnable = () -> { };
+        boolean aiPlanned;
+        boolean answeredByAi;
+        boolean outgoing;
+        boolean takeover;
+        String number;
+        String name;
+        String goal;
+        String customOpening;
+        String endReason;
+        long startedAt;
+        VolcRealtimeSession pendingSession;
+        private final JSONArray transcript = new JSONArray();
+
+        Tracked(Call call) {
+            this.call = call;
+            if (call != null && call.getDetails() != null && call.getDetails().getHandle() != null) {
+                number = call.getDetails().getHandle().getSchemeSpecificPart();
+                name = "";
+            }
+            startedAt = System.currentTimeMillis();
+        }
+
+        void attach(Call next) {
+            this.call = next;
+            if (next != null && next.getDetails() != null && next.getDetails().getHandle() != null) {
+                number = next.getDetails().getHandle().getSchemeSpecificPart();
+            }
+        }
+
+        void appendTranscript(String role, String text) {
+            if (text == null || text.isEmpty()) return;
+            try {
+                JSONObject line = new JSONObject();
+                line.put("role", role);
+                line.put("text", text);
+                line.put("at", System.currentTimeMillis());
+                transcript.put(line);
+            } catch (Exception ignored) { }
+        }
+
+        JSONArray transcriptJson() {
+            return transcript;
+        }
+    }
+
+    private static final class AiSession {
+        final Tracked tracked;
+        final IBinder owner;
+        final ShellBridge bridge;
+        final VolcRealtimeSession session;
+        final CallPcmBridge bridge_pcm;
+        final TelecomMuteLease muteLease;
+        final PhoneInCallService svc;
+        final ParcelFileDescriptor down;
+        final ParcelFileDescriptor up;
+
+        AiSession(Tracked tracked, IBinder owner, ShellBridge bridge, VolcRealtimeSession session,
+                  CallPcmBridge pcm, TelecomMuteLease lease, PhoneInCallService svc,
+                  ParcelFileDescriptor down, ParcelFileDescriptor up) {
+            this.tracked = tracked;
+            this.owner = owner;
+            this.bridge = bridge;
+            this.session = session;
+            this.bridge_pcm = pcm;
+            this.muteLease = lease;
+            this.svc = svc;
+            this.down = down;
+            this.up = up;
+        }
+    }
+
+    private static final class AudioOwner extends Binder { }
+
+    /** Holds weak reference to bound InCallService for RPC answer. */
+    public static final class PhoneInCallServiceHolder {
+        private static volatile PhoneInCallService svc;
+        static void set(PhoneInCallService s) { svc = s; }
+        static PhoneInCallService get() { return svc; }
+    }
+}

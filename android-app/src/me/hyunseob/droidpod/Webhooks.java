@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /** The one way a notification leaves the phone for the user's webhook, and the test delivery. */
-final class Webhooks {
+public final class Webhooks {
     private static final String TAG = "DroidPod";
 
     private static final int WEBHOOK_MAX_TEXT = 4000;
@@ -142,6 +142,29 @@ final class Webhooks {
 
     private static String clip(String s, int max) {
         return s.length() > max ? s.substring(0, max) + "…" : s;
+    }
+
+    /** Pushes call_summary when a call ends; uses tsfunnel retry queue. */
+    public static void dispatchCallSummaryWebhook(Context ctx, org.json.JSONObject summary) {
+        Context app = ctx.getApplicationContext();
+        String url = Prefs.webhookUrl(app);
+        if (url.isEmpty() || summary == null) return;
+        if (Prefs.isPaused(app)) return;
+        String secret = Prefs.webhookSecret(app);
+        webhookPool.execute(() -> {
+            try {
+                if (Prefs.isPaused(app)) return;
+                JSONObject req = new JSONObject();
+                req.put("url", url);
+                req.put("secret", secret);
+                req.put("event", "call_summary");
+                req.put("call", summary);
+                req.put("retry", true);
+                ControlClient.controlCall("POST", "/control/webhook", req, 8000);
+            } catch (Exception e) {
+                Log.w(TAG, "call_summary handoff failed: " + e.getClass().getSimpleName());
+            }
+        });
     }
 
     private static String appLabel(Context ctx, String pkg) {
