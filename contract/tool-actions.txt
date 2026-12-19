@@ -35,3 +35,4 @@ call_summaries | call_summaries | no | none
 call_dial | call_dial | yes | none
 call_answer | call_answer | yes | none
 call_hangup | call_hangup | yes | none
+call_tasks | call_tasks | yes | none

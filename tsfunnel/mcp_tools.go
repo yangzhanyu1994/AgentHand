@@ -45,6 +45,7 @@ var toolActions = map[string]toolSpec{
 	"call_dial":                {"call_dial", true, screenNone, false},
 	"call_answer":              {"call_answer", true, screenNone, false},
 	"call_hangup":              {"call_hangup", true, screenNone, false},
+	"call_tasks":               {"call_tasks", true, screenNone, false},
 }
 
 // readOnlyTools is the tool list for a token without the control scope.
@@ -384,7 +385,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "call_status",
-		"description": "Cellular call companion status: answer mode, audio probe, active call_id, scheduled dial tasks, and recent call history with transcripts.",
+		"description": "Cellular call companion status: answer mode, default_sim_slot, available sim_cards, audio probe, active call_id, incoming_tasks, scheduled_tasks, and recent call history with transcripts.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -421,6 +422,45 @@ var mcpTools = []map[string]any{
 			"opening":      prop("string", "Custom opening line (overrides default greeting)."),
 			"schedule_at":  prop("string", "Optional local schedule phrase or ISO-style datetime for later dialing."),
 			"at_ms":        prop("integer", "Optional epoch milliseconds for scheduled dial."),
+			"sim_slot": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"maximum":     2,
+				"description": "Optional SIM slot for dialing: 0 = use device default SIM setting (default), 1 = SIM 1, 2 = SIM 2.",
+			},
+		}),
+	},
+	{
+		"name":        "call_tasks",
+		"description": "Manage AI incoming-call handling tasks and scheduled outbound dial tasks (synced live with the phone's Call Tasks UI). Use action='create_incoming' when the user expects an incoming call (e.g. courier pickup, delivery, callback) and wants AI to handle it with specific instructions; use action='create_dial' (or call_dial with schedule_at) to schedule a future outbound call; use list / update_incoming / toggle_incoming / delete_incoming / update_dial / toggle_dial / cancel_dial / delete_dial to inspect, pause, edit, or cancel tasks.",
+		"inputSchema": schema([]string{"action"}, map[string]any{
+			"action": map[string]any{
+				"type":        "string",
+				"enum":        []string{"list", "create_incoming", "update_incoming", "toggle_incoming", "delete_incoming", "create_dial", "update_dial", "toggle_dial", "cancel_dial", "delete_dial"},
+				"description": "Task operation to perform.",
+			},
+			"task_id":      prop("string", "Existing task ID (required for update_*, toggle_*, cancel_dial, delete_*)."),
+			"title":        prop("string", "Short task label for incoming tasks (e.g. 'Courier pickup')."),
+			"number":       prop("string", "Target phone number (optional for incoming tasks; leave empty to match any incoming caller)."),
+			"contact_name": prop("string", "Alternative to number: resolve a saved contact display name."),
+			"instruction":  prop("string", "Specific instruction AI should follow when answering an incoming task (e.g. where the package is left)."),
+			"goal":         prop("string", "Goal for an outbound scheduled call (or alias of instruction for incoming tasks)."),
+			"opening":      prop("string", "Optional custom opening greeting."),
+			"trigger_mode": map[string]any{
+				"type":        "string",
+				"enum":        []string{"IMMEDIATE", "TIMEOUT"},
+				"description": "For incoming tasks: IMMEDIATE answers right away (default); TIMEOUT follows ring timeout.",
+			},
+			"one_shot":    prop("boolean", "For incoming tasks: default true (auto-complete after answering one matching call). Set false for recurring rule."),
+			"enabled":     prop("boolean", "Enable or pause the task (defaults to true on creation; toggles current state if omitted on toggle_*)."),
+			"schedule_at": prop("string", "For create_dial / update_dial: local schedule phrase or ISO datetime (e.g. '2026-12-20 15:00')."),
+			"at_ms":       prop("integer", "For create_dial / update_dial: epoch milliseconds for scheduled dial."),
+			"sim_slot": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"maximum":     2,
+				"description": "For create_dial / update_dial: 0 = device default SIM (default), 1 = SIM 1, 2 = SIM 2.",
+			},
 		}),
 	},
 	{

@@ -17,7 +17,8 @@ public final class DialAlarmReceiver extends BroadcastReceiver {
                     org.json.JSONObject res = CallManager.get(context).rpcDial(new org.json.JSONObject()
                             .put("number", t.number)
                             .put("goal", t.goal)
-                            .put("opening", t.opening));
+                            .put("opening", t.opening)
+                            .put("sim_slot", t.simSlot));
                     store.updateStatus(id, res != null && res.optBoolean("ok", false) ? "fired" : "failed");
                 } catch (Exception e) {
                     store.updateStatus(id, "failed");

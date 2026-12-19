@@ -80,6 +80,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"call_dial":                {"number": "10086"},
 		"call_answer":              {"call_id": "c1"},
 		"call_hangup":              {"call_id": "c1"},
+		"call_tasks":               {"action": "create_incoming", "title": "courier", "instruction": "leave at door"},
 	}
 	for name, spec := range toolActions {
 		if !spec.mutating {

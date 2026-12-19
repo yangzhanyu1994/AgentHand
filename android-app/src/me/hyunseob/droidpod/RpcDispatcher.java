@@ -45,7 +45,7 @@ final class RpcDispatcher {
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
             "click", "type", "scroll", "global_action", "open_app", "close_app", "open_url", "reply_notification", "read_list",
-            "call_dial", "call_answer", "call_hangup"));
+            "call_dial", "call_answer", "call_hangup", "call_tasks"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "scroll", "global_action", "open_app", "open_url",
             "read_list"));
@@ -661,6 +661,9 @@ final class RpcDispatcher {
         }
         if ("call_hangup".equals(action)) {
             return me.hyunseob.droidpod.calls.CallManager.get(ctx).rpcHangup(p);
+        }
+        if ("call_tasks".equals(action)) {
+            return me.hyunseob.droidpod.calls.CallManager.get(ctx).rpcTasks(p);
         }
 
         if ("open_app".equals(action)) {

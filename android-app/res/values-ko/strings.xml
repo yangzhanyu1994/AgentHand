@@ -699,4 +699,10 @@
     <string name="about_author_title">제작자 정보</string>
     <string name="about_author_desc">%1$s (%2$s) · X에서 소식과 피드백을 확인하세요</string>
     <string name="about_author_open_x">X 열기</string>
+    <string name="settings_call_default_sim_label">기본 발신 SIM</string>
+    <string name="call_sim_default_system">시스템 기본값</string>
+    <string name="call_sim_follow_default">기본 발신 SIM 사용</string>
+    <string name="call_sim_slot_1">SIM 1</string>
+    <string name="call_sim_slot_2">SIM 2</string>
+    <string name="call_task_dial_sim_label">발신 SIM 카드</string>
 </resources>

@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  单 APK · 无需电脑常驻 · 后台虚拟屏不打扰主屏 · AI 实时语音代接/外呼 · 25 个 MCP 工具
+  单 APK · 无需电脑常驻 · 后台虚拟屏不打扰主屏 · AI 实时语音代接/外呼 · 26 个 MCP 工具
 </p>
 
 <p align="center">
   <a href="https://github.com/yangzhanyu1994/AgentHand/releases/latest"><img src="https://img.shields.io/github/v/release/yangzhanyu1994/AgentHand?sort=semver" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-9%2B%20(%E8%99%9A%E6%8B%9F%E5%B1%8F%2011%2B)-3DDC84" alt="Android 9+">
-  <img src="https://img.shields.io/badge/MCP-25%20Tools%20%C2%B7%20OAuth%202.0-8A2BE2" alt="MCP Streamable HTTP + OAuth 2.0">
+  <img src="https://img.shields.io/badge/MCP-26%20Tools%20%C2%B7%20OAuth%202.0-8A2BE2" alt="MCP Streamable HTTP + OAuth 2.0">
   <a href="https://x.com/Yangzhanyucfoz"><img src="https://img.shields.io/badge/X-@Yangzhanyucfoz-000000?logo=x&logoColor=white" alt="Follow @Yangzhanyucfoz on X"></a>
 </p>
 
@@ -52,7 +52,7 @@
 ### 3. AI 实时语音电话助手
 - **端到端实时语音代接与外呼**：结合系统 `InCallService`、双向通话音频桥接与火山端到端实时语音模型，支持**全部来电 / 指定联系人 / 响铃超时**三种自动代接模式以及即时/预约外呼。
 - **分场景来电回复规则**：内置并支持自定义 **普通来电（默认回复）、外卖来电、快递来电、营销/推销电话** 4 类应答策略与独立开关，通话开始后由模型按来电内容实时识别执行。
-- **来电接听任务 & 预约外呼任务管理**：支持在 App 内手动创建、停用/恢复、修改、取消专项来电接听任务与预约外呼任务（联动挂接/取消系统 `AlarmManager` 闹钟），并与云端 Agent 通过 MCP 下发的预约外呼共用同一任务表。
+- **来电接听任务 & 预约外呼任务管理（双卡可选）**：支持在 App 内或由云端 Agent 通过 `call_tasks` 远程新建、停用/恢复、修改、取消专项来电接听任务与预约外呼任务；支持配置全局默认外呼 SIM 卡（卡 1 / 卡 2 / 跟随系统）及单次外呼按 `sim_slot` 指定拨号卡。
 - **逐字稿落盘与 `call_summaries` 长轮询回传**：每通 AI 通话自动落盘双人逐字稿（Transcript）；提供轻量 `call_summaries` 工具支持 `unread_only`、`ack_ids` 持久化确认与 `wait_ms` 长轮询，即使云端 Agent 位于内网代理之后无公网 HTTP 回调入口，也能在挂断后低延迟稳定获取通话摘要。
 - **人工随时接管**：通话中机主手动取消静音或接听时自动触发 `user_takeover`，AI 立即退场让出通道。
 
@@ -76,7 +76,7 @@ AgentHand 完整保留了 [HyunSeob/droidpod](https://github.com/HyunSeob/droidp
 
 ---
 
-## MCP 工具列表（共 25 个）
+## MCP 工具列表（共 26 个）
 
 AgentHand 暴露标准 Streamable HTTP MCP 服务端（详见 [contract/tool-actions.txt](contract/tool-actions.txt) 与 [docs/tools.md](docs/tools.md)）：
 
@@ -87,7 +87,7 @@ AgentHand 暴露标准 Streamable HTTP MCP 服务端（详见 [contract/tool-act
 | **交互操控** | `phone_open_app`, `phone_close_app`, `phone_open_url`, `phone_click`, `phone_type`, `phone_scroll`, `phone_global_action` | 启动/关闭应用、打开链接（非 HTTP(S) 需 `allow_deep_link`）、点击、输入、滑动及系统导航键 |
 | **批量与脚本** | `phone_batch`, `phone_read_list`, `phone_script`, `phone_run_script`, `phone_scripts` | 单次 `1~20` 步批量执行、滚动去重采集列表、本地运行受审批的自动化脚本 |
 | **通知与推送** | `phone_notifications`, `phone_reply_notification` | 免开 App 读取通知与内联回复（支持 `operation_id` 幂等）；支持 [Notification Webhook](docs/webhook.md) 签名推送 |
-| **AI 电话与摘要** | `call_status`, `call_summaries`, `call_dial`, `call_answer`, `call_hangup` | 查询电话状态与任务/历史、轻量长轮询拉取未读摘要并 `ack_ids` 确认、即时或预约外呼、远程接听与挂断 |
+| **AI 电话与摘要** | `call_status`, `call_summaries`, `call_tasks`, `call_dial`, `call_answer`, `call_hangup` | 查询电话状态与可用 SIM 卡、轻量长轮询拉取未读摘要并 `ack_ids` 确认、远程增删改停来电与预约外呼任务、指定 SIM 卡即时/预约外呼、远程接听与挂断 |
 
 ---
 

@@ -20,6 +20,7 @@ public final class CallSettings {
     private static final String KEY_SPEAKER = "speaker";
     private static final String KEY_AUDIO_VERIFIED = "audio_verified";
     private static final String KEY_AUDIO_MODE = "audio_mode";
+    private static final String KEY_DEFAULT_SIM_SLOT = "default_sim_slot";
     private static final String KEY_REPLY_NORMAL = "reply_normal";
     private static final String KEY_REPLY_DELIVERY_ON = "reply_delivery_on";
     private static final String KEY_REPLY_DELIVERY = "reply_delivery";
@@ -115,6 +116,15 @@ public final class CallSettings {
         String name = wire == ShellCallAudio.DIRECT ? "DIRECT"
                 : wire == ShellCallAudio.REDIRECT ? "REDIRECT" : "AUTO";
         sp.edit().putString(KEY_AUDIO_MODE, name).apply();
+    }
+
+    /** 全局默认外呼 SIM 卡槽：0=跟随系统默认，1=卡1，2=卡2。 */
+    public int defaultSimSlot() {
+        return CallPolicy.normalizeSimSlot(sp.getInt(KEY_DEFAULT_SIM_SLOT, CallPolicy.SIM_SLOT_DEFAULT));
+    }
+
+    public void setDefaultSimSlot(int slot) {
+        sp.edit().putInt(KEY_DEFAULT_SIM_SLOT, CallPolicy.normalizeSimSlot(slot)).apply();
     }
 
     public String normalReply() {

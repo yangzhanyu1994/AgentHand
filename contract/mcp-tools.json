@@ -1043,7 +1043,7 @@
         "name": "phone_set_execution_mode"
       },
       {
-        "description": "Cellular call companion status: answer mode, audio probe, active call_id, scheduled dial tasks, and recent call history with transcripts.",
+        "description": "Cellular call companion status: answer mode, default_sim_slot, available sim_cards, audio probe, active call_id, incoming_tasks, scheduled_tasks, and recent call history with transcripts.",
         "inputSchema": {
           "properties": {},
           "type": "object"
@@ -1109,11 +1109,103 @@
             "schedule_at": {
               "description": "Optional local schedule phrase or ISO-style datetime for later dialing.",
               "type": "string"
+            },
+            "sim_slot": {
+              "description": "Optional SIM slot for dialing: 0 = use device default SIM setting (default), 1 = SIM 1, 2 = SIM 2.",
+              "maximum": 2,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "type": "object"
         },
         "name": "call_dial"
+      },
+      {
+        "description": "Manage AI incoming-call handling tasks and scheduled outbound dial tasks (synced live with the phone's Call Tasks UI). Use action='create_incoming' when the user expects an incoming call (e.g. courier pickup, delivery, callback) and wants AI to handle it with specific instructions; use action='create_dial' (or call_dial with schedule_at) to schedule a future outbound call; use list / update_incoming / toggle_incoming / delete_incoming / update_dial / toggle_dial / cancel_dial / delete_dial to inspect, pause, edit, or cancel tasks.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "description": "Task operation to perform.",
+              "enum": [
+                "list",
+                "create_incoming",
+                "update_incoming",
+                "toggle_incoming",
+                "delete_incoming",
+                "create_dial",
+                "update_dial",
+                "toggle_dial",
+                "cancel_dial",
+                "delete_dial"
+              ],
+              "type": "string"
+            },
+            "at_ms": {
+              "description": "For create_dial / update_dial: epoch milliseconds for scheduled dial.",
+              "type": "integer"
+            },
+            "contact_name": {
+              "description": "Alternative to number: resolve a saved contact display name.",
+              "type": "string"
+            },
+            "enabled": {
+              "description": "Enable or pause the task (defaults to true on creation; toggles current state if omitted on toggle_*).",
+              "type": "boolean"
+            },
+            "goal": {
+              "description": "Goal for an outbound scheduled call (or alias of instruction for incoming tasks).",
+              "type": "string"
+            },
+            "instruction": {
+              "description": "Specific instruction AI should follow when answering an incoming task (e.g. where the package is left).",
+              "type": "string"
+            },
+            "number": {
+              "description": "Target phone number (optional for incoming tasks; leave empty to match any incoming caller).",
+              "type": "string"
+            },
+            "one_shot": {
+              "description": "For incoming tasks: default true (auto-complete after answering one matching call). Set false for recurring rule.",
+              "type": "boolean"
+            },
+            "opening": {
+              "description": "Optional custom opening greeting.",
+              "type": "string"
+            },
+            "schedule_at": {
+              "description": "For create_dial / update_dial: local schedule phrase or ISO datetime (e.g. '2026-12-20 15:00').",
+              "type": "string"
+            },
+            "sim_slot": {
+              "description": "For create_dial / update_dial: 0 = device default SIM (default), 1 = SIM 1, 2 = SIM 2.",
+              "maximum": 2,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "task_id": {
+              "description": "Existing task ID (required for update_*, toggle_*, cancel_dial, delete_*).",
+              "type": "string"
+            },
+            "title": {
+              "description": "Short task label for incoming tasks (e.g. 'Courier pickup').",
+              "type": "string"
+            },
+            "trigger_mode": {
+              "description": "For incoming tasks: IMMEDIATE answers right away (default); TIMEOUT follows ring timeout.",
+              "enum": [
+                "IMMEDIATE",
+                "TIMEOUT"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "call_tasks"
       },
       {
         "description": "Answer the ringing call identified by call_id from call_status using the configured AI assistant.",

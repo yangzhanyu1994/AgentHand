@@ -709,4 +709,10 @@
     <string name="about_author_title">About the Author</string>
     <string name="about_author_desc">%1$s (%2$s) · Follow on X for updates and feedback</string>
     <string name="about_author_open_x">Open X</string>
+    <string name="settings_call_default_sim_label">Default outbound SIM</string>
+    <string name="call_sim_default_system">System default</string>
+    <string name="call_sim_follow_default">Use default SIM</string>
+    <string name="call_sim_slot_1">SIM 1</string>
+    <string name="call_sim_slot_2">SIM 2</string>
+    <string name="call_task_dial_sim_label">Outbound SIM card</string>
 </resources>

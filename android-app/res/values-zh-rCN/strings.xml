@@ -700,4 +700,10 @@
     <string name="about_author_title">关于作者</string>
     <string name="about_author_desc">%1$s（%2$s）· 欢迎在 X 关注动态与交流反馈</string>
     <string name="about_author_open_x">访问 X 主页</string>
+    <string name="settings_call_default_sim_label">默认外呼 SIM 卡</string>
+    <string name="call_sim_default_system">跟随系统默认</string>
+    <string name="call_sim_follow_default">跟随默认外呼卡</string>
+    <string name="call_sim_slot_1">卡 1</string>
+    <string name="call_sim_slot_2">卡 2</string>
+    <string name="call_task_dial_sim_label">拨号 SIM 卡</string>
 </resources>

@@ -26,8 +26,14 @@ public final class ScheduledDialStore {
         public final String opening;
         public final long atMs;
         public final String status;
+        /** 0=跟随全局默认卡，1=卡1，2=卡2。 */
+        public final int simSlot;
 
         public Task(String id, String number, String name, String goal, String opening, long atMs, String status) {
+            this(id, number, name, goal, opening, atMs, status, CallPolicy.SIM_SLOT_DEFAULT);
+        }
+
+        public Task(String id, String number, String name, String goal, String opening, long atMs, String status, int simSlot) {
             this.id = id;
             this.number = number;
             this.name = name;
@@ -35,6 +41,7 @@ public final class ScheduledDialStore {
             this.opening = opening;
             this.atMs = atMs;
             this.status = status;
+            this.simSlot = CallPolicy.normalizeSimSlot(simSlot);
         }
 
         JSONObject toJson() throws Exception {
@@ -46,12 +53,14 @@ public final class ScheduledDialStore {
             o.put("opening", opening);
             o.put("at_ms", atMs);
             o.put("status", status);
+            o.put("sim_slot", simSlot);
             return o;
         }
 
         static Task fromJson(JSONObject o) {
             return new Task(o.optString("id"), o.optString("number"), o.optString("name"),
-                    o.optString("goal"), o.optString("opening"), o.optLong("at_ms"), o.optString("status", "pending"));
+                    o.optString("goal"), o.optString("opening"), o.optLong("at_ms"),
+                    o.optString("status", "pending"), o.optInt("sim_slot", CallPolicy.SIM_SLOT_DEFAULT));
         }
     }
 
@@ -106,7 +115,7 @@ public final class ScheduledDialStore {
         for (int i = 0; i < tasks.size(); i++) {
             if (tasks.get(i).id.equals(id)) {
                 Task t = tasks.get(i);
-                tasks.set(i, new Task(t.id, t.number, t.name, t.goal, t.opening, t.atMs, status));
+                tasks.set(i, new Task(t.id, t.number, t.name, t.goal, t.opening, t.atMs, status, t.simSlot));
                 break;
             }
         }

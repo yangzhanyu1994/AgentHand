@@ -1908,6 +1908,12 @@ public class MainActivity extends Activity {
         card.addView(text(getString(R.string.settings_call_audio_mode), 13, TEXT_DIM, true), topMargin(12));
         card.addView(audioMode, fieldParams());
 
+        Spinner defaultSim = new Spinner(this);
+        defaultSim.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, simSlotLabels(false)));
+        defaultSim.setSelection(call.defaultSimSlot());
+        card.addView(text(getString(R.string.settings_call_default_sim_label), 13, TEXT_DIM, true), topMargin(12));
+        card.addView(defaultSim, fieldParams());
+
         EditText ringSec = field(String.valueOf(call.ringTimeoutSeconds()),
                 getString(R.string.settings_call_ring_timeout_hint), InputType.TYPE_CLASS_NUMBER);
         card.addView(text(getString(R.string.settings_call_ring_timeout_label), 13, TEXT_DIM, true), topMargin(12));
@@ -2020,6 +2026,7 @@ public class MainActivity extends Activity {
             call.setAudioModeWire(aIdx == 1 ? me.hyunseob.droidpod.shell.ShellCallAudio.DIRECT
                     : aIdx == 2 ? me.hyunseob.droidpod.shell.ShellCallAudio.REDIRECT
                     : me.hyunseob.droidpod.shell.ShellCallAudio.AUTO);
+            call.setDefaultSimSlot(defaultSim.getSelectedItemPosition());
             try {
                 call.setRingTimeoutSeconds(Integer.parseInt(ringSec.getText().toString().trim()));
             } catch (NumberFormatException e) {
@@ -2256,7 +2263,8 @@ public class MainActivity extends Activity {
         for (ScheduledDialStore.Task d : dials) {
             if ("pending".equals(d.status)) activeCount++;
             sig.append("O|").append(d.id).append('|').append(d.number).append('|').append(d.name)
-                    .append('|').append(d.goal).append('|').append(d.atMs).append('|').append(d.status).append(';');
+                    .append('|').append(d.goal).append('|').append(d.atMs).append('|').append(d.status)
+                    .append('|').append(d.simSlot).append(';');
         }
         String key = sig.toString();
         if (!force && key.equals(lastCallTasksSignature)) return;
@@ -2407,7 +2415,13 @@ public class MainActivity extends Activity {
             item.addView(head);
 
             String when = d.atMs > 0L ? fmt.format(new Date(d.atMs)) : "";
-            item.addView(text(getString(R.string.call_task_dial_at, when), 11, TEXT_DIM, false), topMargin(4));
+            String dialMeta = getString(R.string.call_task_dial_at, when);
+            if (d.simSlot == CallPolicy.SIM_SLOT_1) {
+                dialMeta = dialMeta + " · " + getString(R.string.call_sim_slot_1);
+            } else if (d.simSlot == CallPolicy.SIM_SLOT_2) {
+                dialMeta = dialMeta + " · " + getString(R.string.call_sim_slot_2);
+            }
+            item.addView(text(dialMeta, 11, TEXT_DIM, false), topMargin(4));
             if (d.goal != null && !d.goal.isEmpty()) {
                 TextView goalTv = text(d.goal, 12, TEXT, false);
                 goalTv.setMaxLines(2);
@@ -2740,6 +2754,12 @@ public class MainActivity extends Activity {
         box.addView(text(getString(R.string.call_task_opening_label), 12, TEXT_DIM, true), topMargin(10));
         box.addView(openIn, fieldParams());
 
+        Spinner simSpinner = new Spinner(this);
+        simSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, simSlotLabels(true)));
+        simSpinner.setSelection(existing != null ? CallPolicy.normalizeSimSlot(existing.simSlot) : CallPolicy.SIM_SLOT_DEFAULT);
+        box.addView(text(getString(R.string.call_task_dial_sim_label), 12, TEXT_DIM, true), topMargin(10));
+        box.addView(simSpinner, fieldParams());
+
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(existing == null ? R.string.call_task_create_dial : R.string.call_task_edit_dial)
                 .setView(sv)
@@ -2754,7 +2774,8 @@ public class MainActivity extends Activity {
                     pickedName[0],
                     goalIn.getText().toString().trim(),
                     openIn.getText().toString().trim(),
-                    cal.getTimeInMillis());
+                    cal.getTimeInMillis(),
+                    simSpinner.getSelectedItemPosition());
             if ("invalid_number".equals(err)) {
                 Toast.makeText(this, R.string.call_task_invalid_number, Toast.LENGTH_SHORT).show();
                 return;
@@ -2767,6 +2788,20 @@ public class MainActivity extends Activity {
             Toast.makeText(this, R.string.call_task_saved, Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
+    }
+
+    private String[] simSlotLabels(boolean forTask) {
+        String s1 = getString(R.string.call_sim_slot_1);
+        String s2 = getString(R.string.call_sim_slot_2);
+        for (CallManager.SimCardInfo card : CallManager.get(this).listSimCards()) {
+            if (card.slot == CallPolicy.SIM_SLOT_1 && !card.carrier.isEmpty()) s1 = s1 + " · " + card.carrier;
+            if (card.slot == CallPolicy.SIM_SLOT_2 && !card.carrier.isEmpty()) s2 = s2 + " · " + card.carrier;
+        }
+        return new String[] {
+            getString(forTask ? R.string.call_sim_follow_default : R.string.call_sim_default_system),
+            s1,
+            s2
+        };
     }
 
     private void pickSingleContactNumber(EditText numField, String[] nameOut) {

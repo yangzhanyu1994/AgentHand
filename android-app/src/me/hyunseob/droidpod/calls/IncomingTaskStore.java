@@ -22,6 +22,14 @@ public final class IncomingTaskStore {
         return new ArrayList<>(readAll());
     }
 
+    public synchronized CallPolicy.IncomingTaskRule get(String id) {
+        if (id == null) return null;
+        for (CallPolicy.IncomingTaskRule t : readAll()) {
+            if (id.equals(t.id)) return t;
+        }
+        return null;
+    }
+
     public synchronized void add(CallPolicy.IncomingTaskRule task) {
         List<CallPolicy.IncomingTaskRule> tasks = readAll();
         tasks.add(0, task);

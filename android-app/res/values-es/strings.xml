@@ -706,4 +706,10 @@
     <string name="about_author_title">Sobre el autor</string>
     <string name="about_author_desc">%1$s (%2$s) · Síguelo en X para novedades y comentarios</string>
     <string name="about_author_open_x">Abrir X</string>
+    <string name="settings_call_default_sim_label">SIM de salida predeterminada</string>
+    <string name="call_sim_default_system">Predeterminada del sistema</string>
+    <string name="call_sim_follow_default">Usar SIM predeterminada</string>
+    <string name="call_sim_slot_1">SIM 1</string>
+    <string name="call_sim_slot_2">SIM 2</string>
+    <string name="call_task_dial_sim_label">Tarjeta SIM para llamar</string>
 </resources>

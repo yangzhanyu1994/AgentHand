@@ -281,6 +281,12 @@ public final class CallModuleTest {
         Check.that(hit != null && "a1".equals(hit.id), "exact mainland number match beats wildcard and skips paused");
         CallPolicy.IncomingTaskRule fallback = CallPolicy.matchIncomingTask(list, "13912345678");
         Check.that(fallback != null && "w1".equals(fallback.id), "falls back to wildcard incoming task");
+
+        Check.eq(0, CallPolicy.normalizeSimSlot(-1), "negative sim slot normalizes to default");
+        Check.eq(0, CallPolicy.normalizeSimSlot(3), "out-of-range sim slot normalizes to default");
+        Check.eq(1, CallPolicy.resolveEffectiveSimSlot(1, 2), "explicit sim slot beats default");
+        Check.eq(2, CallPolicy.resolveEffectiveSimSlot(0, 2), "unspecified sim slot falls back to default");
+        Check.eq(0, CallPolicy.resolveEffectiveSimSlot(0, 0), "both default stays system default");
     }
 
     private static void testReleaseCheck() {

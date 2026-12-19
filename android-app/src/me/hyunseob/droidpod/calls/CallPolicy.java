@@ -13,6 +13,10 @@ public final class CallPolicy {
     public static final int TELECOM_OP_SET_APPOP = 2;
     public static final int TELECOM_OP_SET_COMPANION = 3;
 
+    public static final int SIM_SLOT_DEFAULT = 0;
+    public static final int SIM_SLOT_1 = 1;
+    public static final int SIM_SLOT_2 = 2;
+
     public static final int MIN_RING_TIMEOUT_SECONDS = 3;
     public static final int MAX_RING_TIMEOUT_SECONDS = 120;
     public static final int DEFAULT_RING_TIMEOUT_SECONDS = 15;
@@ -76,6 +80,19 @@ public final class CallPolicy {
         if (seconds < MIN_RING_TIMEOUT_SECONDS) return MIN_RING_TIMEOUT_SECONDS;
         if (seconds > MAX_RING_TIMEOUT_SECONDS) return MAX_RING_TIMEOUT_SECONDS;
         return seconds;
+    }
+
+    /** 将外部传入的 SIM 卡槽收敛到合法范围：0=跟随默认，1=卡1，2=卡2。 */
+    public static int normalizeSimSlot(int slot) {
+        if (slot == SIM_SLOT_1 || slot == SIM_SLOT_2) return slot;
+        return SIM_SLOT_DEFAULT;
+    }
+
+    /** 计算本次拨号生效卡槽：指定了 1/2 则优先使用指定卡，否则回退至全局默认卡。 */
+    public static int resolveEffectiveSimSlot(int requestedSlot, int defaultSlot) {
+        int req = normalizeSimSlot(requestedSlot);
+        if (req != SIM_SLOT_DEFAULT) return req;
+        return normalizeSimSlot(defaultSlot);
     }
 
     public static long ringTimeoutMs(int configuredSeconds) {

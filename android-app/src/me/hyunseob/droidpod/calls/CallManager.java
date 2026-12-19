@@ -14,8 +14,11 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.telecom.Call;
+import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import android.telecom.VideoProfile;
+import android.telephony.SubscriptionInfo;
+import android.telephony.SubscriptionManager;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
@@ -678,6 +681,8 @@ public final class CallManager {
         }
         o.put("scheduled_tasks", tasks.toJson());
         o.put("incoming_tasks", incomingTasks.toJson());
+        o.put("default_sim_slot", settings.defaultSimSlot());
+        o.put("sim_cards", simCardsJson());
         o.put("history", history.toJsonArray(10));
         Tracked active = activeTracked();
         if (active != null) {
@@ -733,6 +738,8 @@ public final class CallManager {
         if (number == null) return error("invalid_number", "Invalid dial target");
         String goal = p.optString("goal", p.optString("task", ""));
         String opening = p.optString("opening", "");
+        int simSlot = CallPolicy.normalizeSimSlot(p.optInt("sim_slot", CallPolicy.SIM_SLOT_DEFAULT));
+        int effectiveSlot = CallPolicy.resolveEffectiveSimSlot(simSlot, settings.defaultSimSlot());
         long at = p.optLong("at_ms", 0L);
         if (at <= 0) {
             String when = p.optString("schedule_at", "");
@@ -742,7 +749,9 @@ public final class CallManager {
         }
         if (at > System.currentTimeMillis() + 1000L) {
             String id = UUID.randomUUID().toString();
-            tasks.add(new ScheduledDialStore.Task(id, number, "", goal, opening, at, "pending"));
+            String resolvedName = PhoneContacts.displayName(app, number);
+            tasks.add(new ScheduledDialStore.Task(id, number, resolvedName == null ? "" : resolvedName,
+                    goal, opening, at, "pending", simSlot));
             boolean exact = DialAlarm.schedule(app, id, at);
             JSONObject ok = new JSONObject();
             ok.put("ok", true);
@@ -751,9 +760,191 @@ public final class CallManager {
             ok.put("exact_alarm", exact);
             ok.put("task_id", id);
             ok.put("at_ms", at);
+            ok.put("sim_slot", simSlot);
+            ok.put("effective_sim_slot", effectiveSlot);
             return ok;
         }
-        return dialNow(number, goal, opening);
+        return dialNow(number, goal, opening, simSlot);
+    }
+
+    /** 统一远程管理来电接听任务与预约外呼任务（供 MCP call_tasks 调用）。 */
+    public JSONObject rpcTasks(JSONObject p) throws Exception {
+        String act = p != null ? p.optString("action", "list").trim().toLowerCase(java.util.Locale.ROOT) : "list";
+        if ("list".equals(act)) {
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("incoming_tasks", incomingTasks.toJson());
+            o.put("scheduled_tasks", tasks.toJson());
+            o.put("default_sim_slot", settings.defaultSimSlot());
+            o.put("sim_cards", simCardsJson());
+            return o;
+        }
+        if ("create_incoming".equals(act)) {
+            String title = p.optString("title", "").trim();
+            String inst = p.optString("instruction", p.optString("goal", "")).trim();
+            if (title.isEmpty() && inst.isEmpty()) {
+                return error("missing_instruction", "Provide title or instruction for the incoming task");
+            }
+            String rawNum = p.optString("number", "").trim();
+            String contactName = p.optString("contact_name", "").trim();
+            if (rawNum.isEmpty() && !contactName.isEmpty()) {
+                String resolved = resolveContactNumber(contactName);
+                if (resolved != null) rawNum = resolved;
+            }
+            String trigger = p.optString("trigger_mode", CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE)
+                    .trim().toUpperCase(java.util.Locale.ROOT);
+            if (!CallPolicy.IncomingTaskRule.TRIGGER_TIMEOUT.equals(trigger)) {
+                trigger = CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE;
+            }
+            String opening = p.optString("opening", "").trim();
+            boolean enabled = p.optBoolean("enabled", true);
+            boolean oneShot = p.optBoolean("one_shot", true);
+            String id = saveIncomingTask(null, title, rawNum, contactName, trigger, inst, opening, enabled, oneShot);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            o.put("incoming_tasks", incomingTasks.toJson());
+            return o;
+        }
+        if ("update_incoming".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            CallPolicy.IncomingTaskRule cur = incomingTasks.get(id);
+            if (cur == null) return error("not_found", "Unknown incoming task_id");
+            String title = p.has("title") ? p.optString("title", "").trim() : cur.title;
+            String rawNum = p.has("number") ? p.optString("number", "").trim() : cur.number;
+            String contactName = p.has("contact_name") ? p.optString("contact_name", "").trim() : cur.contactName;
+            if (p.has("contact_name") && !p.has("number") && !contactName.isEmpty()) {
+                String resolved = resolveContactNumber(contactName);
+                if (resolved != null) rawNum = resolved;
+            }
+            String trigger = p.has("trigger_mode")
+                    ? p.optString("trigger_mode", cur.triggerMode).trim().toUpperCase(java.util.Locale.ROOT)
+                    : cur.triggerMode;
+            String inst = p.has("instruction") ? p.optString("instruction", "").trim()
+                    : (p.has("goal") ? p.optString("goal", "").trim() : cur.instruction);
+            String opening = p.has("opening") ? p.optString("opening", "").trim() : cur.opening;
+            boolean enabled = p.has("enabled") ? p.optBoolean("enabled", cur.enabled) : cur.enabled;
+            boolean oneShot = p.has("one_shot") ? p.optBoolean("one_shot", cur.oneShot) : cur.oneShot;
+            saveIncomingTask(id, title, rawNum, contactName, trigger, inst, opening, enabled, oneShot);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            o.put("incoming_tasks", incomingTasks.toJson());
+            return o;
+        }
+        if ("toggle_incoming".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            CallPolicy.IncomingTaskRule cur = incomingTasks.get(id);
+            if (cur == null) return error("not_found", "Unknown incoming task_id");
+            boolean next = p.has("enabled") ? p.optBoolean("enabled", !cur.enabled) : !cur.enabled;
+            toggleIncomingTask(id, next);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            o.put("enabled", next);
+            return o;
+        }
+        if ("delete_incoming".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            if (incomingTasks.get(id) == null) return error("not_found", "Unknown incoming task_id");
+            deleteIncomingTask(id);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            return o;
+        }
+        if ("create_dial".equals(act)) {
+            long at = resolveScheduleEpochMs(p, 0L);
+            if (at <= System.currentTimeMillis() + 5_000L) {
+                return error("past_time", "create_dial requires a future schedule_at or at_ms (use call_dial for immediate dialing)");
+            }
+            JSONObject copy = new JSONObject(p.toString());
+            copy.put("at_ms", at);
+            return rpcDial(copy);
+        }
+        if ("update_dial".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            ScheduledDialStore.Task cur = tasks.get(id);
+            if (cur == null) return error("not_found", "Unknown scheduled dial task_id");
+            String rawNum = p.has("number") ? p.optString("number", "").trim() : cur.number;
+            String contactName = p.has("contact_name") ? p.optString("contact_name", "").trim() : cur.name;
+            if (p.has("contact_name") && !p.has("number") && !contactName.isEmpty()) {
+                String resolved = resolveContactNumber(contactName);
+                if (resolved != null) rawNum = resolved;
+            }
+            String goal = p.has("goal") ? p.optString("goal", "").trim()
+                    : (p.has("instruction") ? p.optString("instruction", "").trim() : cur.goal);
+            String opening = p.has("opening") ? p.optString("opening", "").trim() : cur.opening;
+            int simSlot = p.has("sim_slot")
+                    ? CallPolicy.normalizeSimSlot(p.optInt("sim_slot", cur.simSlot))
+                    : cur.simSlot;
+            long at = (p.has("at_ms") || p.has("schedule_at")) ? resolveScheduleEpochMs(p, cur.atMs) : cur.atMs;
+            String err = saveScheduledDial(id, rawNum, contactName, goal, opening, at, simSlot);
+            if (err != null) return error(err, "Failed to update scheduled dial: " + err);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            o.put("at_ms", at);
+            o.put("sim_slot", simSlot);
+            o.put("effective_sim_slot", CallPolicy.resolveEffectiveSimSlot(simSlot, settings.defaultSimSlot()));
+            return o;
+        }
+        if ("toggle_dial".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            ScheduledDialStore.Task cur = tasks.get(id);
+            if (cur == null) return error("not_found", "Unknown scheduled dial task_id");
+            boolean wantEnabled = p.has("enabled") ? p.optBoolean("enabled", !"pending".equals(cur.status)) : !"pending".equals(cur.status);
+            if (wantEnabled && !"pending".equals(cur.status)) {
+                if (!toggleScheduledDialPaused(id)) return error("past_time", "Scheduled dial time has already passed");
+            } else if (!wantEnabled && "pending".equals(cur.status)) {
+                toggleScheduledDialPaused(id);
+            }
+            ScheduledDialStore.Task after = tasks.get(id);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            o.put("status", after != null ? after.status : cur.status);
+            return o;
+        }
+        if ("cancel_dial".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            if (tasks.get(id) == null) return error("not_found", "Unknown scheduled dial task_id");
+            cancelScheduledDial(id);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            o.put("status", "cancelled");
+            return o;
+        }
+        if ("delete_dial".equals(act)) {
+            String id = p.optString("task_id", "").trim();
+            if (tasks.get(id) == null) return error("not_found", "Unknown scheduled dial task_id");
+            deleteScheduledDial(id);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("outcome", "sent");
+            o.put("task_id", id);
+            return o;
+        }
+        return error("invalid_action", "Unsupported call_tasks action: " + act);
+    }
+
+    private long resolveScheduleEpochMs(JSONObject p, long fallbackMs) {
+        long at = p.optLong("at_ms", 0L);
+        if (at > 0L) return at;
+        String when = p.optString("schedule_at", "").trim();
+        if (!when.isEmpty()) {
+            long parsed = DialScheduleTime.resolveEpochMs(when, java.time.ZoneId.systemDefault());
+            if (parsed > 0L) return parsed;
+        }
+        return fallbackMs;
     }
 
     public JSONObject rpcAnswer(JSONObject p) throws Exception {
@@ -782,12 +973,13 @@ public final class CallManager {
         return ok;
     }
 
-    private JSONObject dialNow(String number, String goal, String opening) throws Exception {
+    private JSONObject dialNow(String number, String goal, String opening, int requestedSimSlot) throws Exception {
         if (app.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             return error("permission", "CALL_PHONE not granted");
         }
         TelecomManager telecom = (TelecomManager) app.getSystemService(Context.TELECOM_SERVICE);
         if (telecom == null) return error("telecom", "Telecom unavailable");
+        int effectiveSlot = CallPolicy.resolveEffectiveSimSlot(requestedSimSlot, settings.defaultSimSlot());
         Tracked t = new Tracked(null);
         t.outgoing = true;
         t.number = number;
@@ -799,12 +991,119 @@ public final class CallManager {
         pendingOutgoing = t;
         pendingOutgoingAt = SystemClock.elapsedRealtime();
         Uri uri = Uri.fromParts("tel", number, null);
-        telecom.placeCall(uri, new Bundle());
+        Bundle extras = new Bundle();
+        PhoneAccountHandle handle = resolvePhoneAccountHandle(telecom, effectiveSlot);
+        if (handle != null) {
+            extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
+        }
+        telecom.placeCall(uri, extras);
         JSONObject ok = new JSONObject();
         ok.put("ok", true);
         ok.put("outcome", "sent");
         ok.put("call_id", t.id);
+        ok.put("sim_slot", effectiveSlot);
+        ok.put("sim_handle_selected", handle != null);
         return ok;
+    }
+
+    /** 可用 SIM 卡槽展示信息（用于设置下拉框与 call_status 汇报）。 */
+    public static final class SimCardInfo {
+        public final int slot;
+        public final String carrier;
+        public final int subId;
+
+        public SimCardInfo(int slot, String carrier, int subId) {
+            this.slot = slot;
+            this.carrier = carrier == null ? "" : carrier;
+            this.subId = subId;
+        }
+    }
+
+    /** 读取当前已插卡的 SIM 槽位与运营商名（无权限时返回空列表）。 */
+    public List<SimCardInfo> listSimCards() {
+        ArrayList<SimCardInfo> out = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return out;
+        if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return out;
+        }
+        try {
+            SubscriptionManager sm = (SubscriptionManager) app.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+            if (sm == null) return out;
+            List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
+            if (subs == null) return out;
+            for (SubscriptionInfo info : subs) {
+                int slot = info.getSimSlotIndex() + 1;
+                if (slot != CallPolicy.SIM_SLOT_1 && slot != CallPolicy.SIM_SLOT_2) continue;
+                CharSequence disp = info.getDisplayName();
+                CharSequence carr = info.getCarrierName();
+                String label = disp != null && disp.length() > 0 ? disp.toString().trim()
+                        : (carr != null ? carr.toString().trim() : "");
+                out.add(new SimCardInfo(slot, label, info.getSubscriptionId()));
+            }
+            java.util.Collections.sort(out, (a, b) -> Integer.compare(a.slot, b.slot));
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    private JSONArray simCardsJson() {
+        JSONArray arr = new JSONArray();
+        for (SimCardInfo s : listSimCards()) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("slot", s.slot);
+                o.put("carrier", s.carrier);
+                o.put("sub_id", s.subId);
+                arr.put(o);
+            } catch (Exception ignored) { }
+        }
+        return arr;
+    }
+
+    /** 按目标 SIM 卡槽（1=卡1，2=卡2）解析对应的 Telecom PhoneAccountHandle。 */
+    private PhoneAccountHandle resolvePhoneAccountHandle(TelecomManager telecom, int effectiveSlot) {
+        if (effectiveSlot != CallPolicy.SIM_SLOT_1 && effectiveSlot != CallPolicy.SIM_SLOT_2) return null;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
+        if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        try {
+            List<PhoneAccountHandle> accounts = telecom.getCallCapablePhoneAccounts();
+            if (accounts == null || accounts.isEmpty()) return null;
+            int targetSubId = -1;
+            String targetIccId = null;
+            SubscriptionManager sm = (SubscriptionManager) app.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+            if (sm != null) {
+                List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
+                if (subs != null) {
+                    for (SubscriptionInfo info : subs) {
+                        if (info.getSimSlotIndex() == effectiveSlot - 1) {
+                            targetSubId = info.getSubscriptionId();
+                            targetIccId = info.getIccId();
+                            break;
+                        }
+                    }
+                }
+            }
+            if (targetSubId >= 0) {
+                String subStr = String.valueOf(targetSubId);
+                for (PhoneAccountHandle h : accounts) {
+                    String hid = h.getId();
+                    if (hid == null) continue;
+                    if (subStr.equals(hid)) return h;
+                    if (targetIccId != null && !targetIccId.isEmpty() && hid.contains(targetIccId)) return h;
+                }
+                for (PhoneAccountHandle h : accounts) {
+                    String hid = h.getId();
+                    if (hid != null && (hid.endsWith(":" + subStr) || hid.contains(subStr))) return h;
+                }
+            }
+            // 兜底：部分定制 ROM 的 PhoneAccountHandle ID 为不透明哈希，按卡槽顺序匹配
+            int idx = effectiveSlot - 1;
+            if (idx >= 0 && idx < accounts.size()) {
+                return accounts.get(idx);
+            }
+        } catch (Throwable ignored) { }
+        return null;
     }
 
     private Tracked findById(String id) {
@@ -885,7 +1184,7 @@ public final class CallManager {
 
     /** 新增或修改预约外呼任务，并同步挂接或更新系统闹钟。返回 null 表示成功，否则返回错误原因键。 */
     public String saveScheduledDial(String existingId, String rawNumber, String name,
-                                    String goal, String opening, long atMs) {
+                                    String goal, String opening, long atMs, int simSlot) {
         String number = CallPolicy.outgoingNumber(rawNumber);
         if (number == null) return "invalid_number";
         if (atMs <= System.currentTimeMillis() + 5_000L) return "past_time";
@@ -896,7 +1195,7 @@ public final class CallManager {
                 id, number, resolvedName == null ? "" : resolvedName,
                 goal == null ? "" : goal.trim(),
                 opening == null ? "" : opening.trim(),
-                atMs, "pending");
+                atMs, "pending", CallPolicy.normalizeSimSlot(simSlot));
         if (existingId != null && !existingId.isEmpty()) {
             DialAlarm.cancel(app, id);
             if (!tasks.update(next)) tasks.add(next);
@@ -941,7 +1240,7 @@ public final class CallManager {
         return incomingTasks.list();
     }
 
-    public void saveIncomingTask(String existingId, String title, String rawNumber, String contactName,
+    public String saveIncomingTask(String existingId, String title, String rawNumber, String contactName,
                                  String triggerMode, String instruction, String opening,
                                  boolean enabled, boolean oneShot) {
         String num = rawNumber == null ? "" : rawNumber.trim();
@@ -959,6 +1258,7 @@ public final class CallManager {
         } else {
             incomingTasks.add(rule);
         }
+        return id;
     }
 
     public void toggleIncomingTask(String id, boolean enabled) {
