@@ -1,6 +1,7 @@
 package me.hyunseob.droidpod.shell;
 
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
@@ -102,6 +103,18 @@ public interface ShellBridge extends IInterface {
 
     int forceStopApp(String packageName) throws RemoteException;
 
+    Bundle runCommand(String command) throws RemoteException;
+
+    Bundle probeCallAudio(int mode) throws RemoteException;
+
+    Bundle openCallAudio(int mode, IBinder owner) throws RemoteException;
+
+    void stopCallAudio(IBinder owner) throws RemoteException;
+
+    boolean flushCallAudio(IBinder owner) throws RemoteException;
+
+    Bundle callAudioStats(IBinder owner) throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -138,7 +151,13 @@ public interface ShellBridge extends IInterface {
         static final int TX_ENABLE_ACCESSIBILITY = FIRST_CALL_TRANSACTION + 25;
         static final int TX_ENABLE_ACCESSIBILITY_STATUS = FIRST_CALL_TRANSACTION + 26;
         static final int TX_FORCE_STOP_APP = FIRST_CALL_TRANSACTION + 27;
-        static final int TX_MAX = TX_FORCE_STOP_APP;
+        static final int TX_RUN_COMMAND = FIRST_CALL_TRANSACTION + 28;
+        static final int TX_PROBE_CALL_AUDIO = FIRST_CALL_TRANSACTION + 29;
+        static final int TX_OPEN_CALL_AUDIO = FIRST_CALL_TRANSACTION + 30;
+        static final int TX_STOP_CALL_AUDIO = FIRST_CALL_TRANSACTION + 31;
+        static final int TX_FLUSH_CALL_AUDIO = FIRST_CALL_TRANSACTION + 32;
+        static final int TX_CALL_AUDIO_STATS = FIRST_CALL_TRANSACTION + 33;
+        static final int TX_MAX = TX_CALL_AUDIO_STATS;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -411,6 +430,48 @@ public interface ShellBridge extends IInterface {
                     int res = forceStopApp(packageName);
                     reply.writeNoException();
                     reply.writeInt(res);
+                    return true;
+                }
+                case TX_RUN_COMMAND: {
+                    String command = data.readString();
+                    Bundle res = runCommand(command);
+                    reply.writeNoException();
+                    reply.writeBundle(res);
+                    return true;
+                }
+                case TX_PROBE_CALL_AUDIO: {
+                    int mode = data.readInt();
+                    Bundle res = probeCallAudio(mode);
+                    reply.writeNoException();
+                    reply.writeBundle(res);
+                    return true;
+                }
+                case TX_OPEN_CALL_AUDIO: {
+                    int mode = data.readInt();
+                    IBinder owner = data.readStrongBinder();
+                    Bundle res = openCallAudio(mode, owner);
+                    reply.writeNoException();
+                    reply.writeBundle(res);
+                    return true;
+                }
+                case TX_STOP_CALL_AUDIO: {
+                    IBinder owner = data.readStrongBinder();
+                    stopCallAudio(owner);
+                    reply.writeNoException();
+                    return true;
+                }
+                case TX_FLUSH_CALL_AUDIO: {
+                    IBinder owner = data.readStrongBinder();
+                    boolean res = flushCallAudio(owner);
+                    reply.writeNoException();
+                    reply.writeInt(res ? 1 : 0);
+                    return true;
+                }
+                case TX_CALL_AUDIO_STATS: {
+                    IBinder owner = data.readStrongBinder();
+                    Bundle res = callAudioStats(owner);
+                    reply.writeNoException();
+                    reply.writeBundle(res);
                     return true;
                 }
                 default:
@@ -899,6 +960,102 @@ public interface ShellBridge extends IInterface {
                 if (!ok) return CLOSE_UNKNOWN_OR_OLD_HELPER;
                 reply.readException();
                 return reply.readInt();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public Bundle runCommand(String command) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(command);
+                remote.transact(Stub.TX_RUN_COMMAND, data, reply, 0);
+                reply.readException();
+                return reply.readBundle(getClass().getClassLoader());
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public Bundle probeCallAudio(int mode) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeInt(mode);
+                remote.transact(Stub.TX_PROBE_CALL_AUDIO, data, reply, 0);
+                reply.readException();
+                return reply.readBundle(getClass().getClassLoader());
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public Bundle openCallAudio(int mode, IBinder owner) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeInt(mode);
+                data.writeStrongBinder(owner);
+                remote.transact(Stub.TX_OPEN_CALL_AUDIO, data, reply, 0);
+                reply.readException();
+                return reply.readBundle(getClass().getClassLoader());
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public void stopCallAudio(IBinder owner) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeStrongBinder(owner);
+                remote.transact(Stub.TX_STOP_CALL_AUDIO, data, reply, 0);
+                reply.readException();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public boolean flushCallAudio(IBinder owner) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeStrongBinder(owner);
+                remote.transact(Stub.TX_FLUSH_CALL_AUDIO, data, reply, 0);
+                reply.readException();
+                return reply.readInt() != 0;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public Bundle callAudioStats(IBinder owner) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeStrongBinder(owner);
+                remote.transact(Stub.TX_CALL_AUDIO_STATS, data, reply, 0);
+                reply.readException();
+                return reply.readBundle(getClass().getClassLoader());
             } finally {
                 reply.recycle();
                 data.recycle();

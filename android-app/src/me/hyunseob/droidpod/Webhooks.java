@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /** The one way a notification leaves the phone for the user's webhook, and the test delivery. */
-final class Webhooks {
+public final class Webhooks {
     private static final String TAG = "DroidPod";
 
     private static final int WEBHOOK_MAX_TEXT = 4000;

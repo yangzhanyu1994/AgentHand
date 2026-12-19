@@ -310,8 +310,8 @@ public final class CallManager {
                 s.session.close();
             } catch (Exception ignored) { }
             if (s.bridge_pcm != null) s.bridge_pcm.requestStop();
-            if (s.lease != null && s.svc != null) {
-                TelecomMuteLease.Release rel = s.lease.beginRelease(s.svc.tracks(s.tracked.call));
+            if (s.muteLease != null && s.svc != null) {
+                TelecomMuteLease.Release rel = s.muteLease.beginRelease(s.svc.tracks(s.tracked.call));
                 if (rel == TelecomMuteLease.Release.REQUEST_UNMUTE) {
                     s.svc.requestMute(s.tracked.call, false);
                 }
