@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.calls;
 
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -164,7 +165,113 @@ public final class CallPolicy {
         return "您好，我是 AgentHand AI 电话助手，受机主委托给您打电话。";
     }
 
+    public static String defaultNormalReply() {
+        return "礼貌询问对方称呼与来意，说明机主暂时不便接听，记下重点后转告机主回电。";
+    }
+
+    public static String defaultDeliveryReply() {
+        return "请骑手把外卖放在门口或外卖柜，拍照留存即可，并说一声谢谢。";
+    }
+
+    public static String defaultCourierReply() {
+        return "请将快递放到驿站或快递柜；若是生鲜或贵重件，请记下对方电话转告机主。";
+    }
+
+    public static String defaultSpamReply() {
+        return "礼貌表示不需要，不透露机主任何个人信息，直接婉拒并说再见结束通话。";
+    }
+
+    /** 结构化来电分场景回复规则（纯 Java 不可变值对象，供提示词组装与单测使用）。 */
+    public static final class ReplyRules {
+        public final String normalReply;
+        public final boolean deliveryEnabled;
+        public final String deliveryReply;
+        public final boolean courierEnabled;
+        public final String courierReply;
+        public final boolean spamEnabled;
+        public final String spamReply;
+
+        public ReplyRules(String normalReply, boolean deliveryEnabled, String deliveryReply,
+                          boolean courierEnabled, String courierReply,
+                          boolean spamEnabled, String spamReply) {
+            this.normalReply = safeRuleText(normalReply);
+            this.deliveryEnabled = deliveryEnabled;
+            this.deliveryReply = safeRuleText(deliveryReply);
+            this.courierEnabled = courierEnabled;
+            this.courierReply = safeRuleText(courierReply);
+            this.spamEnabled = spamEnabled;
+            this.spamReply = safeRuleText(spamReply);
+        }
+
+        private static String safeRuleText(String s) {
+            if (s == null) return "";
+            String t = s.trim();
+            return t.length() > 300 ? t.substring(0, 300) : t;
+        }
+    }
+
+    /** 专项来电接听任务规则（针对指定号码或任意来电的定向代接策略）。 */
+    public static final class IncomingTaskRule {
+        public static final String TRIGGER_IMMEDIATE = "IMMEDIATE";
+        public static final String TRIGGER_TIMEOUT = "TIMEOUT";
+
+        public final String id;
+        public final String title;
+        public final String number;
+        public final String contactName;
+        public final String triggerMode;
+        public final String instruction;
+        public final String opening;
+        public final boolean enabled;
+        public final boolean oneShot;
+        public final String status;
+        public final long createdAtMs;
+
+        public IncomingTaskRule(String id, String title, String number, String contactName,
+                                String triggerMode, String instruction, String opening,
+                                boolean enabled, boolean oneShot, String status, long createdAtMs) {
+            this.id = id == null ? "" : id;
+            this.title = title == null ? "" : title.trim();
+            this.number = number == null ? "" : number.trim();
+            this.contactName = contactName == null ? "" : contactName.trim();
+            this.triggerMode = TRIGGER_IMMEDIATE.equals(triggerMode) ? TRIGGER_IMMEDIATE : TRIGGER_TIMEOUT;
+            this.instruction = instruction == null ? "" : instruction.trim();
+            this.opening = opening == null ? "" : opening.trim();
+            this.enabled = enabled;
+            this.oneShot = oneShot;
+            this.status = (status == null || status.isEmpty()) ? (enabled ? "active" : "paused") : status;
+            this.createdAtMs = createdAtMs;
+        }
+
+        public boolean isActive() {
+            return enabled && !"completed".equals(status) && !"cancelled".equals(status);
+        }
+    }
+
+    /** 匹配当前来电的专项接听任务：优先精确匹配号码，其次回退到未限定号码的通用专项任务。 */
+    public static IncomingTaskRule matchIncomingTask(List<IncomingTaskRule> tasks, String incomingNumber) {
+        if (tasks == null || tasks.isEmpty()) return null;
+        String key = incomingNumber != null ? incomingMatchKey(incomingNumber) : null;
+        IncomingTaskRule wildcard = null;
+        for (IncomingTaskRule task : tasks) {
+            if (task == null || !task.isActive()) continue;
+            if (task.number.isEmpty()) {
+                if (wildcard == null) wildcard = task;
+                continue;
+            }
+            if (key != null && key.equals(incomingMatchKey(task.number))) {
+                return task;
+            }
+        }
+        return wildcard;
+    }
+
     public static String systemPrompt(String custom, boolean outgoing, String goal) {
+        return systemPrompt(custom, outgoing, goal, null, null);
+    }
+
+    public static String systemPrompt(String custom, boolean outgoing, String goal,
+                                      ReplyRules rules, String taskInstruction) {
         StringBuilder sb = new StringBuilder();
         sb.append("这是实时电话。开场白由应用单独播放，不重复问候或自我介绍。");
         sb.append("不要冒充机主或真人。使用简短自然的中文。");
@@ -172,6 +279,29 @@ public final class CallPolicy {
             sb.append("\n本次拨打目标：").append(goal.trim());
         } else if (!outgoing) {
             sb.append("仅代接电话并记下可转告的简短留言。");
+            if (taskInstruction != null && !taskInstruction.trim().isEmpty()) {
+                String inst = taskInstruction.trim();
+                if (inst.length() > MAX_PROMPT_CHARS) inst = inst.substring(0, MAX_PROMPT_CHARS);
+                sb.append("\n本次专项来电接听要求（优先执行）：\n").append(inst);
+            }
+            if (rules != null) {
+                StringBuilder ruleBlock = new StringBuilder();
+                if (!rules.normalReply.isEmpty()) {
+                    ruleBlock.append("\n- 普通来电：").append(rules.normalReply);
+                }
+                if (rules.deliveryEnabled && !rules.deliveryReply.isEmpty()) {
+                    ruleBlock.append("\n- 外卖来电（对方提到外卖、骑手、送餐等）：").append(rules.deliveryReply);
+                }
+                if (rules.courierEnabled && !rules.courierReply.isEmpty()) {
+                    ruleBlock.append("\n- 快递来电（对方提到快递、包裹、驿站、快递柜等）：").append(rules.courierReply);
+                }
+                if (rules.spamEnabled && !rules.spamReply.isEmpty()) {
+                    ruleBlock.append("\n- 营销/推销/推广电话（贷款、办卡、房产、保险、理财等）：").append(rules.spamReply);
+                }
+                if (ruleBlock.length() > 0) {
+                    sb.append("\n来电分类应对规则（请根据对方开场内容判断类型并执行）：").append(ruleBlock);
+                }
+            }
         }
         if (custom != null && !custom.trim().isEmpty()) {
             String c = custom.trim();

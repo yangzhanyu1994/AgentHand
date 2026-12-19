@@ -65,6 +65,42 @@ public final class ScheduledDialStore {
         writeAll(tasks);
     }
 
+    public synchronized Task get(String id) {
+        if (id == null) return null;
+        for (Task t : readAll()) {
+            if (id.equals(t.id)) return t;
+        }
+        return null;
+    }
+
+    public synchronized boolean update(Task updated) {
+        if (updated == null || updated.id == null) return false;
+        List<Task> tasks = readAll();
+        for (int i = 0; i < tasks.size(); i++) {
+            if (updated.id.equals(tasks.get(i).id)) {
+                tasks.set(i, updated);
+                writeAll(tasks);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public synchronized boolean remove(String id) {
+        if (id == null) return false;
+        List<Task> tasks = readAll();
+        boolean removed = false;
+        Iterator<Task> it = tasks.iterator();
+        while (it.hasNext()) {
+            if (id.equals(it.next().id)) {
+                it.remove();
+                removed = true;
+            }
+        }
+        if (removed) writeAll(tasks);
+        return removed;
+    }
+
     public synchronized void updateStatus(String id, String status) {
         List<Task> tasks = readAll();
         for (int i = 0; i < tasks.size(); i++) {

@@ -34,6 +34,8 @@ public final class CallModuleTest {
         testSystemPromptDirection();
         testHandshakeStatusParsing();
         testSummaryAckStore();
+        testReplyRulesAndIncomingTaskMatching();
+        testReleaseCheck();
     }
 
     private static void testPolicy() {
@@ -250,5 +252,47 @@ public final class CallModuleTest {
             if (f.exists()) f.delete();
             dir.delete();
         }
+    }
+
+    private static void testReplyRulesAndIncomingTaskMatching() {
+        CallPolicy.ReplyRules rules = new CallPolicy.ReplyRules(
+                "请告知对方稍后回电",
+                true, "放东门外卖柜",
+                true, "放驿站",
+                false, "直接挂断");
+        String prompt = CallPolicy.systemPrompt("礼貌简洁", false, null, rules, "等顺丰来电说放保安室");
+        Check.that(prompt.contains("等顺丰来电说放保安室"), "includes incoming task instruction");
+        Check.that(prompt.contains("普通来电：请告知对方稍后回电"), "includes normal reply");
+        Check.that(prompt.contains("放东门外卖柜"), "includes enabled delivery reply");
+        Check.that(prompt.contains("放驿站"), "includes enabled courier reply");
+        Check.that(!prompt.contains("直接挂断"), "omits disabled spam reply");
+
+        CallPolicy.IncomingTaskRule wildcard = new CallPolicy.IncomingTaskRule(
+                "w1", "通用留言", "", "", CallPolicy.IncomingTaskRule.TRIGGER_TIMEOUT,
+                "问明来意", "", true, false, "active", 1L);
+        CallPolicy.IncomingTaskRule pausedExact = new CallPolicy.IncomingTaskRule(
+                "p1", "暂停任务", "13800138000", "张三", CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE,
+                "不要命中", "", false, false, "paused", 2L);
+        CallPolicy.IncomingTaskRule activeExact = new CallPolicy.IncomingTaskRule(
+                "a1", "顺丰来电", "+86 138-0013-8000", "顺丰", CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE,
+                "放保安室", "", true, true, "active", 3L);
+        List<CallPolicy.IncomingTaskRule> list = Arrays.asList(wildcard, pausedExact, activeExact);
+        CallPolicy.IncomingTaskRule hit = CallPolicy.matchIncomingTask(list, "13800138000");
+        Check.that(hit != null && "a1".equals(hit.id), "exact mainland number match beats wildcard and skips paused");
+        CallPolicy.IncomingTaskRule fallback = CallPolicy.matchIncomingTask(list, "13912345678");
+        Check.that(fallback != null && "w1".equals(fallback.id), "falls back to wildcard incoming task");
+    }
+
+    private static void testReleaseCheck() {
+        Check.that(ReleaseCheck.isNewer("1.4.0", "v1.5.0"), "1.5.0 > 1.4.0");
+        Check.that(ReleaseCheck.isNewer("1.9.0", "1.10.0"), "1.10.0 > 1.9.0");
+        Check.that(!ReleaseCheck.isNewer("1.5.0", "v1.5.0"), "same version is not newer");
+        Check.that(!ReleaseCheck.isNewer("1.5.1", "v1.5.0"), "older version is not newer");
+
+        String sample = "{\"tag_name\":\"v1.5.0\",\"html_url\":\"https://github.com/yangzhanyu1994/AgentHand/releases/tag/v1.5.0\","
+                + "\"assets\":[{\"browser_download_url\":\"https://github.com/yangzhanyu1994/AgentHand/releases/download/v1.5.0/AgentHand-v1.5.0.apk\"}]}";
+        ReleaseCheck.ReleaseInfo info = ReleaseCheck.parseLatestReleaseJson(sample);
+        Check.that(info != null && "1.5.0".equals(info.version), "parses version from tag_name");
+        Check.that(info != null && info.downloadUrl.endsWith("AgentHand-v1.5.0.apk"), "picks apk download url");
     }
 }

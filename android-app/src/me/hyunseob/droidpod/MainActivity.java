@@ -8,7 +8,9 @@ import static me.hyunseob.droidpod.MainUi.TODO;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.NotificationManager;
+import android.app.TimePickerDialog;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -46,10 +48,12 @@ import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 import me.hyunseob.droidpod.calls.AnswerMode;
 import me.hyunseob.droidpod.calls.CallCredentialStore;
+import me.hyunseob.droidpod.calls.CallHistory;
 import me.hyunseob.droidpod.calls.CallManager;
 import me.hyunseob.droidpod.calls.CallPolicy;
 import me.hyunseob.droidpod.calls.CallSettings;
 import me.hyunseob.droidpod.calls.PhoneContacts;
+import me.hyunseob.droidpod.calls.ScheduledDialStore;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -61,6 +65,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -70,6 +75,8 @@ import java.util.Map;
 import java.util.Set;
 import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellManager;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     // Palette tokens shared with tsfunnel/authorize.go (Canon utility standard).
@@ -128,6 +135,7 @@ public class MainActivity extends Activity {
     private static final String SEC_WEBHOOK = "webhook";
     private static final String SEC_PRIVACY = "privacy";
     private static final String SEC_SCRIPTS = "scripts";
+    private static final String SEC_ABOUT = "about";
 
     /** 当前展开的设置手风琴分组（null 表示全部收起，保持设置页清爽）。 */
     private String openSettingSection = null;
@@ -150,6 +158,22 @@ public class MainActivity extends Activity {
     private Switch keepScreenSwitch;
     private TextView callCredsArrow;
     private LinearLayout callCredsBody;
+    private LinearLayout homeTasksListBox;
+    private TextView homeTasksCountBadge;
+    private LinearLayout settingsTasksListBox;
+    private LinearLayout homeRecentCallsListBox;
+    private TextView homeRecentCallsHint;
+    private String lastCallTasksSignature = "";
+    private String lastRecentCallsSignature = "";
+    private CallStatusTile callTilePerms;
+    private CallStatusTile callTileCompanion;
+    private CallStatusTile callTileAudio;
+    private CallStatusTile callTileCreds;
+    private TextView callLiveStatusText;
+    private TextView aboutBadge;
+    private TextView updateStatusText;
+    private Button checkUpdateBtn;
+    private boolean checkingUpdate;
 
     // Navigation & top-level containers
     private ScrollView scroll;
@@ -233,7 +257,6 @@ public class MainActivity extends Activity {
     private String lastScriptsSignature = "";
     private TextView vdisplayBadge;
     private TextView callBadge;
-    private TextView callStatusText;
     private TextView callCredTestText;
     private Button callTestVolcButton;
     private Switch vdisplaySwitch;
@@ -611,7 +634,81 @@ public class MainActivity extends Activity {
         container.addView(tileRow(tileMcp.box, tileCall.box), topMargin(8));
         container.addView(tileRow(tileCompanion.box, tileProtect.box), topMargin(10));
 
-        // 4) 智能折叠配对与接入卡片（未配对时自动展开，已配对后默认折叠为紧凑一行）
+        // 4) 电话任务卡片（已安排的来电接听任务 + 预约外呼任务，支持新建/停用/修改/取消）
+        LinearLayout tasksCard = card();
+        LinearLayout tasksHead = new LinearLayout(this);
+        tasksHead.setOrientation(LinearLayout.HORIZONTAL);
+        tasksHead.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout tasksTitleWrap = new LinearLayout(this);
+        tasksTitleWrap.setOrientation(LinearLayout.HORIZONTAL);
+        tasksTitleWrap.setGravity(Gravity.CENTER_VERTICAL);
+        tasksTitleWrap.addView(text(getString(R.string.dash_tasks_title), 15, TEXT, true), wrap());
+        homeTasksCountBadge = text("", 11, TEXT_DIM, true);
+        LinearLayout.LayoutParams tcbLp = wrap();
+        tcbLp.leftMargin = dp(8);
+        tasksTitleWrap.addView(homeTasksCountBadge, tcbLp);
+        tasksHead.addView(tasksTitleWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button newTaskBtn = button(getString(R.string.call_task_new_short), false);
+        newTaskBtn.setTextSize(12);
+        newTaskBtn.setMinHeight(dp(34));
+        newTaskBtn.setMinimumHeight(dp(34));
+        newTaskBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
+        newTaskBtn.setOnClickListener(v -> showCreateCallTaskChooser());
+        tasksHead.addView(newTaskBtn, wrap());
+        tasksCard.addView(tasksHead);
+
+        homeTasksListBox = new LinearLayout(this);
+        homeTasksListBox.setOrientation(LinearLayout.VERTICAL);
+        tasksCard.addView(homeTasksListBox, topMargin(10));
+        container.addView(tasksCard, topMargin(12));
+
+        // 5) 最近 AI 通话记录卡片（点击可查看完整双方逐字稿）
+        LinearLayout recentCallsCard = card();
+        LinearLayout recentHead = new LinearLayout(this);
+        recentHead.setOrientation(LinearLayout.HORIZONTAL);
+        recentHead.setGravity(Gravity.CENTER_VERTICAL);
+        recentHead.addView(text(getString(R.string.dash_recent_calls_title), 15, TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        homeRecentCallsHint = text("", 11, TEXT_DIM, false);
+        recentHead.addView(homeRecentCallsHint, wrap());
+        recentCallsCard.addView(recentHead);
+
+        homeRecentCallsListBox = new LinearLayout(this);
+        homeRecentCallsListBox.setOrientation(LinearLayout.VERTICAL);
+        recentCallsCard.addView(homeRecentCallsListBox, topMargin(10));
+        container.addView(recentCallsCard, topMargin(12));
+
+        // 6) 运行动态卡片（已授权客户端 + 最近活动）
+        LinearLayout accessCard = card();
+        accessCard.addView(text(getString(R.string.dash_activity_card_title), 15, TEXT, true));
+
+        clientsText = text("", 13, TEXT_DIM, false);
+        clientsText.setLineSpacing(dp(2), 1f);
+        revokeButton = dangerButton(getString(R.string.action_revoke_all));
+        revokeButton.setOnClickListener(v -> confirmRevokeAll());
+        accessCard.addView(settingRow(getString(R.string.clients_label), clientsText, revokeButton), topMargin(12));
+
+        clientsListBox = new LinearLayout(this);
+        clientsListBox.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable clBg = new GradientDrawable();
+        clBg.setCornerRadius(dp(10));
+        clBg.setColor(BG);
+        clBg.setStroke(dp(1), STROKE);
+        clientsListBox.setBackground(clBg);
+        clientsListBox.setVisibility(View.GONE);
+        accessCard.addView(clientsListBox, topMargin(10));
+
+        addDivider(accessCard, 12);
+
+        activityText = text("", 12, TEXT_DIM, false);
+        activityText.setLineSpacing(dp(2), 1f);
+        activityText.setId(R.id.activity_log);
+        TextView viewActivity = inlineAction(getString(R.string.action_view), BLUE, true);
+        viewActivity.setOnClickListener(v -> showActivity());
+        accessCard.addView(settingRow(getString(R.string.activity_title), activityText, viewActivity), topMargin(12));
+        container.addView(accessCard, topMargin(12));
+
+        // 7) 智能折叠配对与接入卡片（未配对时自动展开，已配对后默认折叠置底）
         LinearLayout connectCard = card();
         connectCard.setPadding(dp(16), dp(14), dp(16), dp(14));
 
@@ -751,37 +848,6 @@ public class MainActivity extends Activity {
 
         connectCard.addView(connectBodyBox);
         container.addView(connectCard, topMargin(12));
-
-        // 5) 运行动态卡片（已授权客户端 + 最近活动；低频安全/显示开关已迁入设置）
-        LinearLayout accessCard = card();
-        accessCard.addView(text(getString(R.string.dash_activity_card_title), 15, TEXT, true));
-
-        clientsText = text("", 13, TEXT_DIM, false);
-        clientsText.setLineSpacing(dp(2), 1f);
-        revokeButton = dangerButton(getString(R.string.action_revoke_all));
-        revokeButton.setOnClickListener(v -> confirmRevokeAll());
-        accessCard.addView(settingRow(getString(R.string.clients_label), clientsText, revokeButton), topMargin(12));
-
-        clientsListBox = new LinearLayout(this);
-        clientsListBox.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable clBg = new GradientDrawable();
-        clBg.setCornerRadius(dp(10));
-        clBg.setColor(BG);
-        clBg.setStroke(dp(1), STROKE);
-        clientsListBox.setBackground(clBg);
-        clientsListBox.setVisibility(View.GONE);
-        accessCard.addView(clientsListBox, topMargin(10));
-
-        addDivider(accessCard, 12);
-
-        activityText = text("", 12, TEXT_DIM, false);
-        activityText.setLineSpacing(dp(2), 1f);
-        activityText.setId(R.id.activity_log);
-        TextView viewActivity = inlineAction(getString(R.string.action_view), BLUE, true);
-        viewActivity.setOnClickListener(v -> showActivity());
-        accessCard.addView(settingRow(getString(R.string.activity_title), activityText, viewActivity), topMargin(12));
-
-        container.addView(accessCard, topMargin(12));
         return container;
     }
 
@@ -990,6 +1056,16 @@ public class MainActivity extends Activity {
         scriptsBadge = scriptsAcc.badge;
         buildScriptsBody(scriptsAcc.body);
         container.addView(scriptsAcc.card, topMargin(10));
+
+        // 分区四：关于与更新
+        container.addView(settingsGroupHeader(getString(R.string.settings_group_about)), topMargin(18));
+
+        SettingAccordion aboutAcc = addAccordion(SEC_ABOUT, getString(R.string.settings_about_title));
+        aboutBadge = aboutAcc.badge;
+        aboutAcc.setSummary(getString(R.string.settings_about_summary, appVersionName(), ReleaseCheck.AUTHOR_NAME));
+        aboutAcc.setBadge("v" + appVersionName(), TEXT_DIM);
+        buildAboutBody(aboutAcc.body);
+        container.addView(aboutAcc.card, topMargin(8));
 
         // 底部版本号脚注
         TextView footer = text(getString(R.string.settings_footer, appVersionName()),
@@ -1749,20 +1825,61 @@ public class MainActivity extends Activity {
         callDesc.setLineSpacing(dp(2), 1f);
         card.addView(callDesc, topMargin(2));
 
-        callStatusText = text("", 12, TEXT_DIM, false);
-        callStatusText.setLineSpacing(dp(3), 1f);
-        callStatusText.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable callStatusBg = new GradientDrawable();
-        callStatusBg.setColor(0xFF14181E);
-        callStatusBg.setStroke(dp(1), 0xFF2B313A);
-        callStatusBg.setCornerRadius(dp(10));
-        callStatusText.setBackground(callStatusBg);
-        card.addView(callStatusText, topMargin(10));
+        // 1) 2×2 绿色状态指示卡（与主页同风格，点击未就绪卡片可直达修复）
+        callTilePerms = new CallStatusTile(getString(R.string.call_tile_perms), this::requestCallPermissions);
+        callTileCompanion = new CallStatusTile(getString(R.string.call_tile_companion),
+                () -> CallManager.get(this).refreshReadiness(this::updateCallUi));
+        callTileAudio = new CallStatusTile(getString(R.string.call_tile_audio),
+                () -> CallManager.get(this).refreshReadiness(this::updateCallUi));
+        callTileCreds = new CallStatusTile(getString(R.string.call_tile_creds), () -> {
+            callCredsExpanded = true;
+            if (callCredsBody != null) callCredsBody.setVisibility(View.VISIBLE);
+            if (callCredsArrow != null) setText(callCredsArrow, "▾");
+        });
+        card.addView(tileRow(callTilePerms.box, callTileCompanion.box), topMargin(10));
+        card.addView(tileRow(callTileAudio.box, callTileCreds.box), topMargin(8));
 
-        Switch callEnabled = new Switch(this);
-        callEnabled.setChecked(call.enabled());
+        // 实时运行状态条 + 快捷刷新/测试按钮
+        LinearLayout liveBar = new LinearLayout(this);
+        liveBar.setOrientation(LinearLayout.VERTICAL);
+        liveBar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable liveBg = new GradientDrawable();
+        liveBg.setColor(BG);
+        liveBg.setStroke(dp(1), STROKE);
+        liveBg.setCornerRadius(dp(10));
+        liveBar.setBackground(liveBg);
+
+        callLiveStatusText = text("", 12, TEXT_DIM, false);
+        callLiveStatusText.setLineSpacing(dp(2), 1f);
+        liveBar.addView(callLiveStatusText);
+
+        LinearLayout liveActions = new LinearLayout(this);
+        liveActions.setOrientation(LinearLayout.HORIZONTAL);
+        callTestVolcButton = button(getString(R.string.settings_call_test_volc), false);
+        callTestVolcButton.setTextSize(12);
+        callTestVolcButton.setMinHeight(dp(36));
+        callTestVolcButton.setMinimumHeight(dp(36));
+        Button refreshCallBtn = button(getString(R.string.settings_call_refresh_status), false);
+        refreshCallBtn.setTextSize(12);
+        refreshCallBtn.setMinHeight(dp(36));
+        refreshCallBtn.setMinimumHeight(dp(36));
+        refreshCallBtn.setOnClickListener(v -> CallManager.get(this).refreshReadiness(this::updateCallUi));
+        LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        testLp.rightMargin = dp(8);
+        liveActions.addView(callTestVolcButton, testLp);
+        liveActions.addView(refreshCallBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        liveBar.addView(liveActions, topMargin(8));
+
+        callCredTestText = text("", 12, TEXT_DIM, false);
+        callCredTestText.setLineSpacing(dp(2), 1f);
+        callCredTestText.setVisibility(View.GONE);
+        liveBar.addView(callCredTestText, topMargin(6));
+        card.addView(liveBar, topMargin(10));
+
+        // 2) 基础代接策略
+        Switch callEnabled = styledSwitch(call.enabled());
         card.addView(settingRow(getString(R.string.settings_call_enabled),
-                text(getString(R.string.settings_call_enabled_desc), 12, TEXT_DIM, false), callEnabled), topMargin(8));
+                text(getString(R.string.settings_call_enabled_desc), 12, TEXT_DIM, false), callEnabled), topMargin(10));
 
         Spinner mode = new Spinner(this);
         String[] modes = {
@@ -1804,16 +1921,46 @@ public class MainActivity extends Activity {
         pick.setOnClickListener(v -> pickCallContacts(allow));
         card.addView(pick, topMargin(8));
 
-        // 二级折叠：低频的火山凭据、开场白与人设提示词，减少主表单长度
-        LinearLayout credsBox = new LinearLayout(this);
-        credsBox.setOrientation(LinearLayout.VERTICAL);
-        credsBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable credsBg = new GradientDrawable();
-        credsBg.setCornerRadius(dp(10));
-        credsBg.setColor(BG);
-        credsBg.setStroke(dp(1), STROKE);
-        credsBox.setBackground(credsBg);
+        // 3) 分场景来电回复规则面板（普通来电 + 外卖 + 快递 + 营销推销）
+        LinearLayout rulesBox = subPanel();
+        rulesBox.addView(text(getString(R.string.call_rules_title), 14, TEXT, true));
+        TextView rulesDesc = text(getString(R.string.call_rules_desc), 12, TEXT_DIM, false);
+        rulesDesc.setLineSpacing(dp(2), 1f);
+        rulesBox.addView(rulesDesc, topMargin(3));
 
+        EditText normalReply = field(call.normalReply(), getString(R.string.call_rule_normal_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        rulesBox.addView(text(getString(R.string.call_rule_normal_label), 13, TEXT, true), topMargin(12));
+        rulesBox.addView(normalReply, fieldParams());
+
+        addDivider(rulesBox, 12);
+        Switch deliverySwitch = styledSwitch(call.deliveryEnabled());
+        rulesBox.addView(settingRow(getString(R.string.call_rule_delivery_label),
+                text(getString(R.string.call_rule_delivery_desc), 11, TEXT_DIM, false), deliverySwitch), topMargin(10));
+        EditText deliveryReply = field(call.deliveryReply(), getString(R.string.call_rule_delivery_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        rulesBox.addView(deliveryReply, fieldParams());
+
+        addDivider(rulesBox, 12);
+        Switch courierSwitch = styledSwitch(call.courierEnabled());
+        rulesBox.addView(settingRow(getString(R.string.call_rule_courier_label),
+                text(getString(R.string.call_rule_courier_desc), 11, TEXT_DIM, false), courierSwitch), topMargin(10));
+        EditText courierReply = field(call.courierReply(), getString(R.string.call_rule_courier_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        rulesBox.addView(courierReply, fieldParams());
+
+        addDivider(rulesBox, 12);
+        Switch spamSwitch = styledSwitch(call.spamEnabled());
+        rulesBox.addView(settingRow(getString(R.string.call_rule_spam_label),
+                text(getString(R.string.call_rule_spam_desc), 11, TEXT_DIM, false), spamSwitch), topMargin(10));
+        EditText spamReply = field(call.spamReply(), getString(R.string.call_rule_spam_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        rulesBox.addView(spamReply, fieldParams());
+
+        card.addView(rulesBox, topMargin(14));
+
+        // 4) 二级折叠：低频的火山凭据、开场白与补充人设
+        LinearLayout credsBox = subPanel();
         LinearLayout credsHeader = new LinearLayout(this);
         credsHeader.setOrientation(LinearLayout.HORIZONTAL);
         credsHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -1863,7 +2010,7 @@ public class MainActivity extends Activity {
         credsBox.addView(callCredsBody);
         card.addView(credsBox, topMargin(14));
 
-        Button saveCall = button(getString(R.string.action_save), false);
+        Button saveCall = button(getString(R.string.action_save), true);
         saveCall.setOnClickListener(v -> {
             call.setEnabled(callEnabled.isChecked());
             int idx = mode.getSelectedItemPosition();
@@ -1883,6 +2030,13 @@ public class MainActivity extends Activity {
                 if (!part.trim().isEmpty()) nums.add(part.trim());
             }
             call.setSelectedNumbers(nums);
+            call.setNormalReply(normalReply.getText().toString().trim());
+            call.setDeliveryEnabled(deliverySwitch.isChecked());
+            call.setDeliveryReply(deliveryReply.getText().toString().trim());
+            call.setCourierEnabled(courierSwitch.isChecked());
+            call.setCourierReply(courierReply.getText().toString().trim());
+            call.setSpamEnabled(spamSwitch.isChecked());
+            call.setSpamReply(spamReply.getText().toString().trim());
             call.setGreeting(greet.getText().toString().trim());
             call.setPersona(persona.getText().toString().trim());
             requestCallPermissions();
@@ -1903,9 +2057,36 @@ public class MainActivity extends Activity {
         });
         card.addView(saveCall, topMargin(14));
 
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        callTestVolcButton = button(getString(R.string.settings_call_test_volc), false);
+        // 5) 电话任务管理区（与主页同步：专项来电接听任务 + 预约外呼任务）
+        LinearLayout tasksPanel = subPanel();
+        LinearLayout tpHead = new LinearLayout(this);
+        tpHead.setOrientation(LinearLayout.HORIZONTAL);
+        tpHead.setGravity(Gravity.CENTER_VERTICAL);
+        tpHead.addView(text(getString(R.string.call_tasks_panel_title), 14, TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button addInBtn = button(getString(R.string.call_task_add_incoming_short), false);
+        addInBtn.setTextSize(11);
+        addInBtn.setMinHeight(dp(32));
+        addInBtn.setMinimumHeight(dp(32));
+        addInBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        addInBtn.setOnClickListener(v -> showIncomingTaskDialog(null));
+        Button addOutBtn = button(getString(R.string.call_task_add_dial_short), false);
+        addOutBtn.setTextSize(11);
+        addOutBtn.setMinHeight(dp(32));
+        addOutBtn.setMinimumHeight(dp(32));
+        addOutBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        addOutBtn.setOnClickListener(v -> showScheduledDialDialog(null));
+        LinearLayout.LayoutParams bGap = wrap();
+        bGap.leftMargin = dp(6);
+        tpHead.addView(addInBtn, wrap());
+        tpHead.addView(addOutBtn, bGap);
+        tasksPanel.addView(tpHead);
+
+        settingsTasksListBox = new LinearLayout(this);
+        settingsTasksListBox.setOrientation(LinearLayout.VERTICAL);
+        tasksPanel.addView(settingsTasksListBox, topMargin(10));
+        card.addView(tasksPanel, topMargin(14));
+
         callTestVolcButton.setOnClickListener(v -> {
             callTestVolcButton.setEnabled(false);
             callCredTestText.setVisibility(View.VISIBLE);
@@ -1948,25 +2129,12 @@ public class MainActivity extends Activity {
                         }
                     });
         });
-        LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        testLp.rightMargin = dp(8);
-        actionRow.addView(callTestVolcButton, testLp);
-
-        Button refreshCallBtn = button(getString(R.string.settings_call_refresh_status), false);
-        refreshCallBtn.setOnClickListener(v -> CallManager.get(this).refreshReadiness(this::updateCallUi));
-        actionRow.addView(refreshCallBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(actionRow, topMargin(8));
-
-        callCredTestText = text("", 12, TEXT_DIM, false);
-        callCredTestText.setLineSpacing(dp(2), 1f);
-        callCredTestText.setVisibility(View.GONE);
-        card.addView(callCredTestText, topMargin(8));
 
         updateCallUi();
     }
 
     private void updateCallUi() {
-        if (callBadge == null || callStatusText == null) return;
+        if (callBadge == null) return;
         CallManager.UiSnapshot s = CallManager.get(this).uiSnapshot();
         boolean ready = s.enabled && s.phonePermissions && s.companionReady
                 && s.audioVerified && s.credentialsConfigured;
@@ -1995,8 +2163,24 @@ public class MainActivity extends Activity {
         setText(callBadge, badgeText);
         callBadge.setTextColor(badgeColor);
 
-        String ok = getString(R.string.call_status_yes);
-        String no = getString(R.string.call_status_no);
+        // 更新 AI 电话展开区的 2×2 绿色状态小卡片
+        if (callTilePerms != null) {
+            callTilePerms.update(s.phonePermissions,
+                    getString(s.phonePermissions ? R.string.call_tile_ok : R.string.call_tile_missing));
+        }
+        if (callTileCompanion != null) {
+            callTileCompanion.update(s.companionReady,
+                    getString(s.companionReady ? R.string.call_tile_ready : R.string.call_tile_not_ready));
+        }
+        if (callTileAudio != null) {
+            callTileAudio.update(s.audioVerified,
+                    getString(s.audioVerified ? R.string.call_tile_verified : R.string.call_tile_unverified));
+        }
+        if (callTileCreds != null) {
+            callTileCreds.update(s.credentialsConfigured,
+                    getString(s.credentialsConfigured ? R.string.call_status_saved : R.string.call_status_not_saved));
+        }
+
         String live;
         if (s.aiActive) {
             live = getString(R.string.call_status_live_active,
@@ -2009,16 +2193,14 @@ public class MainActivity extends Activity {
         } else {
             live = getString(R.string.call_status_live_off);
         }
-        String summary = getString(R.string.call_status_summary,
-                s.phonePermissions ? ok : no,
-                s.companionReady ? ok : no,
-                s.audioVerified ? ok : no,
-                s.credentialsConfigured ? getString(R.string.call_status_saved) : getString(R.string.call_status_not_saved),
-                live);
-        if (!s.detail.isEmpty()) {
-            summary = summary + "\n" + getString(R.string.call_status_detail, s.detail);
+        if (callLiveStatusText != null) {
+            String liveLine = getString(R.string.call_live_line, live);
+            if (!s.detail.isEmpty()) {
+                liveLine = liveLine + " · " + s.detail;
+            }
+            setText(callLiveStatusText, liveLine);
+            callLiveStatusText.setTextColor(s.aiActive ? GREEN_TEXT : (!s.detail.isEmpty() ? AMBER_TEXT : TEXT_DIM));
         }
-        setText(callStatusText, summary);
 
         String modeText;
         if (!s.enabled) {
@@ -2051,6 +2233,694 @@ public class MainActivity extends Activity {
         if (callAcc != null) {
             callAcc.setSummary(modeText + " · " + subLine);
         }
+
+        refreshCallTasksUi(false);
+        refreshRecentCallsUi(false);
+    }
+
+    /** 刷新主页与设置页的「来电接听任务 + 预约外呼任务」列表（按签名节流避免每秒重建）。 */
+    private void refreshCallTasksUi(boolean force) {
+        if (homeTasksListBox == null && settingsTasksListBox == null) return;
+        CallManager cm = CallManager.get(this);
+        List<CallPolicy.IncomingTaskRule> incoming = cm.listIncomingTasks();
+        List<ScheduledDialStore.Task> dials = cm.listScheduledDials();
+
+        StringBuilder sig = new StringBuilder();
+        int activeCount = 0;
+        for (CallPolicy.IncomingTaskRule t : incoming) {
+            if (t.isActive()) activeCount++;
+            sig.append("I|").append(t.id).append('|').append(t.title).append('|').append(t.number)
+                    .append('|').append(t.triggerMode).append('|').append(t.instruction)
+                    .append('|').append(t.enabled).append('|').append(t.status).append(';');
+        }
+        for (ScheduledDialStore.Task d : dials) {
+            if ("pending".equals(d.status)) activeCount++;
+            sig.append("O|").append(d.id).append('|').append(d.number).append('|').append(d.name)
+                    .append('|').append(d.goal).append('|').append(d.atMs).append('|').append(d.status).append(';');
+        }
+        String key = sig.toString();
+        if (!force && key.equals(lastCallTasksSignature)) return;
+        lastCallTasksSignature = key;
+
+        if (homeTasksCountBadge != null) {
+            setText(homeTasksCountBadge, activeCount > 0
+                    ? getString(R.string.dash_tasks_active_count, activeCount)
+                    : getString(R.string.dash_tasks_idle_badge));
+            homeTasksCountBadge.setTextColor(activeCount > 0 ? GREEN_TEXT : TEXT_DIM);
+        }
+        if (homeTasksListBox != null) renderCallTasksInto(homeTasksListBox, incoming, dials, true);
+        if (settingsTasksListBox != null) renderCallTasksInto(settingsTasksListBox, incoming, dials, false);
+    }
+
+    private void renderCallTasksInto(LinearLayout box, List<CallPolicy.IncomingTaskRule> incoming,
+                                     List<ScheduledDialStore.Task> dials, boolean isHome) {
+        box.removeAllViews();
+        if (incoming.isEmpty() && dials.isEmpty()) {
+            TextView empty = text(getString(isHome ? R.string.dash_tasks_empty : R.string.call_tasks_empty),
+                    12, TEXT_DIM, false);
+            empty.setLineSpacing(dp(2), 1f);
+            box.addView(empty);
+            return;
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
+        boolean first = true;
+
+        for (CallPolicy.IncomingTaskRule t : incoming) {
+            LinearLayout item = taskItemBox(t.isActive());
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView typeTag = pillTag(getString(R.string.call_task_type_incoming),
+                    t.isActive() ? GREEN_SURFACE : BUTTON, t.isActive() ? GREEN_TEXT : TEXT_DIM);
+            LinearLayout.LayoutParams tlp = wrap();
+            tlp.rightMargin = dp(6);
+            head.addView(typeTag, tlp);
+
+            String titleStr = !t.title.isEmpty() ? t.title
+                    : (!t.contactName.isEmpty() ? t.contactName
+                    : (!t.number.isEmpty() ? t.number : getString(R.string.call_task_any_caller)));
+            TextView titleTv = text(titleStr, 13, TEXT, true);
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            String stText;
+            int stCol;
+            if ("completed".equals(t.status)) {
+                stText = getString(R.string.call_task_status_done);
+                stCol = TEXT_DIM;
+            } else if (t.enabled) {
+                stText = getString(R.string.call_task_status_active);
+                stCol = GREEN_TEXT;
+            } else {
+                stText = getString(R.string.call_task_status_paused);
+                stCol = AMBER_TEXT;
+            }
+            TextView stTv = text(stText, 11, stCol, true);
+            LinearLayout.LayoutParams slp = wrap();
+            slp.leftMargin = dp(8);
+            head.addView(stTv, slp);
+            item.addView(head);
+
+            String targetLabel = t.number.isEmpty() ? getString(R.string.call_task_any_caller)
+                    : (t.contactName.isEmpty() ? t.number : t.contactName + " (" + t.number + ")");
+            String trigLabel = getString(CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE.equals(t.triggerMode)
+                    ? R.string.call_task_trigger_immediate_short : R.string.call_task_trigger_timeout_short);
+            String meta = targetLabel + " · " + trigLabel
+                    + (t.oneShot ? " · " + getString(R.string.call_task_oneshot_short) : "");
+            item.addView(text(meta, 11, TEXT_DIM, false), topMargin(4));
+            if (!t.instruction.isEmpty()) {
+                TextView instTv = text(t.instruction, 12, TEXT, false);
+                instTv.setMaxLines(2);
+                instTv.setEllipsize(TextUtils.TruncateAt.END);
+                item.addView(instTv, topMargin(3));
+            }
+
+            LinearLayout ops = new LinearLayout(this);
+            ops.setOrientation(LinearLayout.HORIZONTAL);
+            ops.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            TextView toggleBtn = inlineAction(getString(t.enabled ? R.string.call_task_pause : R.string.call_task_resume),
+                    t.enabled ? AMBER_TEXT : GREEN_TEXT, false);
+            toggleBtn.setOnClickListener(v -> {
+                CallManager.get(this).toggleIncomingTask(t.id, !t.enabled);
+                refreshCallTasksUi(true);
+            });
+            TextView editBtn = inlineAction(getString(R.string.call_task_edit), BLUE, false);
+            editBtn.setOnClickListener(v -> showIncomingTaskDialog(t));
+            TextView delBtn = inlineAction(getString(R.string.call_task_delete), RED, true);
+            delBtn.setOnClickListener(v -> {
+                CallManager.get(this).deleteIncomingTask(t.id);
+                refreshCallTasksUi(true);
+            });
+            ops.addView(toggleBtn, wrap());
+            ops.addView(editBtn, wrap());
+            ops.addView(delBtn, wrap());
+            item.addView(ops, topMargin(4));
+
+            box.addView(item, first ? topMargin(0) : topMargin(8));
+            first = false;
+        }
+
+        for (ScheduledDialStore.Task d : dials) {
+            boolean pending = "pending".equals(d.status);
+            boolean paused = "paused".equals(d.status);
+            LinearLayout item = taskItemBox(pending);
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView typeTag = pillTag(getString(R.string.call_task_type_dial),
+                    pending ? 0xFF172638 : BUTTON, pending ? BLUE : TEXT_DIM);
+            LinearLayout.LayoutParams tlp = wrap();
+            tlp.rightMargin = dp(6);
+            head.addView(typeTag, tlp);
+
+            String target = (d.name != null && !d.name.isEmpty()) ? d.name + " (" + d.number + ")" : d.number;
+            TextView titleTv = text(target, 13, TEXT, true);
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            String stText;
+            int stCol;
+            if (pending) {
+                stText = getString(R.string.call_task_status_pending);
+                stCol = GREEN_TEXT;
+            } else if (paused) {
+                stText = getString(R.string.call_task_status_paused);
+                stCol = AMBER_TEXT;
+            } else if ("cancelled".equals(d.status)) {
+                stText = getString(R.string.call_task_status_cancelled);
+                stCol = TEXT_DIM;
+            } else if ("fired".equals(d.status)) {
+                stText = getString(R.string.call_task_status_fired);
+                stCol = BLUE;
+            } else {
+                stText = getString(R.string.call_task_status_failed);
+                stCol = RED;
+            }
+            TextView stTv = text(stText, 11, stCol, true);
+            LinearLayout.LayoutParams slp = wrap();
+            slp.leftMargin = dp(8);
+            head.addView(stTv, slp);
+            item.addView(head);
+
+            String when = d.atMs > 0L ? fmt.format(new Date(d.atMs)) : "";
+            item.addView(text(getString(R.string.call_task_dial_at, when), 11, TEXT_DIM, false), topMargin(4));
+            if (d.goal != null && !d.goal.isEmpty()) {
+                TextView goalTv = text(d.goal, 12, TEXT, false);
+                goalTv.setMaxLines(2);
+                goalTv.setEllipsize(TextUtils.TruncateAt.END);
+                item.addView(goalTv, topMargin(3));
+            }
+
+            LinearLayout ops = new LinearLayout(this);
+            ops.setOrientation(LinearLayout.HORIZONTAL);
+            ops.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            if (pending || paused) {
+                TextView toggleBtn = inlineAction(getString(pending ? R.string.call_task_pause : R.string.call_task_resume),
+                        pending ? AMBER_TEXT : GREEN_TEXT, false);
+                toggleBtn.setOnClickListener(v -> {
+                    boolean ok = CallManager.get(this).toggleScheduledDialPaused(d.id);
+                    if (!ok && paused) {
+                        Toast.makeText(this, R.string.call_task_past_time_edit, Toast.LENGTH_SHORT).show();
+                        showScheduledDialDialog(d);
+                        return;
+                    }
+                    refreshCallTasksUi(true);
+                });
+                ops.addView(toggleBtn, wrap());
+            }
+            TextView editBtn = inlineAction(getString(R.string.call_task_edit), BLUE, false);
+            editBtn.setOnClickListener(v -> showScheduledDialDialog(d));
+            ops.addView(editBtn, wrap());
+            TextView cancelBtn = inlineAction(getString(pending || paused ? R.string.call_task_cancel : R.string.call_task_delete),
+                    RED, true);
+            cancelBtn.setOnClickListener(v -> {
+                if (pending || paused) CallManager.get(this).cancelScheduledDial(d.id);
+                else CallManager.get(this).deleteScheduledDial(d.id);
+                refreshCallTasksUi(true);
+            });
+            ops.addView(cancelBtn, wrap());
+            item.addView(ops, topMargin(4));
+
+            box.addView(item, first ? topMargin(0) : topMargin(8));
+            first = false;
+        }
+    }
+
+    /** 刷新主页「最近 AI 通话」卡片，展示最新 3 通并支持点击查完整逐字稿。 */
+    private void refreshRecentCallsUi(boolean force) {
+        if (homeRecentCallsListBox == null) return;
+        List<CallHistory.Entry> recent = CallManager.get(this).recentHistory(3);
+        StringBuilder sig = new StringBuilder();
+        for (CallHistory.Entry e : recent) {
+            sig.append(e.id).append('|').append(e.endedAt).append('|').append(e.durationSec)
+                    .append('|').append(e.transcript != null ? e.transcript.length() : 0).append(';');
+        }
+        String key = sig.toString();
+        if (!force && key.equals(lastRecentCallsSignature)) return;
+        lastRecentCallsSignature = key;
+
+        homeRecentCallsListBox.removeAllViews();
+        if (homeRecentCallsHint != null) {
+            setText(homeRecentCallsHint, recent.isEmpty() ? ""
+                    : getString(R.string.dash_recent_calls_tap_hint));
+        }
+        if (recent.isEmpty()) {
+            TextView empty = text(getString(R.string.dash_recent_calls_empty), 12, TEXT_DIM, false);
+            empty.setLineSpacing(dp(2), 1f);
+            homeRecentCallsListBox.addView(empty);
+            return;
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
+        for (int i = 0; i < recent.size(); i++) {
+            CallHistory.Entry e = recent.get(i);
+            LinearLayout row = taskItemBox(false);
+            row.setOnClickListener(v -> showCallTranscriptDialog(e));
+
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            boolean out = "outgoing".equals(e.direction);
+            TextView dirTag = pillTag(getString(out ? R.string.call_dir_outgoing : R.string.call_dir_incoming),
+                    out ? 0xFF172638 : GREEN_SURFACE, out ? BLUE : GREEN_TEXT);
+            LinearLayout.LayoutParams dlp = wrap();
+            dlp.rightMargin = dp(6);
+            head.addView(dirTag, dlp);
+
+            String who = (e.name != null && !e.name.isEmpty()) ? e.name
+                    : ((e.number != null && !e.number.isEmpty()) ? e.number : getString(R.string.call_unknown_caller));
+            TextView whoTv = text(who, 13, TEXT, true);
+            whoTv.setSingleLine(true);
+            whoTv.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(whoTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            long ts = e.endedAt > 0L ? e.endedAt : e.startedAt;
+            String meta = (ts > 0L ? fmt.format(new Date(ts)) + " · " : "") + e.durationSec + "s";
+            TextView metaTv = text(meta, 11, TEXT_DIM, false);
+            LinearLayout.LayoutParams mlp = wrap();
+            mlp.leftMargin = dp(8);
+            head.addView(metaTv, mlp);
+            row.addView(head);
+
+            String preview = extractTranscriptPreview(e);
+            if (!preview.isEmpty()) {
+                TextView prevTv = text(preview, 12, TEXT_DIM, false);
+                prevTv.setSingleLine(true);
+                prevTv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(prevTv, topMargin(5));
+            }
+            homeRecentCallsListBox.addView(row, i == 0 ? topMargin(0) : topMargin(8));
+        }
+    }
+
+    private String extractTranscriptPreview(CallHistory.Entry e) {
+        if (e.transcript != null && e.transcript.length() > 0) {
+            for (int i = 0; i < e.transcript.length(); i++) {
+                JSONObject line = e.transcript.optJSONObject(i);
+                if (line != null && "user".equals(line.optString("role"))) {
+                    String t = line.optString("text", "").trim();
+                    if (!t.isEmpty()) return t;
+                }
+            }
+            JSONObject first = e.transcript.optJSONObject(0);
+            if (first != null) return first.optString("text", "").trim();
+        }
+        if (e.goal != null && !e.goal.trim().isEmpty()) return e.goal.trim();
+        return getString(R.string.dash_recent_calls_no_transcript);
+    }
+
+    private void showCallTranscriptDialog(CallHistory.Entry e) {
+        String who = (e.name != null && !e.name.isEmpty()) ? e.name
+                : ((e.number != null && !e.number.isEmpty()) ? e.number : getString(R.string.call_unknown_caller));
+        StringBuilder sb = new StringBuilder();
+        long ts = e.endedAt > 0L ? e.endedAt : e.startedAt;
+        if (ts > 0L) {
+            sb.append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(ts)))
+                    .append(" · ").append(e.durationSec).append("s\n");
+        }
+        if (e.goal != null && !e.goal.trim().isEmpty()) {
+            sb.append(getString(R.string.call_transcript_goal, e.goal.trim())).append("\n");
+        }
+        sb.append("\n");
+        if (e.transcript == null || e.transcript.length() == 0) {
+            sb.append(getString(R.string.dash_recent_calls_no_transcript));
+        } else {
+            for (int i = 0; i < e.transcript.length(); i++) {
+                JSONObject line = e.transcript.optJSONObject(i);
+                if (line == null) continue;
+                String role = "assistant".equals(line.optString("role"))
+                        ? getString(R.string.call_role_ai) : getString(R.string.call_role_caller);
+                String text = line.optString("text", "").trim();
+                if (!text.isEmpty()) sb.append(role).append("：").append(text).append("\n\n");
+            }
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(who)
+                .setMessage(sb.toString().trim())
+                .setPositiveButton(R.string.action_close, null)
+                .show();
+    }
+
+    private void showCreateCallTaskChooser() {
+        String[] choices = {
+            getString(R.string.call_task_create_incoming),
+            getString(R.string.call_task_create_dial)
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.call_task_create_title)
+                .setItems(choices, (d, which) -> {
+                    if (which == 0) showIncomingTaskDialog(null);
+                    else showScheduledDialDialog(null);
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void showIncomingTaskDialog(CallPolicy.IncomingTaskRule existing) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(8));
+        sv.addView(box);
+
+        EditText titleIn = field(existing != null ? existing.title : "",
+                getString(R.string.call_task_incoming_title_hint), InputType.TYPE_CLASS_TEXT);
+        box.addView(text(getString(R.string.call_task_incoming_title_label), 12, TEXT_DIM, true));
+        box.addView(titleIn, fieldParams());
+
+        EditText numIn = field(existing != null ? existing.number : "",
+                getString(R.string.call_task_incoming_number_hint), InputType.TYPE_CLASS_PHONE);
+        box.addView(text(getString(R.string.call_task_incoming_number_label), 12, TEXT_DIM, true), topMargin(10));
+        LinearLayout numRow = new LinearLayout(this);
+        numRow.setOrientation(LinearLayout.HORIZONTAL);
+        numRow.setGravity(Gravity.CENTER_VERTICAL);
+        numRow.addView(numIn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button pickOne = button(getString(R.string.call_task_pick_one), false);
+        pickOne.setTextSize(12);
+        pickOne.setMinHeight(dp(40));
+        pickOne.setMinimumHeight(dp(40));
+        pickOne.setOnClickListener(v -> pickSingleContactNumber(numIn, null));
+        LinearLayout.LayoutParams plp = wrap();
+        plp.leftMargin = dp(8);
+        numRow.addView(pickOne, plp);
+        box.addView(numRow, topMargin(6));
+
+        Spinner trigSpinner = new Spinner(this);
+        String[] trigs = {
+            getString(R.string.call_task_trigger_immediate),
+            getString(R.string.call_task_trigger_timeout)
+        };
+        trigSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, trigs));
+        trigSpinner.setSelection(existing != null && CallPolicy.IncomingTaskRule.TRIGGER_TIMEOUT.equals(existing.triggerMode) ? 1 : 0);
+        box.addView(text(getString(R.string.call_task_trigger_label), 12, TEXT_DIM, true), topMargin(10));
+        box.addView(trigSpinner, fieldParams());
+
+        EditText instIn = field(existing != null ? existing.instruction : "",
+                getString(R.string.call_task_incoming_inst_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        box.addView(text(getString(R.string.call_task_incoming_inst_label), 12, TEXT_DIM, true), topMargin(10));
+        box.addView(instIn, fieldParams());
+
+        EditText openIn = field(existing != null ? existing.opening : "",
+                getString(R.string.call_task_opening_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        box.addView(text(getString(R.string.call_task_opening_label), 12, TEXT_DIM, true), topMargin(10));
+        box.addView(openIn, fieldParams());
+
+        Switch oneShotSw = styledSwitch(existing != null && existing.oneShot);
+        box.addView(settingRow(getString(R.string.call_task_oneshot_label),
+                text(getString(R.string.call_task_oneshot_desc), 11, TEXT_DIM, false), oneShotSw), topMargin(10));
+
+        Switch enabledSw = styledSwitch(existing == null || existing.enabled);
+        box.addView(settingRow(getString(R.string.call_task_enabled_label),
+                text(getString(R.string.call_task_enabled_desc), 11, TEXT_DIM, false), enabledSw), topMargin(8));
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(existing == null ? R.string.call_task_create_incoming : R.string.call_task_edit_incoming)
+                .setView(sv)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_save, null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title = titleIn.getText().toString().trim();
+            String inst = instIn.getText().toString().trim();
+            if (title.isEmpty() && inst.isEmpty()) {
+                Toast.makeText(this, R.string.call_task_need_content, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String trigger = trigSpinner.getSelectedItemPosition() == 0
+                    ? CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE
+                    : CallPolicy.IncomingTaskRule.TRIGGER_TIMEOUT;
+            CallManager.get(this).saveIncomingTask(
+                    existing != null ? existing.id : null,
+                    title,
+                    numIn.getText().toString().trim(),
+                    existing != null ? existing.contactName : "",
+                    trigger,
+                    inst,
+                    openIn.getText().toString().trim(),
+                    enabledSw.isChecked(),
+                    oneShotSw.isChecked());
+            refreshCallTasksUi(true);
+            Toast.makeText(this, R.string.call_task_saved, Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+    }
+
+    private void showScheduledDialDialog(ScheduledDialStore.Task existing) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(8));
+        sv.addView(box);
+
+        final String[] pickedName = { existing != null ? existing.name : "" };
+        EditText numIn = field(existing != null ? existing.number : "",
+                getString(R.string.call_task_dial_number_hint), InputType.TYPE_CLASS_PHONE);
+        box.addView(text(getString(R.string.call_task_dial_number_label), 12, TEXT_DIM, true));
+        LinearLayout numRow = new LinearLayout(this);
+        numRow.setOrientation(LinearLayout.HORIZONTAL);
+        numRow.setGravity(Gravity.CENTER_VERTICAL);
+        numRow.addView(numIn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button pickOne = button(getString(R.string.call_task_pick_one), false);
+        pickOne.setTextSize(12);
+        pickOne.setMinHeight(dp(40));
+        pickOne.setMinimumHeight(dp(40));
+        pickOne.setOnClickListener(v -> pickSingleContactNumber(numIn, pickedName));
+        LinearLayout.LayoutParams plp = wrap();
+        plp.leftMargin = dp(8);
+        numRow.addView(pickOne, plp);
+        box.addView(numRow, topMargin(6));
+
+        Calendar cal = Calendar.getInstance();
+        if (existing != null && existing.atMs > System.currentTimeMillis() + 60_000L) {
+            cal.setTimeInMillis(existing.atMs);
+        } else {
+            cal.add(Calendar.MINUTE, 10);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
+        box.addView(text(getString(R.string.call_task_dial_time_label), 12, TEXT_DIM, true), topMargin(10));
+        TextView timeVal = text(fmt.format(cal.getTime()), 14, GREEN_TEXT, true);
+        box.addView(timeVal, topMargin(4));
+
+        Button pickDateBtn = button(getString(R.string.call_task_pick_date), false);
+        pickDateBtn.setTextSize(12);
+        pickDateBtn.setOnClickListener(v -> new DatePickerDialog(this, (view, y, m, d) -> {
+            cal.set(Calendar.YEAR, y);
+            cal.set(Calendar.MONTH, m);
+            cal.set(Calendar.DAY_OF_MONTH, d);
+            timeVal.setText(fmt.format(cal.getTime()));
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show());
+
+        Button pickTimeBtn = button(getString(R.string.call_task_pick_time), false);
+        pickTimeBtn.setTextSize(12);
+        pickTimeBtn.setOnClickListener(v -> new TimePickerDialog(this, (view, h, min) -> {
+            cal.set(Calendar.HOUR_OF_DAY, h);
+            cal.set(Calendar.MINUTE, min);
+            cal.set(Calendar.SECOND, 0);
+            timeVal.setText(fmt.format(cal.getTime()));
+        }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show());
+        box.addView(buttonRow(pickDateBtn, pickTimeBtn), topMargin(6));
+
+        EditText goalIn = field(existing != null ? existing.goal : "",
+                getString(R.string.call_task_dial_goal_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        box.addView(text(getString(R.string.call_task_dial_goal_label), 12, TEXT_DIM, true), topMargin(10));
+        box.addView(goalIn, fieldParams());
+
+        EditText openIn = field(existing != null ? existing.opening : "",
+                getString(R.string.call_task_opening_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        box.addView(text(getString(R.string.call_task_opening_label), 12, TEXT_DIM, true), topMargin(10));
+        box.addView(openIn, fieldParams());
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(existing == null ? R.string.call_task_create_dial : R.string.call_task_edit_dial)
+                .setView(sv)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_save, null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String err = CallManager.get(this).saveScheduledDial(
+                    existing != null ? existing.id : null,
+                    numIn.getText().toString().trim(),
+                    pickedName[0],
+                    goalIn.getText().toString().trim(),
+                    openIn.getText().toString().trim(),
+                    cal.getTimeInMillis());
+            if ("invalid_number".equals(err)) {
+                Toast.makeText(this, R.string.call_task_invalid_number, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if ("past_time".equals(err)) {
+                Toast.makeText(this, R.string.call_task_past_time, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            refreshCallTasksUi(true);
+            Toast.makeText(this, R.string.call_task_saved, Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+    }
+
+    private void pickSingleContactNumber(EditText numField, String[] nameOut) {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            requestCallPermissions();
+            Toast.makeText(this, R.string.settings_call_contacts_needed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String[]> rows = PhoneContacts.listContacts(this);
+        if (rows.isEmpty()) {
+            Toast.makeText(this, R.string.settings_call_contacts_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[rows.size()];
+        for (int i = 0; i < rows.size(); i++) {
+            labels[i] = rows.get(i)[0] + " (" + rows.get(i)[1] + ")";
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.settings_call_pick_contacts)
+                .setItems(labels, (d, idx) -> {
+                    numField.setText(rows.get(idx)[1]);
+                    if (nameOut != null && nameOut.length > 0) nameOut[0] = rows.get(idx)[0];
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void buildAboutBody(LinearLayout body) {
+        // 1) 检查更新
+        updateStatusText = text(getString(R.string.about_update_current, appVersionName()), 12, TEXT_DIM, false);
+        updateStatusText.setLineSpacing(dp(2), 1f);
+        checkUpdateBtn = button(getString(R.string.about_check_update_action), false);
+        checkUpdateBtn.setOnClickListener(v -> runCheckUpdate());
+        body.addView(settingRow(getString(R.string.about_check_update_title), updateStatusText, checkUpdateBtn), topMargin(2));
+
+        addDivider(body, 12);
+
+        // 2) 关于作者（指向作者 X 主页）
+        TextView authorDesc = text(getString(R.string.about_author_desc, ReleaseCheck.AUTHOR_NAME, ReleaseCheck.AUTHOR_HANDLE),
+                12, TEXT_DIM, false);
+        authorDesc.setLineSpacing(dp(2), 1f);
+        Button openXBtn = button(getString(R.string.about_author_open_x), false);
+        openXBtn.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(ReleaseCheck.AUTHOR_X_URL)), null));
+        body.addView(settingRow(getString(R.string.about_author_title), authorDesc, openXBtn), topMargin(12));
+    }
+
+    private void runCheckUpdate() {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        if (checkUpdateBtn != null) checkUpdateBtn.setEnabled(false);
+        if (updateStatusText != null) {
+            updateStatusText.setTextColor(TEXT_DIM);
+            setText(updateStatusText, getString(R.string.about_update_checking));
+        }
+        final String currentVer = appVersionName();
+        Thread t = new Thread(() -> {
+            try {
+                ReleaseCheck.ReleaseInfo info = ReleaseCheck.fetchLatest(10_000);
+                handler.post(() -> {
+                    checkingUpdate = false;
+                    if (checkUpdateBtn != null) checkUpdateBtn.setEnabled(true);
+                    if (info == null) {
+                        if (updateStatusText != null) {
+                            updateStatusText.setTextColor(AMBER_TEXT);
+                            setText(updateStatusText, getString(R.string.about_update_failed));
+                        }
+                        return;
+                    }
+                    if (ReleaseCheck.isNewer(currentVer, info.version)) {
+                        if (aboutBadge != null) {
+                            setText(aboutBadge, getString(R.string.about_update_badge_new));
+                            aboutBadge.setTextColor(GREEN_TEXT);
+                        }
+                        if (updateStatusText != null) {
+                            updateStatusText.setTextColor(GREEN_TEXT);
+                            setText(updateStatusText, getString(R.string.about_update_available, info.tag, currentVer));
+                        }
+                        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                                .setTitle(getString(R.string.about_update_dialog_title, info.tag))
+                                .setMessage(getString(R.string.about_update_dialog_msg, currentVer, info.tag))
+                                .setPositiveButton(R.string.about_update_download, (d, w) ->
+                                        open(new Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)), null))
+                                .setNeutralButton(R.string.about_update_view_release, (d, w) ->
+                                        open(new Intent(Intent.ACTION_VIEW, Uri.parse(info.pageUrl)), null))
+                                .setNegativeButton(R.string.action_close, null)
+                                .show();
+                    } else {
+                        if (aboutBadge != null) {
+                            setText(aboutBadge, "v" + currentVer);
+                            aboutBadge.setTextColor(TEXT_DIM);
+                        }
+                        if (updateStatusText != null) {
+                            updateStatusText.setTextColor(GREEN_TEXT);
+                            setText(updateStatusText, getString(R.string.about_update_latest, currentVer));
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    checkingUpdate = false;
+                    if (checkUpdateBtn != null) checkUpdateBtn.setEnabled(true);
+                    if (updateStatusText != null) {
+                        updateStatusText.setTextColor(AMBER_TEXT);
+                        setText(updateStatusText, getString(R.string.about_update_failed));
+                    }
+                });
+            }
+        }, "droidpod-release-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private Switch styledSwitch(boolean checked) {
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        Switch sw = new Switch(this);
+        sw.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        sw.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        sw.setMinHeight(dp(44));
+        sw.setChecked(checked);
+        return sw;
+    }
+
+    private LinearLayout subPanel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(12), dp(12), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(BG);
+        bg.setStroke(dp(1), STROKE);
+        box.setBackground(bg);
+        return box;
+    }
+
+    private LinearLayout taskItemBox(boolean active) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        bg.setColor(BG);
+        bg.setStroke(dp(1), active ? GREEN_STROKE : STROKE);
+        box.setBackground(bg);
+        return box;
+    }
+
+    private TextView pillTag(String label, int bgColor, int textColor) {
+        TextView tv = text(label, 10, textColor, true);
+        tv.setPadding(dp(6), dp(2), dp(6), dp(2));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        bg.setColor(bgColor);
+        tv.setBackground(bg);
+        return tv;
     }
 
     private void requestCallPermissions() {
@@ -3349,6 +4219,55 @@ public class MainActivity extends Activity {
                 body.setVisibility(vis);
             }
             setText(arrow, expanded ? "▾" : "▸");
+        }
+    }
+
+    /** AI 电话展开区的 2×2 紧凑绿色状态小卡片（就绪绿灯+绿底，未就绪琥珀警示，点击可修复）。 */
+    private final class CallStatusTile {
+        final LinearLayout box;
+        final View dot;
+        final TextView stateTv;
+
+        CallStatusTile(String title, Runnable onClick) {
+            box = new LinearLayout(MainActivity.this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(12), dp(10), dp(12), dp(10));
+            box.setOnClickListener(v -> onClick.run());
+
+            LinearLayout head = new LinearLayout(MainActivity.this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            dot = new View(MainActivity.this);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+            dlp.rightMargin = dp(6);
+            head.addView(dot, dlp);
+
+            TextView titleTv = text(title, 12, TEXT, true);
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(head);
+
+            stateTv = text("", 12, TEXT_DIM, true);
+            stateTv.setSingleLine(true);
+            box.addView(stateTv, topMargin(6));
+            update(false, "");
+        }
+
+        void update(boolean ok, String label) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(12));
+            bg.setColor(ok ? GREEN_SURFACE : AMBER_SURFACE);
+            bg.setStroke(dp(1), ok ? GREEN_STROKE : AMBER_STROKE);
+            box.setBackground(bg);
+
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(ok ? GREEN : AMBER);
+            dot.setBackground(d);
+
+            setText(stateTv, label);
+            stateTv.setTextColor(ok ? GREEN_TEXT : AMBER_TEXT);
         }
     }
 

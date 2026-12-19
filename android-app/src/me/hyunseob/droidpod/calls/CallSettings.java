@@ -20,6 +20,13 @@ public final class CallSettings {
     private static final String KEY_SPEAKER = "speaker";
     private static final String KEY_AUDIO_VERIFIED = "audio_verified";
     private static final String KEY_AUDIO_MODE = "audio_mode";
+    private static final String KEY_REPLY_NORMAL = "reply_normal";
+    private static final String KEY_REPLY_DELIVERY_ON = "reply_delivery_on";
+    private static final String KEY_REPLY_DELIVERY = "reply_delivery";
+    private static final String KEY_REPLY_COURIER_ON = "reply_courier_on";
+    private static final String KEY_REPLY_COURIER = "reply_courier";
+    private static final String KEY_REPLY_SPAM_ON = "reply_spam_on";
+    private static final String KEY_REPLY_SPAM = "reply_spam";
 
     private final SharedPreferences sp;
 
@@ -108,5 +115,69 @@ public final class CallSettings {
         String name = wire == ShellCallAudio.DIRECT ? "DIRECT"
                 : wire == ShellCallAudio.REDIRECT ? "REDIRECT" : "AUTO";
         sp.edit().putString(KEY_AUDIO_MODE, name).apply();
+    }
+
+    public String normalReply() {
+        return sp.getString(KEY_REPLY_NORMAL, CallPolicy.defaultNormalReply());
+    }
+
+    public void setNormalReply(String v) {
+        sp.edit().putString(KEY_REPLY_NORMAL, v == null ? "" : v.trim()).apply();
+    }
+
+    public boolean deliveryEnabled() {
+        return sp.getBoolean(KEY_REPLY_DELIVERY_ON, true);
+    }
+
+    public void setDeliveryEnabled(boolean v) {
+        sp.edit().putBoolean(KEY_REPLY_DELIVERY_ON, v).apply();
+    }
+
+    public String deliveryReply() {
+        return sp.getString(KEY_REPLY_DELIVERY, CallPolicy.defaultDeliveryReply());
+    }
+
+    public void setDeliveryReply(String v) {
+        sp.edit().putString(KEY_REPLY_DELIVERY, v == null ? "" : v.trim()).apply();
+    }
+
+    public boolean courierEnabled() {
+        return sp.getBoolean(KEY_REPLY_COURIER_ON, true);
+    }
+
+    public void setCourierEnabled(boolean v) {
+        sp.edit().putBoolean(KEY_REPLY_COURIER_ON, v).apply();
+    }
+
+    public String courierReply() {
+        return sp.getString(KEY_REPLY_COURIER, CallPolicy.defaultCourierReply());
+    }
+
+    public void setCourierReply(String v) {
+        sp.edit().putString(KEY_REPLY_COURIER, v == null ? "" : v.trim()).apply();
+    }
+
+    public boolean spamEnabled() {
+        return sp.getBoolean(KEY_REPLY_SPAM_ON, true);
+    }
+
+    public void setSpamEnabled(boolean v) {
+        sp.edit().putBoolean(KEY_REPLY_SPAM_ON, v).apply();
+    }
+
+    public String spamReply() {
+        return sp.getString(KEY_REPLY_SPAM, CallPolicy.defaultSpamReply());
+    }
+
+    public void setSpamReply(String v) {
+        sp.edit().putString(KEY_REPLY_SPAM, v == null ? "" : v.trim()).apply();
+    }
+
+    public CallPolicy.ReplyRules replyRules() {
+        return new CallPolicy.ReplyRules(
+                normalReply(),
+                deliveryEnabled(), deliveryReply(),
+                courierEnabled(), courierReply(),
+                spamEnabled(), spamReply());
     }
 }

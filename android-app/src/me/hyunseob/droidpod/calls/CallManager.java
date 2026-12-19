@@ -79,6 +79,7 @@ public final class CallManager {
     private final CallCredentialStore credentials;
     private final CallHistory history;
     private final ScheduledDialStore tasks;
+    private final IncomingTaskStore incomingTasks;
     private final CallTelecomAccess access;
     private final Map<Call, Tracked> tracked = new LinkedHashMap<>();
     private AiSession aiSession;
@@ -93,6 +94,7 @@ public final class CallManager {
         this.credentials = new CallCredentialStore(app);
         this.history = new CallHistory(app);
         this.tasks = new ScheduledDialStore(app);
+        this.incomingTasks = new IncomingTaskStore(app);
         this.access = new CallTelecomAccess(app);
     }
 
@@ -328,10 +330,31 @@ public final class CallManager {
         String number = number(call);
         ContactLookup contacts = PhoneContacts.lookup(app);
         long ringMs = SystemClock.elapsedRealtime() - t.ringingSince;
-        CallPolicy.IncomingAiPlan plan = CallPolicy.incomingAiPlan(
-                settings.answerMode(), number, credentials.configured(), settings.audioVerified(),
-                settings.allowHiddenNumbers(), settings.selectedNumbers(), settings.ringTimeoutSeconds(),
-                ringMs, contacts);
+        CallPolicy.IncomingTaskRule matchedTask = CallPolicy.matchIncomingTask(incomingTasks.list(), number);
+        CallPolicy.IncomingAiPlan plan;
+        if (matchedTask != null) {
+            t.matchedTaskId = matchedTask.id;
+            t.matchedTaskOneShot = matchedTask.oneShot;
+            t.goal = matchedTask.instruction;
+            if (!matchedTask.opening.isEmpty()) t.customOpening = matchedTask.opening;
+            if (CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE.equals(matchedTask.triggerMode)) {
+                plan = CallPolicy.IncomingAiPlan.IMMEDIATE;
+            } else {
+                long need = CallPolicy.ringTimeoutMs(settings.ringTimeoutSeconds());
+                if (ringMs >= need && ringMs <= CallPolicy.AUTO_ANSWER_WINDOW_MS) {
+                    plan = CallPolicy.IncomingAiPlan.IMMEDIATE;
+                } else if (ringMs < need) {
+                    plan = CallPolicy.IncomingAiPlan.AFTER_RING_TIMEOUT;
+                } else {
+                    plan = CallPolicy.IncomingAiPlan.NEVER;
+                }
+            }
+        } else {
+            plan = CallPolicy.incomingAiPlan(
+                    settings.answerMode(), number, credentials.configured(), settings.audioVerified(),
+                    settings.allowHiddenNumbers(), settings.selectedNumbers(), settings.ringTimeoutSeconds(),
+                    ringMs, contacts);
+        }
         t.aiPlanned = plan != CallPolicy.IncomingAiPlan.NEVER;
         if (plan == CallPolicy.IncomingAiPlan.IMMEDIATE
                 && CallPolicy.shouldAnswerNow(plan, ringMs, settings.ringTimeoutSeconds())) {
@@ -376,7 +399,9 @@ public final class CallManager {
         try {
             VolcRealtimeCredentials cred = credentials.load();
             if (!cred.valid()) return false;
-            String prompt = CallPolicy.systemPrompt(settings.persona(), !incoming, t.goal);
+            String prompt = incoming
+                    ? CallPolicy.systemPrompt(settings.persona(), false, null, settings.replyRules(), t.goal)
+                    : CallPolicy.systemPrompt(settings.persona(), true, t.goal, null, null);
             VolcRealtimeSession session = new VolcRealtimeSession(prompt, settings.speaker(),
                     new VolcRealtimeSession.EventListener() {
                         @Override public void onUserSpeaking() {
@@ -503,6 +528,9 @@ public final class CallManager {
                 });
                 // 先赋值 aiSession 再启动 pcm，避免开场白首帧音频返回早于 aiSession 就绪
                 aiSession = new AiSession(t, owner, bridge, session, pcm, lease, svc, down, up);
+                if (!t.outgoing && t.matchedTaskId != null && t.matchedTaskOneShot) {
+                    incomingTasks.markCompleted(t.matchedTaskId);
+                }
                 if (greet != null && !greet.trim().isEmpty()) {
                     t.commitTranscript("assistant", greet.trim());
                 }
@@ -649,6 +677,7 @@ public final class CallManager {
             } catch (Exception ignored) { }
         }
         o.put("scheduled_tasks", tasks.toJson());
+        o.put("incoming_tasks", incomingTasks.toJson());
         o.put("history", history.toJsonArray(10));
         Tracked active = activeTracked();
         if (active != null) {
@@ -832,6 +861,114 @@ public final class CallManager {
         return CallPolicy.incomingNumber(s);
     }
 
+    // --- UI 便捷查询与任务管理（主页与设置共用） ---
+
+    /** 返回最近通话记录（按时间倒序，最新在前）。 */
+    public List<CallHistory.Entry> recentHistory(int limit) {
+        List<CallHistory.Entry> list = new ArrayList<>(history.recent(limit));
+        java.util.Collections.reverse(list);
+        return list;
+    }
+
+    /** 返回预约外呼任务列表（按预约时间升序，待执行优先）。 */
+    public List<ScheduledDialStore.Task> listScheduledDials() {
+        tasks.pruneBefore(System.currentTimeMillis());
+        List<ScheduledDialStore.Task> all = tasks.list();
+        java.util.Collections.sort(all, (a, b) -> {
+            int pa = "pending".equals(a.status) ? 0 : "paused".equals(a.status) ? 1 : 2;
+            int pb = "pending".equals(b.status) ? 0 : "paused".equals(b.status) ? 1 : 2;
+            if (pa != pb) return Integer.compare(pa, pb);
+            return Long.compare(a.atMs, b.atMs);
+        });
+        return all;
+    }
+
+    /** 新增或修改预约外呼任务，并同步挂接或更新系统闹钟。返回 null 表示成功，否则返回错误原因键。 */
+    public String saveScheduledDial(String existingId, String rawNumber, String name,
+                                    String goal, String opening, long atMs) {
+        String number = CallPolicy.outgoingNumber(rawNumber);
+        if (number == null) return "invalid_number";
+        if (atMs <= System.currentTimeMillis() + 5_000L) return "past_time";
+        String resolvedName = (name != null && !name.trim().isEmpty())
+                ? name.trim() : PhoneContacts.displayName(app, number);
+        String id = (existingId == null || existingId.isEmpty()) ? UUID.randomUUID().toString() : existingId;
+        ScheduledDialStore.Task next = new ScheduledDialStore.Task(
+                id, number, resolvedName == null ? "" : resolvedName,
+                goal == null ? "" : goal.trim(),
+                opening == null ? "" : opening.trim(),
+                atMs, "pending");
+        if (existingId != null && !existingId.isEmpty()) {
+            DialAlarm.cancel(app, id);
+            if (!tasks.update(next)) tasks.add(next);
+        } else {
+            tasks.add(next);
+        }
+        DialAlarm.schedule(app, id, atMs);
+        return null;
+    }
+
+    /** 停用或恢复预约外呼任务；恢复时若时间已过返回 false。 */
+    public boolean toggleScheduledDialPaused(String id) {
+        ScheduledDialStore.Task cur = tasks.get(id);
+        if (cur == null) return false;
+        if ("pending".equals(cur.status)) {
+            DialAlarm.cancel(app, id);
+            tasks.updateStatus(id, "paused");
+            return true;
+        }
+        if ("paused".equals(cur.status)) {
+            if (cur.atMs <= System.currentTimeMillis() + 5_000L) return false;
+            tasks.updateStatus(id, "pending");
+            DialAlarm.schedule(app, id, cur.atMs);
+            return true;
+        }
+        return false;
+    }
+
+    /** 取消预约外呼任务并移除系统闹钟。 */
+    public void cancelScheduledDial(String id) {
+        DialAlarm.cancel(app, id);
+        tasks.updateStatus(id, "cancelled");
+    }
+
+    /** 彻底删除预约外呼任务记录。 */
+    public void deleteScheduledDial(String id) {
+        DialAlarm.cancel(app, id);
+        tasks.remove(id);
+    }
+
+    public List<CallPolicy.IncomingTaskRule> listIncomingTasks() {
+        return incomingTasks.list();
+    }
+
+    public void saveIncomingTask(String existingId, String title, String rawNumber, String contactName,
+                                 String triggerMode, String instruction, String opening,
+                                 boolean enabled, boolean oneShot) {
+        String num = rawNumber == null ? "" : rawNumber.trim();
+        String norm = num.isEmpty() ? "" : CallPolicy.incomingNumber(num);
+        if (norm == null) norm = num;
+        String resolvedName = (contactName != null && !contactName.trim().isEmpty())
+                ? contactName.trim() : (!norm.isEmpty() ? PhoneContacts.displayName(app, norm) : "");
+        String id = (existingId == null || existingId.isEmpty()) ? UUID.randomUUID().toString() : existingId;
+        CallPolicy.IncomingTaskRule rule = new CallPolicy.IncomingTaskRule(
+                id, title, norm, resolvedName == null ? "" : resolvedName,
+                triggerMode, instruction, opening, enabled, oneShot,
+                enabled ? "active" : "paused", System.currentTimeMillis());
+        if (existingId != null && !existingId.isEmpty()) {
+            if (!incomingTasks.update(rule)) incomingTasks.add(rule);
+        } else {
+            incomingTasks.add(rule);
+        }
+    }
+
+    public void toggleIncomingTask(String id, boolean enabled) {
+        incomingTasks.setEnabled(id, enabled);
+    }
+
+    public void deleteIncomingTask(String id) {
+        incomingTasks.remove(id);
+    }
+
     private String resolveContactNumber(String name) {
         return PhoneContacts.numberForName(app, name);
     }
@@ -851,6 +988,8 @@ public final class CallManager {
         String name;
         String goal;
         String customOpening;
+        String matchedTaskId;
+        boolean matchedTaskOneShot;
         String endReason;
         String lastVolcError;
         long startedAt;

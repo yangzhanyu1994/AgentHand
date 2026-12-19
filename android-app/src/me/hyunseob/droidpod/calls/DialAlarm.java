@@ -37,6 +37,15 @@ public final class DialAlarm {
         return true;
     }
 
+    /** 取消指定预约外呼任务已注册的系统闹钟。 */
+    public static void cancel(Context ctx, String taskId) {
+        if (taskId == null || taskId.isEmpty()) return;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent pi = pending(ctx, taskId);
+        if (am != null) am.cancel(pi);
+        pi.cancel();
+    }
+
     public static PendingIntent pending(Context ctx, String taskId) {
         Intent i = new Intent(ctx, DialAlarmReceiver.class);
         i.setAction(ACTION);
