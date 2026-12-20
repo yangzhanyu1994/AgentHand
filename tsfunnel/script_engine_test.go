@@ -349,9 +349,9 @@ func TestScriptBudgetFitsTheScriptTimeout(t *testing.T) {
 	if len(budgets) != 1 || budgets[0] != longPhoneBudgetMs {
 		t.Errorf("phone_read_list budget = %v, want %d", budgets, longPhoneBudgetMs)
 	}
-	// call_summaries supports up to 25s long-poll and must also receive the long budget.
+	// call_summaries supports up to 55s long-poll and must also receive the long budget.
 	budgets = nil
-	callTool(t, app, withCaller(context.Background(), fullCaller), "call_summaries", map[string]any{"unread_only": true, "wait_ms": 20000})
+	callTool(t, app, withCaller(context.Background(), fullCaller), "call_summaries", map[string]any{"unread_only": true, "wait_ms": 55000})
 	if len(budgets) != 1 || budgets[0] != longPhoneBudgetMs {
 		t.Errorf("call_summaries budget = %v, want %d", budgets, longPhoneBudgetMs)
 	}

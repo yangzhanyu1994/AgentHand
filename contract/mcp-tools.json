@@ -1051,7 +1051,7 @@
         "name": "call_status"
       },
       {
-        "description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 25000).",
+        "description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 55000).",
         "inputSchema": {
           "properties": {
             "ack_ids": {
@@ -1076,8 +1076,8 @@
               "type": "boolean"
             },
             "wait_ms": {
-              "description": "Optional long-poll wait in milliseconds (0-25000, default 0). Ignored when ack_ids is non-empty unless wait_after_ack is true; otherwise waits until a call finishes or wait_ms elapses when unread_only is true and no unread summaries exist yet.",
-              "maximum": 25000,
+              "description": "Optional long-poll wait in milliseconds (0-55000, default 0). Ignored when ack_ids is non-empty unless wait_after_ack is true; otherwise waits until a call finishes or wait_ms elapses when unread_only is true and no unread summaries exist yet.",
+              "maximum": 55000,
               "minimum": 0,
               "type": "integer"
             }

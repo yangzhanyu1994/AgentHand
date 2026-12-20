@@ -776,7 +776,7 @@ public final class CallManager {
         int acked = history.ackSummaries(ackIds);
         boolean unreadOnly = p == null || p.optBoolean("unread_only", true);
         int limit = Math.max(1, Math.min(100, p != null ? p.optInt("limit", 20) : 20));
-        long waitMs = Math.max(0L, Math.min(25_000L, p != null ? p.optLong("wait_ms", 0L) : 0L));
+        long waitMs = Math.max(0L, Math.min(55_000L, p != null ? p.optLong("wait_ms", 0L) : 0L));
         boolean waitAfterAck = p != null && p.optBoolean("wait_after_ack", false);
         if (CallPolicy.shouldWaitForSummaries(unreadOnly, waitMs, ackIds.size(), waitAfterAck)) {
             history.waitForUnreadSummary(waitMs);

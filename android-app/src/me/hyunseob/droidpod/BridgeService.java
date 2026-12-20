@@ -92,7 +92,7 @@ public class BridgeService extends Service {
     /** Longest a single RPC may run. tsfunnel's HTTP timeout is this plus 5 seconds. */
     private static final long MAX_BUDGET_MS = 15000;
     /** read_list scrolls a whole list in one call; tsfunnel gives it the same longer budget. */
-    private static final long LONG_BUDGET_MS = 45000;
+    private static final long LONG_BUDGET_MS = 60000;
 
     /** Starts the service if needed. Safe to call repeatedly; a running bridge is left untouched. */
     public static void ensureStarted(Context ctx) {

@@ -20,7 +20,7 @@ const (
 	phoneRPCTimeout = (phoneBudgetMs + 5000) * time.Millisecond
 	// longPhoneBudgetMs is the budget of the few actions that run a loop of
 	// inputs on the phone (read_list): BridgeService.LONG_BUDGET_MS.
-	longPhoneBudgetMs   = 45000
+	longPhoneBudgetMs   = 60000
 	longPhoneRPCTimeout = (longPhoneBudgetMs + 5000) * time.Millisecond
 	// statusPhoneBudgetMs 限制 phone_status 必须在 2 秒内完成，任何情况不拖垮健康检查
 	statusPhoneBudgetMs = 2000

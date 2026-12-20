@@ -390,7 +390,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "call_summaries",
-		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 25000).",
+		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 55000).",
 		"inputSchema": schema(nil, map[string]any{
 			"unread_only": prop("boolean", "Default true: return only summaries not yet acknowledged via ack_ids (oldest first). Set false to return recent summaries regardless of ack state."),
 			"ack_ids": map[string]any{
@@ -407,8 +407,8 @@ var mcpTools = []map[string]any{
 			"wait_ms": map[string]any{
 				"type":        "integer",
 				"minimum":     0,
-				"maximum":     25000,
-				"description": "Optional long-poll wait in milliseconds (0-25000, default 0). Ignored when ack_ids is non-empty unless wait_after_ack is true; otherwise waits until a call finishes or wait_ms elapses when unread_only is true and no unread summaries exist yet.",
+				"maximum":     55000,
+				"description": "Optional long-poll wait in milliseconds (0-55000, default 0). Ignored when ack_ids is non-empty unless wait_after_ack is true; otherwise waits until a call finishes or wait_ms elapses when unread_only is true and no unread summaries exist yet.",
 			},
 			"wait_after_ack": prop("boolean", "Default false. Set true to still long-poll up to wait_ms after acknowledging ack_ids."),
 		}),
