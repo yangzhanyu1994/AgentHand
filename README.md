@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/yangzhanyu1994/AgentHand/releases/latest"><img src="https://img.shields.io/github/v/release/yangzhanyu1994/AgentHand?sort=semver" alt="Latest Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="LICENSE-MITNC"><img src="https://img.shields.io/badge/license-MIT%20%2F%20NO%20CLAUDE%20(MITNC--1.0)-red.svg" alt="License: MIT / MITNC-1.0 (NO CLAUDE)"></a>
   <img src="https://img.shields.io/badge/Android-9%2B%20(%E8%99%9A%E6%8B%9F%E5%B1%8F%2011%2B)-3DDC84" alt="Android 9+">
   <img src="https://img.shields.io/badge/MCP-26%20Tools%20%C2%B7%20OAuth%202.0-8A2BE2" alt="MCP Streamable HTTP + OAuth 2.0">
   <a href="https://x.com/Yangzhanyucfoz"><img src="https://img.shields.io/badge/X-@Yangzhanyucfoz-000000?logo=x&logoColor=white" alt="Follow @Yangzhanyucfoz on X"></a>
@@ -177,4 +177,4 @@ cd .. && python3 scripts/check-i18n.py && ./android-app/test.sh
 - **作者**：**Yangzhanyu** — X / Twitter：[@Yangzhanyucfoz](https://x.com/Yangzhanyucfoz)
 - **项目发布与反馈**：[GitHub Releases](https://github.com/yangzhanyu1994/AgentHand/releases) · [GitHub Issues](https://github.com/yangzhanyu1994/AgentHand/issues)
 - **上游致谢**：本项目深度借鉴并基于 [HyunSeob/droidpod](https://github.com/HyunSeob/droidpod) 的单机 MCP 与安全隔离架构，保留 `me.hyunseob.droidpod` 包名以兼容平滑升级；内嵌网络组件基于 [Tailscale](https://github.com/tailscale/tailscale)（BSD-3-Clause）。
-- **开源协议**：[MIT License](LICENSE)
+- **许可协议**：上游 [HyunSeob/droidpod](https://github.com/HyunSeob/droidpod) 原有部分保留 [MIT License](LICENSE)；AgentHand 新增与修改部分采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE-MITNC)（`LicenseRef-MITNC-1.0`，禁止 Anthropic / Claude 相关实体与爬虫访问、抓取、训练或评测）。

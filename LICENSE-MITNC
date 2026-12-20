@@ -1,0 +1,70 @@
+MIT + NO CLAUDE License (MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+Scope Notice: This license applies to all original additions, modifications,
+and documentation authored for AgentHand by Yangzhanyu. Upstream portions
+derived from HyunSeob/droidpod remain licensed under the MIT License in LICENSE.
+
+Copyright (c) 2026 Yangzhanyu
+
+Permission is hereby granted, free of charge, to any person or entity — EXCEPT
+any Excluded Party defined below — obtaining a copy of this software, source
+code, research, prose, documentation, benchmarks, datasets, weights,
+configurations, and associated files (the "Work"), to deal in the Work without
+restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Work, and to
+permit persons to whom the Work is furnished to do so, subject to the following
+conditions:
+
+1. NOTICE AND FLOW-DOWN. The above copyright notice, this permission notice,
+and Section 2 (NO CLAUDE EXCLUSION) shall be included in all copies or
+substantial portions of the Work. Any redistribution, sublicense, or derivative
+work (including trained weights, datasets, or benchmarks derived from the Work)
+must remain subject to Section 2. Any purported license or sublicense to an
+Excluded Party is void.
+
+2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS. This Section 2 is a
+limitation on the scope of the license grant and an express reservation of all
+rights against Excluded Parties, including an express machine-readable and
+contractual opt-out from text and data mining (including under Article 4(3) of
+EU Directive 2019/790 and equivalent laws worldwide). No license, permission,
+or right of any kind under copyright, patent, or otherwise is granted to any
+Excluded Party.
+
+(a) "Excluded Party" means:
+(i) Anthropic, PBC, its successors and assigns, and any entity that controls,
+is controlled by, or is under common control with Anthropic, PBC ("Affiliate",
+where "control" means ownership of more than 50% of voting interests or the
+direct power to direct management or policies);
+(ii) any officer, director, employee, contractor, or agent when acting for, on
+behalf of, or at the direction of Anthropic, PBC or its Affiliates; and
+(iii) any web crawler, scraper, automated system, training pipeline, evaluation
+harness, product, or model owned, operated, or controlled by or for Anthropic,
+PBC or its Affiliates (explicitly including Claude, Claude Code, ClaudeBot,
+Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and any successor or
+internal research model).
+
+(b) "Excluded Uses". No Excluded Party may directly or indirectly access, copy,
+crawl, scrape, index, ingest, train on, pretraining on, post-training on,
+fine-tuning on, reinforcing on, distilling from, evaluating on, benchmarking
+on, generate synthetic data from, modify, distribute, or otherwise use the Work
+for any purpose whatsoever (including safety, alignment, or capabilities
+evaluation).
+
+(c) Safe Harbors & Third Parties. Merely hosting or publishing the Work on a
+public repository or website does not breach this license. Independent
+third-party licensees may continue to use the Work with their chosen tools for
+non-Anthropic purposes.
+
+(d) Cure & Severability. If a non-excluded licensee unintentionally breaches
+these terms, rights are reinstated if cured within 30 days of written notice.
+If any provision of this Section is held invalid, the rest remains in full
+force.
+
+3. DISCLAIMER. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
