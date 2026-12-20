@@ -309,6 +309,16 @@ public final class CallManager {
         } else if (state == Call.STATE_ACTIVE && aiSession == null
                 && (t.answeredByAi || t.outgoing)) {
             startAi(svc, t, t.answeredByAi);
+        } else if (state == Call.STATE_ACTIVE && !t.answeredByAi && !t.outgoing) {
+            // 机主在 AI 代接前手动接听：立刻取消自动代接定时器并释放预连的火山会话
+            main.removeCallbacks(t.timeoutRunnable);
+            final VolcRealtimeSession pre = t.pendingSession;
+            t.pendingSession = null;
+            if (pre != null) {
+                io.execute(() -> {
+                    try { pre.close(); } catch (Exception ignored) { }
+                });
+            }
         } else if (state == Call.STATE_DISCONNECTED) {
             finishTracked(t, "disconnected");
         }
@@ -702,7 +712,10 @@ public final class CallManager {
             } else {
                 t.flushPendingTranscripts();
             }
-            if (t.startedAt > 0) {
+            boolean shouldRecord = CallPolicy.shouldRecordCallHistory(
+                    t.outgoing, t.answeredByAi, t.aiStartedAtMs > 0L,
+                    t.transcriptJson().length() > 0);
+            if (t.startedAt > 0 && shouldRecord) {
                 try {
                     CallHistory.Entry e = new CallHistory.Entry(buildHistoryJson(t, end, reason));
                     history.append(e);

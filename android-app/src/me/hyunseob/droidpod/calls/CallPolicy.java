@@ -363,6 +363,12 @@ public final class CallPolicy {
         return g.equals(c) || g.startsWith(c);
     }
 
+    /** 仅记录 AI 实际参与过（外呼、AI 代接、已启动 AI 会话或已有逐字稿）的通话，排除机主手动接听/拒接/未接普通来电。 */
+    public static boolean shouldRecordCallHistory(boolean outgoing, boolean answeredByAi,
+                                                  boolean aiStarted, boolean hasTranscript) {
+        return outgoing || answeredByAi || aiStarted || hasTranscript;
+    }
+
     /**
      * 生成 call_status 始终存在的 detail 字段：
      * 所有前置条件就绪且无运行错误时返回空串 ""；缺失任一项时清晰写明缺什么。

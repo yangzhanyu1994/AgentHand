@@ -341,6 +341,18 @@ public final class CallModuleTest {
                 "repeat after user spoke preserved");
         Check.that(!CallPolicy.isDuplicateGreetingLine(false, greet, "user", greet, greet),
                 "assistant line after user line preserved");
+
+        // 机主手动接听/拒接/未接普通来电（AI 未参与）不写入 AI 通话记录与摘要
+        Check.that(!CallPolicy.shouldRecordCallHistory(false, false, false, false),
+                "manual answered incoming call skipped");
+        Check.that(CallPolicy.shouldRecordCallHistory(false, true, false, false),
+                "ai answered call recorded");
+        Check.that(CallPolicy.shouldRecordCallHistory(true, false, false, false),
+                "outgoing call recorded");
+        Check.that(CallPolicy.shouldRecordCallHistory(false, false, true, false),
+                "call with started ai session recorded");
+        Check.that(CallPolicy.shouldRecordCallHistory(false, false, false, true),
+                "call with transcript recorded");
     }
 
     private static void testCallWatchdogAndDigest() {
