@@ -41,7 +41,8 @@ public final class ShellCallAudio {
     private static final int PLAY_RATE = 24000;
     private static final int DEVICE_CHECK_MS = 100;
     private static final long ROUTE_TIMEOUT_MS = 700L;
-    private static final long MAX_CAPTURE_STALL_MS = 500L;
+    private static final long DROP_CAPTURE_STALL_MS = 800L;
+    private static final long MAX_CAPTURE_STALL_MS = 4_000L;
     private static final long MAX_CAPTURE_SILENCED_MS = 2_000L;
     private static final long MAX_CAPTURE_SILENCE_POLL_GAP_MS = DEVICE_CHECK_MS * 3L;
     private static final long MAX_UPLINK_WRITE_STALL_MS = 1_500L;
@@ -679,6 +680,9 @@ public final class ShellCallAudio {
                     if (downStalledSince == 0L) downStalledSince = now;
                     else if (now - downStalledSince >= MAX_CAPTURE_STALL_MS) {
                         throw new IllegalStateException("Downlink consumer stopped draining audio.");
+                    } else if (now - downStalledSince >= DROP_CAPTURE_STALL_MS) {
+                        // 短暂管道背压时丢弃最旧未写出采样帧继续读取，避免瞬时抖动杀掉整通电话
+                        downOffset = downSize;
                     }
                 }
             }

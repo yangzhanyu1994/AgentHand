@@ -290,7 +290,7 @@ public final class CallPolicy {
     public static String systemPrompt(String custom, boolean outgoing, String goal,
                                       ReplyRules rules, String taskInstruction) {
         StringBuilder sb = new StringBuilder();
-        sb.append("这是实时电话。开场白由应用单独播放，不重复问候或自我介绍。");
+        sb.append("这是实时电话。开场白已由应用单独播放，严禁重复开场白、问候语或自我介绍；对方未说话或沉默时请安静等待，绝对不要主动重复开场白或连续追问。");
         sb.append("不要冒充机主或真人。使用简短自然的中文。");
         if (outgoing && goal != null && !goal.isEmpty()) {
             sb.append("\n本次拨打目标：").append(goal.trim());
@@ -326,6 +326,52 @@ public final class CallPolicy {
             sb.append("\n机主说明：\n").append(c);
         }
         sb.append("\n收尾：事项说清后可自然简短结束；对方明确要求挂断时答‘好的，再见’。");
+        return sb.toString();
+    }
+
+    /**
+     * 决定 call_summaries 是否应进入长轮询等待：
+     * 只要本次请求携带了 ack_ids（确认已读），默认立即返回不再阻塞等待 wait_ms，
+     * 仅当未传 ack_ids（或显式传 wait_after_ack=true）且 unreadOnly && waitMs > 0 时才等待。
+     */
+    public static boolean shouldWaitForSummaries(boolean unreadOnly, long waitMs,
+                                                 int ackRequestCount, boolean waitAfterAck) {
+        if (!unreadOnly || waitMs <= 0L) return false;
+        return ackRequestCount <= 0 || waitAfterAck;
+    }
+
+    /**
+     * 生成 call_status 始终存在的 detail 字段：
+     * 所有前置条件就绪且无运行错误时返回空串 ""；缺失任一项时清晰写明缺什么。
+     */
+    public static String buildStatusDetail(boolean enabled, boolean phonePerms,
+                                           boolean shellConnected, boolean companionSupported,
+                                           boolean companionReady, boolean audioVerified,
+                                           boolean credentialsConfigured, String lastError,
+                                           String probeReason) {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (!enabled) missing.add("ai_call_disabled");
+        if (!phonePerms) missing.add("phone_permissions");
+        if (!shellConnected) missing.add("shizuku_not_connected");
+        if (!companionSupported) missing.add("companion_unsupported");
+        else if (!companionReady) missing.add("companion_permission");
+        if (!audioVerified) missing.add("call_audio_unverified");
+        if (!credentialsConfigured) missing.add("volc_credentials");
+        String err = lastError == null ? "" : lastError.trim();
+        String probe = probeReason == null ? "" : probeReason.trim();
+        if (missing.isEmpty() && err.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        if (!missing.isEmpty()) {
+            sb.append("missing: ").append(String.join(", ", missing));
+        }
+        if (!err.isEmpty() && !sb.toString().contains(err)) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(err);
+        }
+        if (!audioVerified && !probe.isEmpty() && !sb.toString().contains(probe)) {
+            if (sb.length() > 0) sb.append("; audio_probe: ");
+            sb.append(probe);
+        }
         return sb.toString();
     }
 

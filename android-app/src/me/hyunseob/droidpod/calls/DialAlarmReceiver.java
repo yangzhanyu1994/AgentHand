@@ -18,7 +18,8 @@ public final class DialAlarmReceiver extends BroadcastReceiver {
                             .put("number", t.number)
                             .put("goal", t.goal)
                             .put("opening", t.opening)
-                            .put("sim_slot", t.simSlot));
+                            .put("sim_slot", t.simSlot)
+                            .put("scheduled_task_id", t.id));
                     store.updateStatus(id, res != null && res.optBoolean("ok", false) ? "fired" : "failed");
                 } catch (Exception e) {
                     store.updateStatus(id, "failed");

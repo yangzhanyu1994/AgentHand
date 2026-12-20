@@ -1,24 +1,30 @@
 package me.hyunseob.droidpod;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * The activity log as tsfunnel reports it (tsfunnel/activity.go), in words for
- * the owner. An entry carries no argument, text, app name or URL: only who
- * called what, when, and how it ended.
+ * the owner. Records only who called what tool on which app, when, and whether
+ * it succeeded or failed (no screen text, typed input, or notification body).
  */
 final class ActivityLog {
+    private static final ConcurrentHashMap<String, String> APP_LABEL_CACHE = new ConcurrentHashMap<>();
+
     static final class Entry {
         /** "call" for a tool call, else the access change it stands for. */
         final String kind;
         final String clientId;
         final String clientName;
         final String tool;
+        final String app;
         final String script;
         final int steps;
         final String result;
@@ -33,6 +39,7 @@ final class ActivityLog {
             clientId = o.optString("client_id", "");
             clientName = o.optString("client_name", "");
             tool = o.optString("tool", "");
+            app = o.optString("app", "");
             script = o.optString("script", "");
             steps = o.optInt("steps", 0);
             result = o.optString("result", "");
@@ -65,32 +72,89 @@ final class ActivityLog {
         return out;
     }
 
-    /** What happened, for example "Tapped the screen ×3". */
+    /** 将 Android 包名解析为本机语言应用名并缓存；未安装时返回包名末段。 */
+    static String appLabel(Context ctx, String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return "";
+        String p = pkg.trim();
+        String cached = APP_LABEL_CACHE.get(p);
+        if (cached != null) return cached;
+        String label = "";
+        if (ctx != null) {
+            try {
+                PackageManager pm = ctx.getPackageManager();
+                ApplicationInfo info = pm.getApplicationInfo(p, 0);
+                CharSequence cs = pm.getApplicationLabel(info);
+                if (cs != null && cs.length() > 0) label = cs.toString().trim();
+            } catch (Throwable ignored) { }
+        }
+        if (label.isEmpty()) {
+            int dot = p.lastIndexOf('.');
+            label = (dot >= 0 && dot + 1 < p.length()) ? p.substring(dot + 1) : p;
+        }
+        APP_LABEL_CACHE.put(p, label);
+        return label;
+    }
+
+    /** 首页「最近活动」单行摘要：时间 · 客户端 操作「应用」· 成功/失败。 */
+    static String formatSummary(Context ctx, BridgeState st, String when) {
+        if (st == null || st.activityLastAt <= 0L) {
+            return ctx.getString(R.string.activity_desc);
+        }
+        String who = !st.activityLastClient.isEmpty() ? st.activityLastClient : "Agent";
+        String res = resultText(ctx, st.activityLastResult);
+        String appName = appLabel(ctx, st.activityLastApp);
+        if (!appName.isEmpty()) {
+            return ctx.getString(R.string.activity_summary_with_app, when, who, appName,
+                    res.isEmpty() ? ctx.getString(R.string.activity_result_ok) : res);
+        }
+        String toolName = toolName(ctx, st.activityLastTool, "");
+        if (!toolName.isEmpty() && !st.activityLastTool.isEmpty()) {
+            return ctx.getString(R.string.activity_summary_tool, when, who, toolName,
+                    res.isEmpty() ? ctx.getString(R.string.activity_result_ok) : res);
+        }
+        return ctx.getString(R.string.activity_last, when, who);
+    }
+
+    /** What happened, for example "奥智联 · 点击屏幕 ×3". */
     static String title(Context ctx, Entry e) {
         String what = e.isCall() ? toolText(ctx, e) : eventText(ctx, e);
         if (!e.script.isEmpty()) what = ctx.getString(R.string.activity_with_script, what, e.script);
+        if (e.isCall() && !e.app.isEmpty()) {
+            String appName = appLabel(ctx, e.app);
+            if (!appName.isEmpty()) {
+                what = ctx.getString(R.string.activity_with_app, appName, what);
+            }
+        }
         return e.count > 1 ? ctx.getString(R.string.activity_repeated, what, e.count) : what;
     }
 
-    /** Who, when and how it ended. when is the formatted time. */
+    /** 时间 · 客户端 · 成功/失败（中文原因）。 */
     static String meta(Context ctx, Entry e, String when) {
         StringBuilder out = new StringBuilder();
-        // A client picks its own name, so the start of its id, as the Home tab
-        // shows it, tells two of the same name apart.
-        if (!e.clientName.isEmpty()) out.append(e.clientName).append(" · ");
-        if (!e.clientId.isEmpty()) out.append(e.clientId).append("… · ");
         out.append(when);
+        if (!e.clientName.isEmpty()) {
+            out.append(" · ").append(e.clientName);
+        } else if (!e.clientId.isEmpty()) {
+            out.append(" · ").append(e.clientId);
+        }
         String result = resultText(ctx, e.result);
         if (!result.isEmpty()) out.append(" · ").append(result);
         if (e.steps > 0) {
             out.append(" · ").append(ctx.getResources().getQuantityString(R.plurals.activity_steps, e.steps, e.steps));
         }
-        if (!e.errorCode.isEmpty()) out.append(" (").append(e.errorCode).append(')');
+        if (!e.errorCode.isEmpty()) {
+            out.append("（").append(errorCodeText(ctx, e.errorCode)).append('）');
+        }
         return out.toString();
     }
 
     private static String toolText(Context ctx, Entry e) {
-        switch (e.tool) {
+        return toolName(ctx, e.tool, e.detail);
+    }
+
+    private static String toolName(Context ctx, String tool, String detail) {
+        if (tool == null) return ctx.getString(R.string.activity_tool_unknown);
+        switch (tool) {
             case "phone_status":
                 return ctx.getString(R.string.activity_tool_status);
             case "phone_get_tree":
@@ -138,9 +202,11 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_call_answer);
             case "call_hangup":
                 return ctx.getString(R.string.activity_tool_call_hangup);
+            case "call_tasks":
+                return ctx.getString(R.string.activity_tool_call_tasks);
             case "phone_scripts":
-                if ("save".equals(e.detail)) return ctx.getString(R.string.activity_tool_save_script);
-                if ("delete".equals(e.detail)) return ctx.getString(R.string.activity_tool_delete_script);
+                if ("save".equals(detail)) return ctx.getString(R.string.activity_tool_save_script);
+                if ("delete".equals(detail)) return ctx.getString(R.string.activity_tool_delete_script);
                 return ctx.getString(R.string.activity_tool_read_scripts);
             default:
                 return ctx.getString(R.string.activity_tool_unknown);
@@ -217,20 +283,81 @@ final class ActivityLog {
     }
 
     private static String resultText(Context ctx, String result) {
+        if (result == null) return "";
         switch (result) {
             case "ok":
             case "sent":
-                return ctx.getString(R.string.activity_result_done);
+                return ctx.getString(R.string.activity_result_ok);
             case "not_sent":
-                return ctx.getString(R.string.activity_result_not_sent);
             case "sent_failed":
-                return ctx.getString(R.string.activity_result_sent_failed);
             case "failed":
                 return ctx.getString(R.string.activity_result_failed);
             case "unknown":
                 return ctx.getString(R.string.activity_result_unknown);
             default:
                 return "";
+        }
+    }
+
+    private static String errorCodeText(Context ctx, String code) {
+        if (code == null || code.isEmpty()) return "";
+        switch (code) {
+            case "no_active_window":
+                return ctx.getString(R.string.activity_err_no_active_window);
+            case "stale_node":
+            case "stale_screenshot":
+                return ctx.getString(R.string.activity_err_stale_node);
+            case "action_timeout":
+            case "gesture_timeout":
+                return ctx.getString(R.string.activity_err_action_timeout);
+            case "wait_timeout":
+                return ctx.getString(R.string.activity_err_wait_timeout);
+            case "busy":
+            case "in_flight":
+                return ctx.getString(R.string.activity_err_busy);
+            case "device_locked":
+                return ctx.getString(R.string.activity_err_device_locked);
+            case "screen_off":
+                return ctx.getString(R.string.activity_err_screen_off);
+            case "virtual_display_not_active":
+                return ctx.getString(R.string.activity_err_virtual_display_not_active);
+            case "virtual_display_unavailable":
+                return ctx.getString(R.string.activity_err_virtual_display_unavailable);
+            case "blocked_app":
+            case "blocked_notification":
+            case "blocked_scheme":
+                return ctx.getString(R.string.activity_err_blocked_app);
+            case "protected_ui":
+            case "protected_app":
+                return ctx.getString(R.string.activity_err_protected_ui);
+            case "paused":
+                return ctx.getString(R.string.activity_err_paused);
+            case "permission":
+            case "insufficient_scope":
+                return ctx.getString(R.string.activity_err_permission);
+            case "no_match":
+            case "not_found":
+                return ctx.getString(R.string.activity_err_no_match);
+            case "app_not_found":
+                return ctx.getString(R.string.activity_err_app_not_found);
+            case "app_in_use_on_main":
+                return ctx.getString(R.string.activity_err_app_in_use_on_main);
+            case "screenshot_failed":
+            case "screenshot_timeout":
+            case "no_screenshot":
+                return ctx.getString(R.string.activity_err_screenshot_failed);
+            case "shell_required":
+                return ctx.getString(R.string.activity_err_shell_required);
+            case "accessibility_disabled":
+            case "accessibility_not_bound":
+                return ctx.getString(R.string.activity_err_accessibility_disabled);
+            case "bridge_timeout":
+            case "bridge_unreachable":
+            case "bridge_interrupted":
+            case "request_cancelled":
+                return ctx.getString(R.string.activity_err_network);
+            default:
+                return ctx.getString(R.string.activity_err_other);
         }
     }
 

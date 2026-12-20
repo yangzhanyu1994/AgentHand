@@ -385,12 +385,12 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "call_status",
-		"description": "Cellular call companion status: answer mode, default_sim_slot, available sim_cards, audio probe, active call_id, incoming_tasks, scheduled_tasks, and recent call history with transcripts.",
+		"description": "Cellular call companion status: answer mode, default_sim_slot, available sim_cards, audio probe, detail (always present: empty string when ready, or missing prerequisites), active call_id, incoming_tasks, scheduled_tasks, and recent call history with transcripts.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
 		"name":        "call_summaries",
-		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids and optional long-polling (wait_ms up to 25000).",
+		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 25000).",
 		"inputSchema": schema(nil, map[string]any{
 			"unread_only": prop("boolean", "Default true: return only summaries not yet acknowledged via ack_ids (oldest first). Set false to return recent summaries regardless of ack state."),
 			"ack_ids": map[string]any{
@@ -408,8 +408,9 @@ var mcpTools = []map[string]any{
 				"type":        "integer",
 				"minimum":     0,
 				"maximum":     25000,
-				"description": "Optional long-poll wait in milliseconds (0-25000, default 0). When unread_only is true and no unread summaries exist yet, waits until a call finishes or wait_ms elapses.",
+				"description": "Optional long-poll wait in milliseconds (0-25000, default 0). Ignored when ack_ids is non-empty unless wait_after_ack is true; otherwise waits until a call finishes or wait_ms elapses when unread_only is true and no unread summaries exist yet.",
 			},
+			"wait_after_ack": prop("boolean", "Default false. Set true to still long-poll up to wait_ms after acknowledging ack_ids."),
 		}),
 	},
 	{

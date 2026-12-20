@@ -135,11 +135,11 @@ var activityCodes = func() map[string]bool {
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",
 		"ime_text_unavailable", "ime_unsupported", "ime_unverified", "in_flight", "insufficient_scope", "internal_error",
-		"invalid_args", "invalid_number", "invalid_regex", "invalid_url", "launch_failed", "manual_takeover", "no_active_window",
+		"invalid_action", "invalid_args", "invalid_number", "invalid_regex", "invalid_url", "launch_failed", "manual_takeover", "missing_instruction", "no_active_window",
 		"no_focused_field", "no_handler", "no_ime_action", "no_incall", "no_list", "no_match", "no_screenshot",
-		"no_scroll_area", "node_disabled", "not_editable", "not_replyable", "not_ringing", "not_scrollable", "not_visible",
+		"no_scroll_area", "node_disabled", "not_editable", "not_found", "not_replyable", "not_ringing", "not_scrollable", "not_visible",
 		"notification_changed", "notification_gone", "notification_listener_disabled", "obscured",
-		"operation_id_conflict", "out_of_bounds", "paused", "permission", "protected_app", "protected_ui", "reached_end", "request_cancelled", "revoked",
+		"operation_id_conflict", "out_of_bounds", "past_time", "paused", "permission", "protected_app", "protected_ui", "reached_end", "request_cancelled", "revoked",
 		"screen_off", "screenshot_failed", "screenshot_timeout", "script_changed", "script_delete_failed",
 		"script_disabled", "script_not_approved", "script_not_found", "script_policy_blocked",
 		"script_save_failed", "set_text_failed", "shell_required", "stale_node", "stale_screenshot", "telecom", "unknown_action", "unknown_call", "unknown_tool",
@@ -168,6 +168,8 @@ type activityEntry struct {
 	ClientID   string `json:"client_id,omitempty"`
 	ClientName string `json:"client_name,omitempty"`
 	Tool       string `json:"tool,omitempty"`
+	// App is the Android package name of the app acted on (strictly validated).
+	App string `json:"app,omitempty"`
 	// Script is the name of a saved script; Steps is how many phone actions
 	// a script run took.
 	Script     string `json:"script,omitempty"`
@@ -198,8 +200,20 @@ func (e activityEntry) quiet() bool {
 // same reports whether two entries differ only in when they happened.
 func (e activityEntry) same(o activityEntry) bool {
 	return e.Kind == o.Kind && e.ClientID == o.ClientID && e.ClientName == o.ClientName &&
-		e.Tool == o.Tool && e.Script == o.Script && e.Steps == o.Steps &&
+		e.Tool == o.Tool && e.App == o.App && e.Script == o.Script && e.Steps == o.Steps &&
 		e.Result == o.Result && e.ErrorCode == o.ErrorCode && e.Detail == o.Detail
+}
+
+// activityAppPattern accepts only standard Android package identifiers (at least
+// two dot-separated segments) so arbitrary text, URLs or secrets are never stored.
+var activityAppPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
+
+func activityApp(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) == 0 || len(s) > 100 || !activityAppPattern.MatchString(s) {
+		return ""
+	}
+	return s
 }
 
 // activityLink finds what reads as a link, a host or a package name.
@@ -270,6 +284,7 @@ func sanitizeActivity(e activityEntry) (activityEntry, bool) {
 		if _, ok := toolActions[e.Tool]; !ok {
 			e.Tool = activityUnknownTool
 		}
+		e.App = strings.Clone(activityApp(e.App))
 		if !activityResults[e.Result] {
 			e.Result = activityFailed
 		}
@@ -277,7 +292,7 @@ func sanitizeActivity(e activityEntry) (activityEntry, bool) {
 			e.ErrorCode = activityOtherCode
 		}
 	} else {
-		e.Tool, e.Result, e.ErrorCode, e.Steps, e.DurationMS = "", "", "", 0, 0
+		e.Tool, e.App, e.Result, e.ErrorCode, e.Steps, e.DurationMS = "", "", "", "", 0, 0
 	}
 	e.Steps = max(e.Steps, 0)
 	e.DurationMS = max(e.DurationMS, 0)
@@ -548,6 +563,9 @@ type activitySummary struct {
 	// LastAt and LastClient are the latest tool call; 0 and "" without one.
 	LastAt     int64  `json:"last_at"`
 	LastClient string `json:"last_client"`
+	LastTool   string `json:"last_tool,omitempty"`
+	LastApp    string `json:"last_app,omitempty"`
+	LastResult string `json:"last_result,omitempty"`
 }
 
 func (l *activityLog) summary() activitySummary {
@@ -562,7 +580,13 @@ func (l *activityLog) summary() activitySummary {
 			continue
 		}
 		if e := g.entries[len(g.entries)-1]; e.LastAt >= s.LastAt {
-			s = activitySummary{LastAt: e.LastAt, LastClient: e.ClientName}
+			s = activitySummary{
+				LastAt:     e.LastAt,
+				LastClient: e.ClientName,
+				LastTool:   e.Tool,
+				LastApp:    e.App,
+				LastResult: e.Result,
+			}
 			if s.LastClient == "" {
 				s.LastClient = e.ClientID
 			}
@@ -643,6 +667,8 @@ func (a *App) recordDecision(req *approvalRequest, status, policy string) {
 type callNote struct {
 	// script is the saved script the call was about, as it is saved.
 	script string
+	// app is the validated Android package name returned by the phone bridge.
+	app string
 	// code is why the call failed, where the answer's error_code may be one
 	// a script made up (an error it threw) or is missing (a screen that
 	// could not be read).
@@ -658,6 +684,36 @@ func noteFrom(ctx context.Context) *callNote {
 		return n
 	}
 	return &callNote{}
+}
+
+// noteApp records the validated Android package name from a raw phone bridge response.
+func noteApp(ctx context.Context, res json.RawMessage) {
+	if len(res) == 0 {
+		return
+	}
+	var m struct {
+		Package string   `json:"package"`
+		VirtPkg string   `json:"virtual_foreground_package"`
+		FgPkg   string   `json:"foreground_package"`
+		Closed  []string `json:"closed"`
+		Screen  struct {
+			Package string `json:"package"`
+		} `json:"screen"`
+	}
+	if json.Unmarshal(res, &m) != nil {
+		return
+	}
+	for _, cand := range []string{m.Screen.Package, m.Package, m.VirtPkg, m.FgPkg} {
+		if pkg := activityApp(cand); pkg != "" {
+			noteFrom(ctx).app = pkg
+			return
+		}
+	}
+	if len(m.Closed) > 0 {
+		if pkg := activityApp(m.Closed[0]); pkg != "" {
+			noteFrom(ctx).app = pkg
+		}
+	}
 }
 
 // noteScreenError notes the error of a screen that could not be read: the
@@ -684,7 +740,13 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 		e := activityEntry{Kind: activityCall, At: started.UnixMilli(), Tool: name, Script: note.script,
 			ClientID: caller.ClientID, ClientName: caller.ClientName,
 			DurationMS: a.now().Sub(started).Milliseconds()}
-		e.Result, e.ErrorCode, e.Steps = callOutcome(answer)
+		e.Result, e.ErrorCode, e.Steps, e.App = callOutcome(answer)
+		if note.app != "" {
+			e.App = note.app
+		}
+		if e.App == "" && (name == "phone_open_app" || name == "phone_close_app") {
+			e.App = activityApp(optString(args, "app"))
+		}
 		if note.code != "" {
 			e.ErrorCode = note.code
 			if e.Result == activityOK {
@@ -704,16 +766,23 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 // callOutcome reads how a call ended from its answer. The text of a tool
 // result starts with the JSON fields of the result, except when there is
 // nothing but a screen to show.
-func callOutcome(resp map[string]any) (result, code string, steps int) {
+func callOutcome(resp map[string]any) (result, code string, steps int, app string) {
 	res, _ := resp["result"].(map[string]any)
 	if res == nil {
-		return activityFailed, "", 0
+		return activityFailed, "", 0, ""
 	}
 	var m struct {
 		OK        *bool  `json:"ok"`
 		Outcome   string `json:"outcome"`
 		ErrorCode string `json:"error_code"`
 		Calls     int    `json:"calls"`
+		Package   string `json:"package"`
+		VirtPkg   string `json:"virtual_foreground_package"`
+		FgPkg     string `json:"foreground_package"`
+		Closed    []string `json:"closed"`
+		Screen    struct {
+			Package string `json:"package"`
+		} `json:"screen"`
 	}
 	content, _ := res["content"].([]map[string]any)
 	for _, c := range content {
@@ -721,6 +790,15 @@ func callOutcome(resp map[string]any) (result, code string, steps int) {
 			_ = json.NewDecoder(strings.NewReader(text)).Decode(&m)
 			break
 		}
+	}
+	for _, cand := range []string{m.Screen.Package, m.Package, m.VirtPkg, m.FgPkg} {
+		if pkg := activityApp(cand); pkg != "" {
+			app = pkg
+			break
+		}
+	}
+	if app == "" && len(m.Closed) > 0 {
+		app = activityApp(m.Closed[0])
 	}
 	isError, _ := res["isError"].(bool)
 	failed := isError || m.ErrorCode != "" || m.OK != nil && !*m.OK
@@ -740,7 +818,7 @@ func callOutcome(resp map[string]any) (result, code string, steps int) {
 		// fits on the screen.
 		result = activityOK
 	}
-	return result, m.ErrorCode, m.Calls
+	return result, m.ErrorCode, m.Calls, app
 }
 
 // controlActivity is GET /control/activity: the whole log, latest first.

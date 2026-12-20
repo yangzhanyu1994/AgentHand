@@ -47,6 +47,7 @@ public final class VolcRealtimeSession implements AutoCloseable {
 
     private enum Phase { CONNECTING, CREATING, ACTIVE, ENDING, ENDED }
 
+    private final Object stateLock = new Object();
     private final String systemPrompt;
     private final String speaker;
     private final EventListener events;
@@ -57,8 +58,6 @@ public final class VolcRealtimeSession implements AutoCloseable {
     private CountDownLatch ready = new CountDownLatch(1);
     private volatile RealtimeError lastError;
     private boolean muted;
-    private final List<byte[]> audioQueue = new ArrayList<>();
-    private boolean audioActive;
 
     public VolcRealtimeSession(String systemPrompt, String speaker, EventListener events) {
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt;
@@ -72,7 +71,7 @@ public final class VolcRealtimeSession implements AutoCloseable {
             URI uri = URI.create(VolcRealtimeProtocol.ENDPOINT);
             socket = new SimpleWebSocket(uri, credentials.headers(), new SimpleWebSocket.Listener() {
                 @Override public void onOpen() {
-                    synchronized (VolcRealtimeSession.this) {
+                    synchronized (stateLock) {
                         phase = Phase.CREATING;
                     }
                     sendRaw(safeCreate());
@@ -94,7 +93,11 @@ public final class VolcRealtimeSession implements AutoCloseable {
             if (!ready.await(timeoutMs, TimeUnit.MILLISECONDS)) {
                 throw new RealtimeError(Kind.TIMEOUT, null);
             }
-            if (phase != Phase.ACTIVE) {
+            Phase curPhase;
+            synchronized (stateLock) {
+                curPhase = phase;
+            }
+            if (curPhase != Phase.ACTIVE) {
                 throw lastError != null ? lastError : new RealtimeError(Kind.PROVIDER, null);
             }
         } catch (RealtimeError e) {
@@ -129,32 +132,50 @@ public final class VolcRealtimeSession implements AutoCloseable {
         }
     }
 
-    public synchronized boolean sendPcm16(byte[] bytes, int count) {
-        if (phase != Phase.ACTIVE || muted || count < 2 || count > bytes.length
+    public boolean sendPcm16(byte[] bytes, int count) {
+        if (bytes == null || count < 2 || count > bytes.length
                 || count > VolcRealtimeProtocol.MAX_INPUT_BYTES || (count % 2) != 0) {
             return false;
         }
+        SimpleWebSocket sock;
+        synchronized (stateLock) {
+            if (phase != Phase.ACTIVE || muted || socket == null) return false;
+            sock = socket;
+        }
         try {
-            return sendRaw(VolcRealtimeProtocol.audio(nextId(), bytes, count));
+            return sock.sendText(VolcRealtimeProtocol.audio(nextId(), bytes, count));
         } catch (Exception e) {
             return false;
         }
     }
 
-    public synchronized boolean sendGreeting(String text) {
-        if (phase != Phase.ACTIVE || text == null || text.trim().isEmpty() || text.length() > 1024) return false;
+    public boolean sendGreeting(String text) {
+        if (text == null || text.trim().isEmpty() || text.length() > 1024) return false;
+        SimpleWebSocket sock;
+        synchronized (stateLock) {
+            if (phase != Phase.ACTIVE || socket == null) return false;
+            sock = socket;
+        }
         try {
-            return sendRaw(VolcRealtimeProtocol.greeting(nextId(), text));
+            return sock.sendText(VolcRealtimeProtocol.greeting(nextId(), text));
         } catch (Exception e) {
             return false;
         }
     }
 
-    public synchronized boolean setMuted(boolean value) {
-        if (phase != Phase.ACTIVE || muted == value) return phase == Phase.ACTIVE;
+    public boolean setMuted(boolean value) {
+        SimpleWebSocket sock;
+        synchronized (stateLock) {
+            if (phase != Phase.ACTIVE) return false;
+            if (muted == value) return true;
+            sock = socket;
+            if (sock == null) return false;
+        }
         try {
-            if (sendRaw(VolcRealtimeProtocol.mute(nextId(), value))) {
-                muted = value;
+            if (sock.sendText(VolcRealtimeProtocol.mute(nextId(), value))) {
+                synchronized (stateLock) {
+                    if (phase == Phase.ACTIVE) muted = value;
+                }
                 return true;
             }
         } catch (Exception ignored) {
@@ -162,33 +183,50 @@ public final class VolcRealtimeSession implements AutoCloseable {
         return false;
     }
 
-    private synchronized boolean sendRaw(String json) {
-        if (socket == null || phase == Phase.ENDED) return false;
-        return socket.sendText(json);
+    private boolean sendRaw(String json) {
+        SimpleWebSocket sock;
+        synchronized (stateLock) {
+            if (socket == null || phase == Phase.ENDED) return false;
+            sock = socket;
+        }
+        return sock.sendText(json);
     }
 
-    private synchronized void handleFrame(String text) {
+    private void handleFrame(String text) {
         VolcRealtimeProtocol.Frame frame = VolcRealtimeProtocol.parse(text);
         if (frame == null) {
-            if (phase == Phase.CREATING || phase == Phase.ACTIVE) {
+            boolean shouldFail;
+            synchronized (stateLock) {
+                shouldFail = phase == Phase.CREATING || phase == Phase.ACTIVE;
+            }
+            if (shouldFail) {
                 end(new RealtimeError(Kind.PROTOCOL, null));
             }
             return;
         }
         String type = frame.type;
         events.onEvent(type);
-        if (VolcRealtimeProtocol.SESSION_CREATED.equals(type) && phase == Phase.CREATING) {
-            phase = Phase.ACTIVE;
-            ready.countDown();
-        } else if (VolcRealtimeProtocol.SESSION_CLOSED.equals(type)) {
+        boolean activeNow;
+        synchronized (stateLock) {
+            if (VolcRealtimeProtocol.SESSION_CREATED.equals(type) && phase == Phase.CREATING) {
+                phase = Phase.ACTIVE;
+                ready.countDown();
+            }
+            activeNow = (phase == Phase.ACTIVE);
+        }
+        if (VolcRealtimeProtocol.SESSION_CLOSED.equals(type)) {
             end(null);
-        } else if (VolcRealtimeProtocol.ERROR.equals(type)) {
+            return;
+        }
+        if (VolcRealtimeProtocol.ERROR.equals(type)) {
             Long code = frame.errorCode;
             Kind kind = code != null && (code == 401L || code == 403L) ? Kind.AUTH
                     : code != null && code == 429L ? Kind.RATE_LIMITED : Kind.PROVIDER;
             end(new RealtimeError(kind, code));
+            return;
         }
-        if (phase != Phase.ACTIVE) return;
+        if (!activeNow) return;
+        // 绝不在锁内派发外部回调，避免上行管道写背压阻塞 sendPcm16 下行消费
         if (VolcRealtimeProtocol.USER_STARTED.equals(type)) {
             events.onUserSpeaking();
         } else if (VolcRealtimeProtocol.USER_DELTA.equals(type)) {
@@ -217,17 +255,21 @@ public final class VolcRealtimeSession implements AutoCloseable {
         return "e" + seq.incrementAndGet();
     }
 
-    private synchronized void end(RealtimeError error) {
-        if (phase == Phase.ENDED) return;
-        phase = Phase.ENDED;
-        if (error != null) lastError = error;
-        ready.countDown();
-        if (socket != null) {
+    private void end(RealtimeError error) {
+        SimpleWebSocket toClose;
+        synchronized (stateLock) {
+            if (phase == Phase.ENDED) return;
+            phase = Phase.ENDED;
+            if (error != null) lastError = error;
+            ready.countDown();
+            toClose = socket;
+            socket = null;
+        }
+        if (toClose != null) {
             try {
-                socket.close();
+                toClose.close();
             } catch (Exception ignored) {
             }
-            socket = null;
         }
         if (error != null) events.onError(error);
         events.onClosed();
@@ -238,14 +280,20 @@ public final class VolcRealtimeSession implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        if (phase == Phase.ENDED) return;
-        try {
+    public void close() {
+        SimpleWebSocket sock = null;
+        synchronized (stateLock) {
+            if (phase == Phase.ENDED) return;
             if (phase == Phase.ACTIVE || phase == Phase.CREATING) {
                 phase = Phase.ENDING;
-                sendRaw(VolcRealtimeProtocol.close(nextId()));
+                sock = socket;
             }
-        } catch (Exception ignored) {
+        }
+        if (sock != null) {
+            try {
+                sock.sendText(VolcRealtimeProtocol.close(nextId()));
+            } catch (Exception ignored) {
+            }
         }
         end(null);
     }

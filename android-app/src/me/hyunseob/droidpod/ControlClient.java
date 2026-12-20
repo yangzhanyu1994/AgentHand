@@ -110,6 +110,9 @@ final class ControlClient {
                 bs.savedScripts = Collections.unmodifiableList(scripts);
                 bs.activityLastAt = activity == null ? 0L : activity.optLong("last_at", 0L);
                 bs.activityLastClient = activity == null ? "" : activity.optString("last_client", "");
+                bs.activityLastTool = activity == null ? "" : activity.optString("last_tool", "");
+                bs.activityLastApp = activity == null ? "" : activity.optString("last_app", "");
+                bs.activityLastResult = activity == null ? "" : activity.optString("last_result", "");
                 if (line != null) {
                     bs.webhookLastOk = ok;
                     bs.webhookLast = line;
@@ -344,6 +347,9 @@ final class ControlClient {
         BridgeState.update(bs -> {
             bs.activityLastAt = 0L;
             bs.activityLastClient = "";
+            bs.activityLastTool = "";
+            bs.activityLastApp = "";
+            bs.activityLastResult = "";
         });
     }
 

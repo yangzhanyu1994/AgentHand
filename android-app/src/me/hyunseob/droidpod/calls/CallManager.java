@@ -408,16 +408,25 @@ public final class CallManager {
             VolcRealtimeSession session = new VolcRealtimeSession(prompt, settings.speaker(),
                     new VolcRealtimeSession.EventListener() {
                         @Override public void onUserSpeaking() {
+                            t.userHasSpoken = true;
                             AiSession s = aiSession;
-                            if (s != null && s.bridge != null) {
-                                io.execute(() -> {
-                                    try {
-                                        s.bridge.flushCallAudio(s.owner);
-                                    } catch (Exception ignored) { }
-                                });
+                            if (s != null) {
+                                if (s.bridge_pcm != null) {
+                                    s.bridge_pcm.clearAssistantPlaybackQueue();
+                                }
+                                if (s.bridge != null) {
+                                    io.execute(() -> {
+                                        try {
+                                            s.bridge.flushCallAudio(s.owner);
+                                        } catch (Exception ignored) { }
+                                    });
+                                }
                             }
                         }
                         @Override public void onUserTranscript(String text, boolean isFinal) {
+                            if (text != null && !text.trim().isEmpty()) {
+                                t.userHasSpoken = true;
+                            }
                             if (isFinal) {
                                 t.commitTranscript("user", text);
                             } else {
@@ -425,6 +434,8 @@ public final class CallManager {
                             }
                         }
                         @Override public void onAssistantAudio(byte[] pcm) {
+                            if (t.shouldDropPostGreetingAudio()) return;
+                            t.greetingSawAudio = true;
                             t.recordAssistantAudio(pcm != null ? pcm.length : 0);
                             AiSession s = aiSession;
                             if (s != null && s.bridge_pcm != null) {
@@ -432,13 +443,33 @@ public final class CallManager {
                             }
                         }
                         @Override public void onAssistantText(String delta) {
+                            if (t.shouldDropPostGreetingText()) return;
+                            if (delta != null && !delta.trim().isEmpty()) {
+                                t.greetingSawText = true;
+                            }
                             t.appendDelta("assistant", delta);
                         }
                         @Override public void onAssistantDone(String fullText) {
-                            t.commitTranscript("assistant", fullText);
+                            if (t.shouldDropPostGreetingDone()) {
+                                t.clearPendingAssistant();
+                                return;
+                            }
+                            t.commitAssistantTranscript(fullText);
+                            if (t.greetingConfigured && !t.userHasSpoken) {
+                                t.greetingTextCommitted = true;
+                            }
                         }
                         @Override public void onEvent(String type) {
                             t.recordVolcEvent(type);
+                            if (t.greetingConfigured && !t.userHasSpoken) {
+                                if (VolcRealtimeProtocol.AUDIO_DONE.equals(type) && t.greetingSawAudio) {
+                                    t.greetingAudioDone = true;
+                                } else if (VolcRealtimeProtocol.RESPONSE_DONE.equals(type)
+                                        && (t.greetingSawAudio || t.greetingSawText)) {
+                                    t.greetingAudioDone = true;
+                                    t.greetingResponseDone = true;
+                                }
+                            }
                         }
                         @Override public void onError(VolcRealtimeSession.RealtimeError error) {
                             t.lastVolcError = error != null ? error.getMessage() : "volc_error";
@@ -487,6 +518,10 @@ public final class CallManager {
                             && (svc.telecomMuted() == null || !svc.telecomMuted())) {
                         SystemClock.sleep(40);
                     }
+                    // 静音回调通常早于 aiSession 赋值到达，此处补齐租约确认，确保人工取消静音时立刻触发 user_takeover
+                    if (Boolean.TRUE.equals(svc.telecomMuted())) {
+                        lease.observeTelecomMute(true);
+                    }
                 }
                 AudioOwner owner = new AudioOwner();
                 Bundle open = bridge.openCallAudio(settings.audioModeWire(), owner);
@@ -514,6 +549,12 @@ public final class CallManager {
                 session = t.pendingSession;
                 String greet = t.outgoing ? settings.outgoingGreeting() : settings.greeting();
                 if (t.customOpening != null && !t.customOpening.isEmpty()) greet = t.customOpening;
+                String trimmedGreet = greet != null ? greet.trim() : "";
+                t.greetingConfigured = !trimmedGreet.isEmpty();
+                t.sentGreetingText = trimmedGreet;
+                if (!t.outgoing && t.matchedTaskId != null && !t.matchedTaskId.isEmpty()) {
+                    t.taskKind = "incoming_task";
+                }
                 CallPcmBridge pcm = new CallPcmBridge(
                         new FileInputStream(down.getFileDescriptor()),
                         new FileOutputStream(up.getFileDescriptor()),
@@ -534,8 +575,8 @@ public final class CallManager {
                 if (!t.outgoing && t.matchedTaskId != null && t.matchedTaskOneShot) {
                     incomingTasks.markCompleted(t.matchedTaskId);
                 }
-                if (greet != null && !greet.trim().isEmpty()) {
-                    t.commitTranscript("assistant", greet.trim());
+                if (!trimmedGreet.isEmpty()) {
+                    t.commitTranscript("assistant", trimmedGreet);
                 }
                 pcm.start();
             } catch (Exception e) {
@@ -650,6 +691,7 @@ public final class CallManager {
         if (t.endReason != null && !t.endReason.isEmpty()) o.put("end_reason", t.endReason);
         o.put("takeover", t.takeover);
         o.put("goal", t.goal);
+        if (t.taskKind != null && !t.taskKind.isEmpty()) o.put("task_kind", t.taskKind);
         o.put("transcript", t.transcriptJson());
         o.put("diagnostics", t.diagnosticsJson());
         return o;
@@ -669,6 +711,7 @@ public final class CallManager {
         o.put("audio_verified", settings.audioVerified());
         o.put("webhook_configured", Webhooks.isConfigured(app));
         ShellBridge bridge = ShellManager.get().bridge();
+        String probeReason = "";
         if (bridge != null) {
             try {
                 Bundle probe = bridge.probeCallAudio(settings.audioModeWire());
@@ -676,7 +719,12 @@ public final class CallManager {
                     ShellManager.get().rebindShizukuUserServiceIfNeeded(app);
                     detail = "old_shell_helper_rebinding";
                 }
-                if (probe != null) o.put("audio_probe", bundleToJson(probe));
+                if (probe != null) {
+                    o.put("audio_probe", bundleToJson(probe));
+                    if (!probe.getBoolean("ready", false)) {
+                        probeReason = probe.getString("reason", "");
+                    }
+                }
             } catch (Exception ignored) { }
         }
         o.put("scheduled_tasks", tasks.toJson());
@@ -701,7 +749,17 @@ public final class CallManager {
             }
             o.put("diagnostics", active.diagnosticsJson());
         }
-        if (detail != null) o.put("detail", detail);
+        String statusDetail = CallPolicy.buildStatusDetail(
+                settings.enabled(),
+                access.hasPhonePermissions(),
+                bridge != null,
+                access.supported(),
+                access.ready(),
+                settings.audioVerified(),
+                credentials.configured(),
+                detail,
+                probeReason);
+        o.put("detail", statusDetail);
         return o;
     }
 
@@ -719,7 +777,8 @@ public final class CallManager {
         boolean unreadOnly = p == null || p.optBoolean("unread_only", true);
         int limit = Math.max(1, Math.min(100, p != null ? p.optInt("limit", 20) : 20));
         long waitMs = Math.max(0L, Math.min(25_000L, p != null ? p.optLong("wait_ms", 0L) : 0L));
-        if (unreadOnly && waitMs > 0L) {
+        boolean waitAfterAck = p != null && p.optBoolean("wait_after_ack", false);
+        if (CallPolicy.shouldWaitForSummaries(unreadOnly, waitMs, ackIds.size(), waitAfterAck)) {
             history.waitForUnreadSummary(waitMs);
         }
         JSONObject o = new JSONObject();
@@ -764,7 +823,8 @@ public final class CallManager {
             ok.put("effective_sim_slot", effectiveSlot);
             return ok;
         }
-        return dialNow(number, goal, opening, simSlot);
+        String scheduledTaskId = p.optString("scheduled_task_id", "").trim();
+        return dialNow(number, goal, opening, simSlot, scheduledTaskId.isEmpty() ? "" : "scheduled_dial");
     }
 
     /** 统一远程管理来电接听任务与预约外呼任务（供 MCP call_tasks 调用）。 */
@@ -973,7 +1033,7 @@ public final class CallManager {
         return ok;
     }
 
-    private JSONObject dialNow(String number, String goal, String opening, int requestedSimSlot) throws Exception {
+    private JSONObject dialNow(String number, String goal, String opening, int requestedSimSlot, String taskKind) throws Exception {
         if (app.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             return error("permission", "CALL_PHONE not granted");
         }
@@ -982,6 +1042,7 @@ public final class CallManager {
         int effectiveSlot = CallPolicy.resolveEffectiveSimSlot(requestedSimSlot, settings.defaultSimSlot());
         Tracked t = new Tracked(null);
         t.outgoing = true;
+        t.taskKind = taskKind != null ? taskKind : "";
         t.number = number;
         t.name = PhoneContacts.displayName(app, number);
         t.goal = goal;
@@ -1290,6 +1351,15 @@ public final class CallManager {
         String customOpening;
         String matchedTaskId;
         boolean matchedTaskOneShot;
+        String taskKind = "";
+        volatile boolean greetingConfigured;
+        volatile boolean greetingSawAudio;
+        volatile boolean greetingSawText;
+        volatile boolean greetingAudioDone;
+        volatile boolean greetingResponseDone;
+        volatile boolean greetingTextCommitted;
+        volatile boolean userHasSpoken;
+        volatile String sentGreetingText = "";
         String endReason;
         String lastVolcError;
         long startedAt;
@@ -1318,6 +1388,39 @@ public final class CallManager {
             if (next != null && next.getDetails() != null && next.getDetails().getHandle() != null) {
                 number = next.getDetails().getHandle().getSchemeSpecificPart();
             }
+        }
+
+        boolean shouldDropPostGreetingAudio() {
+            return greetingConfigured && greetingAudioDone && !userHasSpoken;
+        }
+
+        boolean shouldDropPostGreetingText() {
+            return greetingConfigured && greetingResponseDone && !userHasSpoken;
+        }
+
+        boolean shouldDropPostGreetingDone() {
+            return greetingConfigured && greetingResponseDone && greetingTextCommitted && !userHasSpoken;
+        }
+
+        synchronized void clearPendingAssistant() {
+            pendingAssistant.setLength(0);
+        }
+
+        synchronized void commitAssistantTranscript(String fullText) {
+            String text = (fullText != null && !fullText.trim().isEmpty())
+                    ? fullText.trim() : pendingAssistant.toString().trim();
+            pendingAssistant.setLength(0);
+            if (text.isEmpty()) return;
+            // 首轮开场白已由 startAi 预先落盘，模型回传完全一致文本时不重复追加
+            if (!userHasSpoken && !sentGreetingText.isEmpty() && sentGreetingText.equals(text)
+                    && transcript.length() > 0) {
+                JSONObject last = transcript.optJSONObject(transcript.length() - 1);
+                if (last != null && "assistant".equals(last.optString("role"))
+                        && text.equals(last.optString("text"))) {
+                    return;
+                }
+            }
+            appendTranscriptLine("assistant", text);
         }
 
         synchronized void appendDelta(String role, String delta) {

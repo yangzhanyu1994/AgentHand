@@ -134,27 +134,27 @@ final class ShellPolicyTest {
         Check.that(ShellPolicy.isVisibleMainTask(false, false, 0), "index 0 without field is fallback visible");
         Check.that(!ShellPolicy.isVisibleMainTask(false, false, 1), "index >0 without field is background");
 
-        // 6. 虚拟屏冻结判定与保活/防抖冷却（防切页瞬态与静态页面误杀）
+        // 6. 虚拟屏冻结判定与保活/防抖冷却（防切页瞬态与夜间静态页面误杀）
         Check.that(!ShellPolicy.isVirtualDisplayFrozen(0, 60_000L, true),
                 "static reading page without inputs never trips freeze");
-        Check.that(!ShellPolicy.isVirtualDisplayFrozen(2, 5_000L, true),
-                "2 stuck inputs with fresh frame not frozen yet");
-        Check.that(!ShellPolicy.isVirtualDisplayFrozen(1, 500L, false),
-                "single stuck input without visible frame does not immediately kill display");
-        Check.that(ShellPolicy.isVirtualDisplayFrozen(2, 500L, false),
-                "2 consecutive stuck inputs without visible frame triggers freeze");
-        Check.that(ShellPolicy.isVirtualDisplayFrozen(3, 1_000L, true),
-                "3 consecutive stuck inputs triggers freeze");
-        Check.that(ShellPolicy.isVirtualDisplayFrozen(2, 15_000L, true),
-                "2 stuck inputs with 15s stale frame triggers freeze");
+        Check.that(!ShellPolicy.isVirtualDisplayFrozen(4, 5_000L, true),
+                "4 stuck inputs with fresh frame not frozen yet");
+        Check.that(!ShellPolicy.isVirtualDisplayFrozen(2, 500L, false),
+                "2 stuck inputs without visible frame does not immediately kill display");
+        Check.that(ShellPolicy.isVirtualDisplayFrozen(3, 500L, false),
+                "3 consecutive stuck inputs without visible frame triggers freeze");
+        Check.that(ShellPolicy.isVirtualDisplayFrozen(5, 1_000L, true),
+                "5 consecutive stuck inputs triggers freeze");
+        Check.that(ShellPolicy.isVirtualDisplayFrozen(3, 45_000L, true),
+                "3 stuck inputs with 45s stale frame triggers freeze");
         Check.that(ShellPolicy.VIRTUAL_DISPLAY_IDLE_RELEASE_GRACE_MS >= 180_000L,
                 "virtual display idle grace keeps app alive across multi-turn thinking");
         Check.that(ShellPolicy.canRebuildVirtualDisplay(10_000L, 0L),
                 "first virtual display rebuild is always allowed");
-        Check.that(!ShellPolicy.canRebuildVirtualDisplay(20_000L, 10_000L),
-                "rebuild within cooldown window is blocked");
-        Check.that(ShellPolicy.canRebuildVirtualDisplay(25_000L, 10_000L),
-                "rebuild once cooldown elapses is allowed");
+        Check.that(!ShellPolicy.canRebuildVirtualDisplay(50_000L, 10_000L),
+                "rebuild within 60s cooldown window is blocked");
+        Check.that(ShellPolicy.canRebuildVirtualDisplay(70_000L, 10_000L),
+                "rebuild once 60s cooldown elapses is allowed");
 
         // 7. 无障碍服务列表安全解析与摘除/加回（绝不破坏其他无障碍服务）
         String pkg = "me.hyunseob.droidpod";
@@ -202,17 +202,19 @@ final class ShellPolicyTest {
         Check.that(ShellPolicy.shouldRelaunchOnVirtualDisplay(false),
                 "missing top task on virtual display allows launch");
 
-        // 10. 输入后虚拟屏重建守卫（防止局部文字/按钮变化较小误杀正在输入的页面）
+        // 10. 输入后虚拟屏重建守卫（只要活跃窗口仍在就绝不因静态页固定坐标操作拆屏）
         Check.that(!ShellPolicy.shouldRebuildAfterTrackedInput(false, false, false, Long.MAX_VALUE),
                 "not frozen never triggers input rebuild");
         Check.that(!ShellPolicy.shouldRebuildAfterTrackedInput(true, true, true, 5_000L),
                 "active window with fresh visible frame blocks destructive rebuild");
-        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, false, true, 1_000L),
-                "missing active window allows rebuild when frozen");
-        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, true, false, Long.MAX_VALUE),
-                "missing visible frame allows rebuild when frozen");
-        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, true, true, 15_000L),
-                "stale frame past threshold allows rebuild when frozen");
+        Check.that(!ShellPolicy.shouldRebuildAfterTrackedInput(true, true, true, 60_000L),
+                "active window still blocks destructive rebuild even on static page");
+        Check.that(!ShellPolicy.shouldRebuildAfterTrackedInput(true, true, false, Long.MAX_VALUE),
+                "active window blocks destructive rebuild on tracked input");
+        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, false, false, 1_000L),
+                "missing active window and frame allows rebuild when frozen");
+        Check.that(ShellPolicy.shouldRebuildAfterTrackedInput(true, false, true, 45_000L),
+                "missing active window with stale frame allows rebuild when frozen");
 
         // 11. Tailscale 断连宿主侧看门狗自愈策略
         Check.eq(ShellPolicy.TS_ACTION_NONE,

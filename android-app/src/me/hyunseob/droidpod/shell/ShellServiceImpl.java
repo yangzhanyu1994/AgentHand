@@ -1248,6 +1248,17 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         return d != null && d.getState() == Display.STATE_ON;
     }
 
+    private boolean isDisplayOn(int displayId) {
+        Display d = displayManager.getDisplay(displayId);
+        return d != null && d.getState() == Display.STATE_ON;
+    }
+
+    @Override
+    public boolean wakeDisplay(int displayId) {
+        if (displayId <= Display.DEFAULT_DISPLAY || !ownDisplay(displayId)) return false;
+        return ensureVirtualDisplayAwake(displayId);
+    }
+
     private boolean ensureVirtualDisplayAwake(int displayId) {
         if (isMainScreenOn()) {
             synchronized (awakeTasks) {
@@ -1306,11 +1317,20 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private void startKeepAwake(int displayId) {
         if (awakeUnavailable) return;
         ScheduledFuture<?> future = awakeExec.scheduleWithFixedDelay(() -> {
+            ensurePowerMethods();
+            if (powerService == null || (userActivityMethod == null && wakeWithDisplayMethod == null)) {
+                awakeUnavailable = true;
+                stopKeepAwake(displayId);
+                return;
+            }
             if (!isMainScreenOn()) {
-                if (wakeOwnDisplay(displayId)) {
-                    synchronized (awakeTasks) {
-                        if (awakeTasks.containsKey(displayId) && !wokenAt.containsKey(displayId)) {
-                            wokenAt.put(displayId, SystemClock.uptimeMillis());
+                // 夜间息屏后系统电源管理可能随时将独立虚拟屏置睡，每次心跳均核验真实显示状态并按需重唤醒
+                if (!isDisplayOn(displayId) || !wokenAt.containsKey(displayId)) {
+                    if (wakeOwnDisplay(displayId)) {
+                        synchronized (awakeTasks) {
+                            if (awakeTasks.containsKey(displayId)) {
+                                wokenAt.put(displayId, SystemClock.uptimeMillis());
+                            }
                         }
                     }
                 }
@@ -1319,10 +1339,8 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                     wokenAt.clear();
                 }
             }
-            if (!pokeDisplay(displayId)) {
-                awakeUnavailable = true;
-                stopKeepAwake(displayId);
-            }
+            // 单次 pokeDisplay 偶发失败不再永久关停保活定时任务
+            pokeDisplay(displayId);
         }, 0, AWAKE_PERIOD_MS, TimeUnit.MILLISECONDS);
         ScheduledFuture<?> prev;
         synchronized (awakeTasks) {
@@ -1356,19 +1374,33 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         synchronized (awakeTasks) {
             if (!awakeTasks.containsKey(displayId)) return;
         }
+        long now = SystemClock.uptimeMillis();
         Long t;
         synchronized (awakeTasks) {
             t = wokenAt.get(displayId);
         }
-        if (t == null) {
-            if (!wakeOwnDisplay(displayId)) return;
-            t = SystemClock.uptimeMillis();
-            synchronized (awakeTasks) {
-                if (awakeTasks.containsKey(displayId)) wokenAt.putIfAbsent(displayId, t);
+        boolean displayAwake = isDisplayOn(displayId);
+        boolean staleWake = t == null || (now - t) >= 8_000L;
+        if (!displayAwake || staleWake) {
+            boolean woke = wakeOwnDisplay(displayId);
+            if (!woke && !displayAwake) {
+                ensureVirtualDisplayAwake(displayId);
+                return;
             }
+            if (woke) {
+                t = SystemClock.uptimeMillis();
+                synchronized (awakeTasks) {
+                    if (awakeTasks.containsKey(displayId)) wokenAt.put(displayId, t);
+                }
+                if (!displayAwake) {
+                    long left = t + WAKE_SETTLE_MS - SystemClock.uptimeMillis();
+                    if (left > 0) SystemClock.sleep(left);
+                }
+            }
+        } else if (t != null) {
+            long left = t + WAKE_SETTLE_MS - now;
+            if (left > 0) SystemClock.sleep(left);
         }
-        long left = t + WAKE_SETTLE_MS - SystemClock.uptimeMillis();
-        if (left > 0) SystemClock.sleep(left);
         pokeDisplay(displayId);
     }
 

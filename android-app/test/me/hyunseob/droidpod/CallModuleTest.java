@@ -35,6 +35,7 @@ public final class CallModuleTest {
         testHandshakeStatusParsing();
         testSummaryAckStore();
         testReplyRulesAndIncomingTaskMatching();
+        testSummariesWaitAndStatusDetail();
         testReleaseCheck();
     }
 
@@ -287,6 +288,35 @@ public final class CallModuleTest {
         Check.eq(1, CallPolicy.resolveEffectiveSimSlot(1, 2), "explicit sim slot beats default");
         Check.eq(2, CallPolicy.resolveEffectiveSimSlot(0, 2), "unspecified sim slot falls back to default");
         Check.eq(0, CallPolicy.resolveEffectiveSimSlot(0, 0), "both default stays system default");
+    }
+
+    private static void testSummariesWaitAndStatusDetail() {
+        // 带 ack_ids 默认不再等待 wait_ms（除非显式 wait_after_ack=true）
+        Check.that(!CallPolicy.shouldWaitForSummaries(true, 20_000L, 5, false),
+                "ack_ids skips long-poll wait by default");
+        Check.that(CallPolicy.shouldWaitForSummaries(true, 20_000L, 5, true),
+                "wait_after_ack=true explicitly allows wait after ack");
+        Check.that(CallPolicy.shouldWaitForSummaries(true, 20_000L, 0, false),
+                "unread poll without ack_ids waits up to wait_ms");
+        Check.that(!CallPolicy.shouldWaitForSummaries(false, 20_000L, 0, false),
+                "unread_only=false never waits");
+        Check.that(!CallPolicy.shouldWaitForSummaries(true, 0L, 0, false),
+                "wait_ms=0 never waits");
+
+        // call_status detail 字段：全部就绪返回空串，缺项清晰写明
+        Check.eq("", CallPolicy.buildStatusDetail(true, true, true, true, true, true, true, "", ""),
+                "ready status returns empty detail string");
+        String missing = CallPolicy.buildStatusDetail(true, false, true, true, false, false, false, "", "no_audio");
+        Check.that(missing.contains("phone_permissions") && missing.contains("companion_permission")
+                        && missing.contains("volc_credentials") && missing.contains("call_audio_unverified")
+                        && missing.contains("no_audio"),
+                "missing prerequisites listed clearly in detail: " + missing);
+        Check.eq("missing: ai_call_disabled", CallPolicy.buildStatusDetail(false, true, true, true, true, true, true, "", ""),
+                "disabled call companion reports missing: ai_call_disabled");
+
+        // 开场白不重复指令校验
+        String prompt = CallPolicy.systemPrompt("", false, null);
+        Check.that(prompt.contains("严禁重复开场白"), "system prompt forbids repeating greeting");
     }
 
     private static void testReleaseCheck() {

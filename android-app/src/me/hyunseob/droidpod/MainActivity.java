@@ -129,6 +129,7 @@ public class MainActivity extends Activity {
     private boolean backCallbackRegistered = false;
 
     private static final String SEC_NETWORK = "network";
+    private static final String SEC_PAIRING = "pairing";
     private static final String SEC_CHECKS = "checks";
     private static final String SEC_CALL = "call";
     private static final String SEC_DISPLAY = "display";
@@ -139,21 +140,19 @@ public class MainActivity extends Activity {
 
     /** 当前展开的设置手风琴分组（null 表示全部收起，保持设置页清爽）。 */
     private String openSettingSection = null;
-    /** 主页配对卡片的手动展开覆盖；null 时按是否已有客户端自动决定。 */
-    private Boolean connectExpandedOverride = null;
     /** AI 电话设置内「火山凭据、开场白与人设」二级折叠状态。 */
     private boolean callCredsExpanded = false;
+    /** 主页最近 AI 通话分类筛选：0=全部, 1=呼入, 2=呼出, 3=计划任务。 */
+    private int recentCallFilter = 0;
 
-    // 主页 2×2 仪表板卡片与紧凑连接条
+    // 主页 2×2 仪表板卡片与运行动态单行
     private DashboardTile tileMcp;
     private DashboardTile tileCall;
     private DashboardTile tileCompanion;
     private DashboardTile tileProtect;
-    private TextView connectCodeSummary;
-    private TextView connectHintText;
-    private TextView connectArrowText;
-    private Button connectCopyUrlQuickBtn;
-    private LinearLayout connectBodyBox;
+    private TextView homeClientStatusText;
+    private TextView homeClientHealthBadge;
+    private final TextView[] recentCallFilterBtns = new TextView[4];
     private final Map<String, SettingAccordion> accordions = new LinkedHashMap<>();
     private Switch keepScreenSwitch;
     private TextView callCredsArrow;
@@ -662,7 +661,7 @@ public class MainActivity extends Activity {
         tasksCard.addView(homeTasksListBox, topMargin(10));
         container.addView(tasksCard, topMargin(12));
 
-        // 5) 最近 AI 通话记录卡片（点击可查看完整双方逐字稿）
+        // 5) 最近 AI 通话记录卡片（按全部 / 呼入 / 呼出 / 计划任务分类，显示日期时间，点击看完整逐字稿）
         LinearLayout recentCallsCard = card();
         LinearLayout recentHead = new LinearLayout(this);
         recentHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -673,30 +672,72 @@ public class MainActivity extends Activity {
         recentHead.addView(homeRecentCallsHint, wrap());
         recentCallsCard.addView(recentHead);
 
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        int[] filterLabels = {
+            R.string.call_filter_all,
+            R.string.call_filter_incoming,
+            R.string.call_filter_outgoing,
+            R.string.call_filter_task
+        };
+        for (int idx = 0; idx < filterLabels.length; idx++) {
+            final int filterVal = idx;
+            TextView chip = new TextView(this);
+            chip.setText(filterLabels[idx]);
+            chip.setTextSize(12);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(11), dp(5), dp(11), dp(5));
+            chip.setOnClickListener(v -> {
+                if (recentCallFilter != filterVal) {
+                    recentCallFilter = filterVal;
+                    styleRecentCallFilters();
+                    refreshRecentCallsUi(true);
+                }
+            });
+            recentCallFilterBtns[idx] = chip;
+            LinearLayout.LayoutParams clp = wrap();
+            if (idx > 0) clp.leftMargin = dp(6);
+            filterRow.addView(chip, clp);
+        }
+        styleRecentCallFilters();
+        recentCallsCard.addView(filterRow, topMargin(8));
+
         homeRecentCallsListBox = new LinearLayout(this);
         homeRecentCallsListBox.setOrientation(LinearLayout.VERTICAL);
         recentCallsCard.addView(homeRecentCallsListBox, topMargin(10));
         container.addView(recentCallsCard, topMargin(12));
 
-        // 6) 运行动态卡片（已授权客户端 + 最近活动）
+        // 6) 运行动态卡片（第一行单行显示已连接客户端与状态，点击进设置配对/撤销；第二行显示最近活动中文摘要）
         LinearLayout accessCard = card();
         accessCard.addView(text(getString(R.string.dash_activity_card_title), 15, TEXT, true));
 
-        clientsText = text("", 13, TEXT_DIM, false);
-        clientsText.setLineSpacing(dp(2), 1f);
-        revokeButton = dangerButton(getString(R.string.action_revoke_all));
-        revokeButton.setOnClickListener(v -> confirmRevokeAll());
-        accessCard.addView(settingRow(getString(R.string.clients_label), clientsText, revokeButton), topMargin(12));
+        LinearLayout runtimeRow = new LinearLayout(this);
+        runtimeRow.setOrientation(LinearLayout.HORIZONTAL);
+        runtimeRow.setGravity(Gravity.CENTER_VERTICAL);
+        runtimeRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable rtBg = new GradientDrawable();
+        rtBg.setCornerRadius(dp(10));
+        rtBg.setColor(BG);
+        rtBg.setStroke(dp(1), STROKE);
+        runtimeRow.setBackground(rtBg);
+        runtimeRow.setOnClickListener(v -> openSettingsSection(SEC_PAIRING));
 
-        clientsListBox = new LinearLayout(this);
-        clientsListBox.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable clBg = new GradientDrawable();
-        clBg.setCornerRadius(dp(10));
-        clBg.setColor(BG);
-        clBg.setStroke(dp(1), STROKE);
-        clientsListBox.setBackground(clBg);
-        clientsListBox.setVisibility(View.GONE);
-        accessCard.addView(clientsListBox, topMargin(10));
+        homeClientStatusText = text("", 13, TEXT, true);
+        homeClientStatusText.setSingleLine(true);
+        homeClientStatusText.setEllipsize(TextUtils.TruncateAt.END);
+        runtimeRow.addView(homeClientStatusText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        homeClientHealthBadge = pillTag("", GREEN_SURFACE, GREEN_TEXT);
+        LinearLayout.LayoutParams hblp = wrap();
+        hblp.leftMargin = dp(8);
+        runtimeRow.addView(homeClientHealthBadge, hblp);
+
+        TextView rtArrow = text("▸", 13, TEXT_DIM, true);
+        LinearLayout.LayoutParams rtalp = wrap();
+        rtalp.leftMargin = dp(8);
+        runtimeRow.addView(rtArrow, rtalp);
+        accessCard.addView(runtimeRow, topMargin(10));
 
         addDivider(accessCard, 12);
 
@@ -707,147 +748,6 @@ public class MainActivity extends Activity {
         viewActivity.setOnClickListener(v -> showActivity());
         accessCard.addView(settingRow(getString(R.string.activity_title), activityText, viewActivity), topMargin(12));
         container.addView(accessCard, topMargin(12));
-
-        // 7) 智能折叠配对与接入卡片（未配对时自动展开，已配对后默认折叠置底）
-        LinearLayout connectCard = card();
-        connectCard.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        LinearLayout connectHeader = new LinearLayout(this);
-        connectHeader.setOrientation(LinearLayout.HORIZONTAL);
-        connectHeader.setGravity(Gravity.CENTER_VERTICAL);
-        connectHeader.setOnClickListener(v -> {
-            boolean cur = connectBodyBox.getVisibility() == View.VISIBLE;
-            connectExpandedOverride = !cur;
-            updateUi();
-        });
-
-        LinearLayout connectTitleCol = new LinearLayout(this);
-        connectTitleCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout connectTitleLine = new LinearLayout(this);
-        connectTitleLine.setOrientation(LinearLayout.HORIZONTAL);
-        connectTitleLine.setGravity(Gravity.CENTER_VERTICAL);
-        connectTitleLine.addView(text(getString(R.string.dash_connect_title), 14, TEXT, true), wrap());
-        connectCodeSummary = text("", 12, TEXT_DIM, false);
-        connectCodeSummary.setTypeface(Typeface.MONOSPACE);
-        connectCodeSummary.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams cslp = wrap();
-        cslp.leftMargin = dp(8);
-        connectTitleLine.addView(connectCodeSummary, cslp);
-        connectTitleCol.addView(connectTitleLine);
-
-        connectHintText = text(getString(R.string.dash_connect_hint_collapsed), 11, TEXT_DIM, false);
-        connectHintText.setSingleLine(true);
-        connectHintText.setEllipsize(TextUtils.TruncateAt.END);
-        connectTitleCol.addView(connectHintText, topMargin(2));
-        connectHeader.addView(connectTitleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        connectCopyUrlQuickBtn = button(getString(R.string.dash_copy_url_short), false);
-        connectCopyUrlQuickBtn.setTextSize(12);
-        connectCopyUrlQuickBtn.setMinHeight(dp(36));
-        connectCopyUrlQuickBtn.setMinimumHeight(dp(36));
-        connectCopyUrlQuickBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
-        connectCopyUrlQuickBtn.setOnClickListener(v -> copy(getString(R.string.mcp_url_label), BridgeState.get().mcpUrl, false));
-        LinearLayout.LayoutParams qulp = wrap();
-        qulp.leftMargin = dp(8);
-        connectHeader.addView(connectCopyUrlQuickBtn, qulp);
-
-        connectArrowText = text("▸", 14, TEXT_DIM, true);
-        LinearLayout.LayoutParams arlp = wrap();
-        arlp.leftMargin = dp(10);
-        connectHeader.addView(connectArrowText, arlp);
-        connectCard.addView(connectHeader);
-
-        connectBodyBox = new LinearLayout(this);
-        connectBodyBox.setOrientation(LinearLayout.VERTICAL);
-        addDivider(connectBodyBox, 12);
-
-        LinearLayout codeHeader = new LinearLayout(this);
-        codeHeader.setGravity(Gravity.CENTER_VERTICAL);
-        codeHeader.addView(text(getString(R.string.pairing_code_label), 13, TEXT_DIM, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        copyCodeLink = inlineAction(getString(R.string.action_copy), BLUE, false);
-        copyCodeLink.setOnClickListener(v -> copy(getString(R.string.pairing_code_label), Prefs.getPairingCode(this), true));
-        regenCodeLink = inlineAction(getString(R.string.action_new), BLUE, true);
-        regenCodeLink.setOnClickListener(v -> {
-            Prefs.rotatePairingCode(this);
-            updateUi();
-            Toast.makeText(this, R.string.toast_code_rotated, Toast.LENGTH_SHORT).show();
-        });
-        codeHeader.addView(copyCodeLink, wrap());
-        codeHeader.addView(regenCodeLink, wrap());
-        connectBodyBox.addView(codeHeader, topMargin(10));
-
-        codeText = text("", 32, TEXT, false);
-        codeText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        codeText.setLetterSpacing(0.06f);
-        // Keeps the code out of accessibility trees that skip unimportant views;
-        // PhoneAccessibilityService.ownSafe also redacts it as a second layer.
-        codeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        connectBodyBox.addView(codeText, topMargin(2));
-
-        TextView codeHint = text(getString(R.string.pairing_code_hint),
-                12, TEXT_DIM, false);
-        codeHint.setLineSpacing(dp(2), 1f);
-        connectBodyBox.addView(codeHint, topMargin(6));
-
-        // Shown only while wrong codes have locked pairing. Anyone who can
-        // reach the consent page can cause the lock; only this button lifts it.
-        pairingLockBox = new LinearLayout(this);
-        pairingLockBox.setGravity(Gravity.CENTER_VERTICAL);
-        pairingLockText = text("", 12, AMBER_TEXT, true);
-        pairingLockText.setLineSpacing(dp(2), 1f);
-        pairingLockBox.addView(pairingLockText,
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pairingUnlockLink = inlineAction(getString(R.string.action_unlock), BLUE, true);
-        pairingUnlockLink.setOnClickListener(v -> unlockPairing());
-        pairingLockBox.addView(pairingUnlockLink, wrap());
-        pairingLockBox.setVisibility(View.GONE);
-        connectBodyBox.addView(pairingLockBox, topMargin(6));
-
-        addDivider(connectBodyBox, 14);
-
-        LinearLayout urlHeader = new LinearLayout(this);
-        urlHeader.setGravity(Gravity.CENTER_VERTICAL);
-        urlHeader.addView(text(getString(R.string.mcp_url_label), 13, TEXT_DIM, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        copyUrlLink = inlineAction(getString(R.string.action_copy), BLUE, false);
-        copyUrlLink.setOnClickListener(v -> copy(getString(R.string.mcp_url_label), BridgeState.get().mcpUrl, false));
-        shareUrlLink = inlineAction(getString(R.string.action_share), BLUE, true);
-        shareUrlLink.setOnClickListener(v -> {
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_TEXT, BridgeState.get().mcpUrl);
-            startActivity(Intent.createChooser(send, getString(R.string.mcp_url_share_title)));
-        });
-        urlHeader.addView(copyUrlLink, wrap());
-        urlHeader.addView(shareUrlLink, wrap());
-        connectBodyBox.addView(urlHeader, topMargin(10));
-
-        connectionNames = text("", 15, TEXT, false);
-        connectionNames.setTypeface(Typeface.MONOSPACE);
-        connectionNames.setLineSpacing(dp(4), 1f);
-        connectBodyBox.addView(connectionNames, topMargin(6));
-
-        urlText = text("", 13, TEXT, false);
-        urlText.setTypeface(Typeface.MONOSPACE);
-        urlText.setTextIsSelectable(true);
-        urlText.setLineSpacing(dp(2), 1f);
-        connectBodyBox.addView(urlText, topMargin(2));
-
-        agentGuide = new LinearLayout(this);
-        agentGuide.setOrientation(LinearLayout.VERTICAL);
-        addDivider(agentGuide, 14);
-        agentHint = text("", 13, TEXT_DIM, false);
-        agentHint.setLineSpacing(dp(2), 1f);
-        agentGuide.addView(agentHint, topMargin(12));
-        firstPromptButton = button(getString(R.string.action_copy_first_prompt), true);
-        setupPromptButton = button(getString(R.string.action_copy_setup_prompt), false);
-        agentGuide.addView(firstPromptButton, topMargin(10));
-        agentGuide.addView(setupPromptButton, topMargin(10));
-        connectBodyBox.addView(agentGuide);
-
-        connectCard.addView(connectBodyBox);
-        container.addView(connectCard, topMargin(12));
         return container;
     }
 
@@ -914,6 +814,110 @@ public class MainActivity extends Activity {
         netBody.addView(settingRow(getString(R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
                 topMargin(12));
         container.addView(netAcc.card, topMargin(8));
+
+        // 1.5) 配对与客户端管理（配对码、MCP 地址、已授权客户端与撤销操作集中在此）
+        SettingAccordion pairAcc = addAccordion(SEC_PAIRING, getString(R.string.settings_pairing_title));
+        LinearLayout pairBody = pairAcc.body;
+
+        clientsText = text("", 13, TEXT_DIM, false);
+        clientsText.setLineSpacing(dp(2), 1f);
+        revokeButton = dangerButton(getString(R.string.action_revoke_all));
+        revokeButton.setOnClickListener(v -> confirmRevokeAll());
+        pairBody.addView(settingRow(getString(R.string.clients_label), clientsText, revokeButton), topMargin(4));
+
+        clientsListBox = new LinearLayout(this);
+        clientsListBox.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable clBg = new GradientDrawable();
+        clBg.setCornerRadius(dp(10));
+        clBg.setColor(BG);
+        clBg.setStroke(dp(1), STROKE);
+        clientsListBox.setBackground(clBg);
+        clientsListBox.setVisibility(View.GONE);
+        pairBody.addView(clientsListBox, topMargin(10));
+
+        addDivider(pairBody, 14);
+
+        LinearLayout codeHeader = new LinearLayout(this);
+        codeHeader.setGravity(Gravity.CENTER_VERTICAL);
+        codeHeader.addView(text(getString(R.string.pairing_code_label), 13, TEXT_DIM, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        copyCodeLink = inlineAction(getString(R.string.action_copy), BLUE, false);
+        copyCodeLink.setOnClickListener(v -> copy(getString(R.string.pairing_code_label), Prefs.getPairingCode(this), true));
+        regenCodeLink = inlineAction(getString(R.string.action_new), BLUE, true);
+        regenCodeLink.setOnClickListener(v -> {
+            Prefs.rotatePairingCode(this);
+            updateUi();
+            Toast.makeText(this, R.string.toast_code_rotated, Toast.LENGTH_SHORT).show();
+        });
+        codeHeader.addView(copyCodeLink, wrap());
+        codeHeader.addView(regenCodeLink, wrap());
+        pairBody.addView(codeHeader, topMargin(10));
+
+        codeText = text("", 32, TEXT, false);
+        codeText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        codeText.setLetterSpacing(0.06f);
+        codeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        pairBody.addView(codeText, topMargin(2));
+
+        TextView codeHint = text(getString(R.string.pairing_code_hint), 12, TEXT_DIM, false);
+        codeHint.setLineSpacing(dp(2), 1f);
+        pairBody.addView(codeHint, topMargin(6));
+
+        pairingLockBox = new LinearLayout(this);
+        pairingLockBox.setGravity(Gravity.CENTER_VERTICAL);
+        pairingLockText = text("", 12, AMBER_TEXT, true);
+        pairingLockText.setLineSpacing(dp(2), 1f);
+        pairingLockBox.addView(pairingLockText,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pairingUnlockLink = inlineAction(getString(R.string.action_unlock), BLUE, true);
+        pairingUnlockLink.setOnClickListener(v -> unlockPairing());
+        pairingLockBox.addView(pairingUnlockLink, wrap());
+        pairingLockBox.setVisibility(View.GONE);
+        pairBody.addView(pairingLockBox, topMargin(6));
+
+        addDivider(pairBody, 14);
+
+        LinearLayout urlHeader = new LinearLayout(this);
+        urlHeader.setGravity(Gravity.CENTER_VERTICAL);
+        urlHeader.addView(text(getString(R.string.mcp_url_label), 13, TEXT_DIM, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        copyUrlLink = inlineAction(getString(R.string.action_copy), BLUE, false);
+        copyUrlLink.setOnClickListener(v -> copy(getString(R.string.mcp_url_label), BridgeState.get().mcpUrl, false));
+        shareUrlLink = inlineAction(getString(R.string.action_share), BLUE, true);
+        shareUrlLink.setOnClickListener(v -> {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, BridgeState.get().mcpUrl);
+            startActivity(Intent.createChooser(send, getString(R.string.mcp_url_share_title)));
+        });
+        urlHeader.addView(copyUrlLink, wrap());
+        urlHeader.addView(shareUrlLink, wrap());
+        pairBody.addView(urlHeader, topMargin(10));
+
+        connectionNames = text("", 15, TEXT, false);
+        connectionNames.setTypeface(Typeface.MONOSPACE);
+        connectionNames.setLineSpacing(dp(4), 1f);
+        pairBody.addView(connectionNames, topMargin(6));
+
+        urlText = text("", 13, TEXT, false);
+        urlText.setTypeface(Typeface.MONOSPACE);
+        urlText.setTextIsSelectable(true);
+        urlText.setLineSpacing(dp(2), 1f);
+        pairBody.addView(urlText, topMargin(2));
+
+        agentGuide = new LinearLayout(this);
+        agentGuide.setOrientation(LinearLayout.VERTICAL);
+        addDivider(agentGuide, 14);
+        agentHint = text("", 13, TEXT_DIM, false);
+        agentHint.setLineSpacing(dp(2), 1f);
+        agentGuide.addView(agentHint, topMargin(12));
+        firstPromptButton = button(getString(R.string.action_copy_first_prompt), true);
+        setupPromptButton = button(getString(R.string.action_copy_setup_prompt), false);
+        agentGuide.addView(firstPromptButton, topMargin(10));
+        agentGuide.addView(setupPromptButton, topMargin(10));
+        pairBody.addView(agentGuide);
+
+        container.addView(pairAcc.card, topMargin(10));
 
         // 2) 系统检查与权限
         SettingAccordion checksAcc = addAccordion(SEC_CHECKS, getString(R.string.settings_checks_title));
@@ -1207,19 +1211,6 @@ public class MainActivity extends Activity {
 
         // Home Connect & Access cards (智能折叠：0 客户端自动展开，已配对默认收起)
         setText(codeText, ui.codeText);
-        if (connectCodeSummary != null) setText(connectCodeSummary, ui.codeText);
-        boolean connectExpanded = connectExpandedOverride != null
-                ? connectExpandedOverride : (ui.st.clientCount <= 0);
-        if (connectBodyBox != null) {
-            connectBodyBox.setVisibility(connectExpanded ? View.VISIBLE : View.GONE);
-        }
-        if (connectHintText != null) {
-            setText(connectHintText, getString(connectExpanded
-                    ? R.string.dash_connect_hint_expanded : R.string.dash_connect_hint_collapsed));
-        }
-        if (connectArrowText != null) setText(connectArrowText, connectExpanded ? "▾" : "▸");
-        if (connectCopyUrlQuickBtn != null) setEnabled(connectCopyUrlQuickBtn, ui.hasUrl);
-
         if (ui.pairingLockText != null) {
             setText(pairingLockText, ui.pairingLockText);
             pairingLockBox.setVisibility(View.VISIBLE);
@@ -1282,11 +1273,49 @@ public class MainActivity extends Activity {
             tileProtect.update(dot, ui.done + "/5", badgeCol, guardLine, hookLine, warn);
         }
 
+        if (homeClientStatusText != null) {
+            String names = ui.st.clientNames == null ? "" : ui.st.clientNames.trim();
+            if (ui.st.clientCount > 0 && !names.isEmpty()) {
+                setText(homeClientStatusText, getString(R.string.home_runtime_connected, names));
+                homeClientStatusText.setTextColor(TEXT);
+            } else {
+                setText(homeClientStatusText, getString(R.string.home_runtime_no_client));
+                homeClientStatusText.setTextColor(TEXT_DIM);
+            }
+        }
+        if (homeClientHealthBadge != null) {
+            String badgeTxt;
+            int badgeBg;
+            int badgeFg;
+            if (ui.paused) {
+                badgeTxt = getString(R.string.home_runtime_status_paused);
+                badgeBg = SURFACE;
+                badgeFg = TEXT_DIM;
+            } else if (ui.live && ui.done >= 5) {
+                badgeTxt = getString(R.string.home_runtime_status_ok);
+                badgeBg = GREEN_SURFACE;
+                badgeFg = GREEN_TEXT;
+            } else if (ui.spinning) {
+                badgeTxt = getString(R.string.home_runtime_status_connecting);
+                badgeBg = 0xFF172638;
+                badgeFg = BLUE;
+            } else {
+                badgeTxt = getString(R.string.home_runtime_status_issue);
+                badgeBg = AMBER_SURFACE;
+                badgeFg = AMBER_TEXT;
+            }
+            setText(homeClientHealthBadge, badgeTxt);
+            homeClientHealthBadge.setTextColor(badgeFg);
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setCornerRadius(dp(999));
+            bbg.setColor(badgeBg);
+            homeClientHealthBadge.setBackground(bbg);
+        }
         setText(clientsText, ui.clientsText);
         setEnabled(revokeButton, ui.canRevoke);
         renderClientsList(ui.clientList);
-        setText(activityText, ui.st.activityLastAt <= 0L ? getString(R.string.activity_desc)
-                : getString(R.string.activity_last, formatDateTime(ui.st.activityLastAt), ui.st.activityLastClient));
+        setText(activityText, ActivityLog.formatSummary(this, ui.st,
+                ui.st.activityLastAt > 0L ? formatTimeShort(ui.st.activityLastAt) : ""));
         if (guardSwitch.isChecked() != ui.guardOn) {
             guardSwitch.setChecked(ui.guardOn);
         }
@@ -1314,6 +1343,17 @@ public class MainActivity extends Activity {
             } else {
                 netAcc.setBadge(getString(ui.spinning ? R.string.dash_badge_connecting : R.string.dash_badge_attention),
                         ui.spinning ? BLUE : AMBER_TEXT);
+            }
+        }
+
+        SettingAccordion pairAcc = accordions.get(SEC_PAIRING);
+        if (pairAcc != null) {
+            if (ui.st.clientCount > 0) {
+                pairAcc.setSummary(getString(R.string.settings_pairing_summary_connected, ui.st.clientCount, ui.codeText));
+                pairAcc.setBadge(getString(R.string.settings_pairing_badge_connected, ui.st.clientCount), GREEN_TEXT);
+            } else {
+                pairAcc.setSummary(getString(R.string.settings_pairing_summary_empty, ui.codeText));
+                pairAcc.setBadge(getString(R.string.settings_pairing_badge_empty), BLUE);
             }
         }
 
@@ -1661,6 +1701,16 @@ public class MainActivity extends Activity {
                 ? "MMM d, HH:mm"
                 : android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMdHm");
         return new SimpleDateFormat(pattern, locale).format(new Date(unixMs));
+    }
+
+    private String formatTimeShort(long unixMs) {
+        Calendar now = Calendar.getInstance();
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(unixMs);
+        boolean sameDay = now.get(Calendar.YEAR) == cal.get(Calendar.YEAR)
+                && now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR);
+        return new SimpleDateFormat(sameDay ? "HH:mm" : "MM-dd HH:mm", Locale.getDefault())
+                .format(new Date(unixMs));
     }
 
     private static String shortClientId(String id) {
@@ -2464,14 +2514,45 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 刷新主页「最近 AI 通话」卡片，展示最新 3 通并支持点击查完整逐字稿。 */
+    private void styleRecentCallFilters() {
+        for (int i = 0; i < recentCallFilterBtns.length; i++) {
+            TextView tv = recentCallFilterBtns[i];
+            if (tv == null) continue;
+            boolean active = (i == recentCallFilter);
+            tv.setTextColor(active ? TEXT : TEXT_DIM);
+            tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(999));
+            bg.setColor(active ? 0xFF1F3347 : BG);
+            bg.setStroke(dp(1), active ? BLUE : STROKE);
+            tv.setBackground(bg);
+        }
+    }
+
+    private static boolean isScheduledOrTaskCall(CallHistory.Entry e) {
+        if (e == null) return false;
+        if (e.taskKind != null && !e.taskKind.isEmpty()) return true;
+        return "incoming".equals(e.direction) && e.goal != null && !e.goal.trim().isEmpty();
+    }
+
+    /** 刷新主页「最近 AI 通话」卡片，支持按全部/呼入/呼出/计划任务分类筛选并展示日期时间。 */
     private void refreshRecentCallsUi(boolean force) {
         if (homeRecentCallsListBox == null) return;
-        List<CallHistory.Entry> recent = CallManager.get(this).recentHistory(3);
+        List<CallHistory.Entry> all = CallManager.get(this).recentHistory(50);
+        List<CallHistory.Entry> filtered = new java.util.ArrayList<>();
+        for (CallHistory.Entry e : all) {
+            if (recentCallFilter == 1 && !"incoming".equals(e.direction)) continue;
+            if (recentCallFilter == 2 && !"outgoing".equals(e.direction)) continue;
+            if (recentCallFilter == 3 && !isScheduledOrTaskCall(e)) continue;
+            filtered.add(e);
+            if (filtered.size() >= 5) break;
+        }
         StringBuilder sig = new StringBuilder();
-        for (CallHistory.Entry e : recent) {
+        sig.append(recentCallFilter).append('#').append(all.size()).append(':');
+        for (CallHistory.Entry e : filtered) {
             sig.append(e.id).append('|').append(e.endedAt).append('|').append(e.durationSec)
-                    .append('|').append(e.transcript != null ? e.transcript.length() : 0).append(';');
+                    .append('|').append(e.taskKind).append('|')
+                    .append(e.transcript != null ? e.transcript.length() : 0).append(';');
         }
         String key = sig.toString();
         if (!force && key.equals(lastRecentCallsSignature)) return;
@@ -2479,18 +2560,19 @@ public class MainActivity extends Activity {
 
         homeRecentCallsListBox.removeAllViews();
         if (homeRecentCallsHint != null) {
-            setText(homeRecentCallsHint, recent.isEmpty() ? ""
+            setText(homeRecentCallsHint, filtered.isEmpty() ? ""
                     : getString(R.string.dash_recent_calls_tap_hint));
         }
-        if (recent.isEmpty()) {
-            TextView empty = text(getString(R.string.dash_recent_calls_empty), 12, TEXT_DIM, false);
+        if (filtered.isEmpty()) {
+            int emptyRes = all.isEmpty() ? R.string.dash_recent_calls_empty : R.string.dash_recent_calls_filter_empty;
+            TextView empty = text(getString(emptyRes), 12, TEXT_DIM, false);
             empty.setLineSpacing(dp(2), 1f);
             homeRecentCallsListBox.addView(empty);
             return;
         }
-        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
-        for (int i = 0; i < recent.size(); i++) {
-            CallHistory.Entry e = recent.get(i);
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
+        for (int i = 0; i < filtered.size(); i++) {
+            CallHistory.Entry e = filtered.get(i);
             LinearLayout row = taskItemBox(false);
             row.setOnClickListener(v -> showCallTranscriptDialog(e));
 
@@ -2504,27 +2586,32 @@ public class MainActivity extends Activity {
             dlp.rightMargin = dp(6);
             head.addView(dirTag, dlp);
 
+            if (isScheduledOrTaskCall(e)) {
+                TextView taskTag = pillTag(getString(R.string.call_tag_task), AMBER_SURFACE, AMBER_TEXT);
+                LinearLayout.LayoutParams tlp = wrap();
+                tlp.rightMargin = dp(6);
+                head.addView(taskTag, tlp);
+            }
+
             String who = (e.name != null && !e.name.isEmpty()) ? e.name
                     : ((e.number != null && !e.number.isEmpty()) ? e.number : getString(R.string.call_unknown_caller));
             TextView whoTv = text(who, 13, TEXT, true);
             whoTv.setSingleLine(true);
             whoTv.setEllipsize(TextUtils.TruncateAt.END);
             head.addView(whoTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(head);
 
             long ts = e.endedAt > 0L ? e.endedAt : e.startedAt;
             String meta = (ts > 0L ? fmt.format(new Date(ts)) + " · " : "") + e.durationSec + "s";
             TextView metaTv = text(meta, 11, TEXT_DIM, false);
-            LinearLayout.LayoutParams mlp = wrap();
-            mlp.leftMargin = dp(8);
-            head.addView(metaTv, mlp);
-            row.addView(head);
+            row.addView(metaTv, topMargin(4));
 
             String preview = extractTranscriptPreview(e);
             if (!preview.isEmpty()) {
                 TextView prevTv = text(preview, 12, TEXT_DIM, false);
                 prevTv.setSingleLine(true);
                 prevTv.setEllipsize(TextUtils.TruncateAt.END);
-                row.addView(prevTv, topMargin(5));
+                row.addView(prevTv, topMargin(4));
             }
             homeRecentCallsListBox.addView(row, i == 0 ? topMargin(0) : topMargin(8));
         }

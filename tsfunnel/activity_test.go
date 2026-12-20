@@ -671,9 +671,32 @@ func TestActivityKnowsTheAppsErrorCodes(t *testing.T) {
 			t.Errorf("%s has a hint but is not in activityCodes", code)
 		}
 	}
-	for _, code := range []string{"invalid_number", "no_incall", "not_ringing", "permission", "telecom", "unknown_call"} {
+	for _, code := range []string{"invalid_number", "no_incall", "not_ringing", "permission", "telecom", "unknown_call", "invalid_action", "missing_instruction", "not_found", "past_time"} {
 		if !activityCodes[code] {
 			t.Errorf("call error code %s is not in activityCodes", code)
 		}
+	}
+}
+
+func TestActivityRecordsValidAppPackageOnly(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		return map[string]any{
+			"outcome": "sent",
+			"screen":  map[string]any{"package": "com.aozhilian.app", "tree": "[1] Text \"hello\""},
+		}
+	})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse"})
+	callTool(t, app, ctx, "phone_click", map[string]any{"x": 100, "y": 200})
+
+	got := app.activity.list()
+	if len(got) != 1 || got[0].App != "com.aozhilian.app" {
+		t.Fatalf("expected app com.aozhilian.app, got %+v", got)
+	}
+	sum := app.activity.summary()
+	if sum.LastApp != "com.aozhilian.app" || sum.LastTool != "phone_click" || sum.LastResult != outcomeSent {
+		t.Fatalf("unexpected summary: %+v", sum)
+	}
+	if activityApp("https://evil.example/x") != "" || activityApp("plain text") != "" || activityApp("s3cr3t-canary") != "" {
+		t.Fatalf("activityApp must reject non-package strings")
 	}
 }

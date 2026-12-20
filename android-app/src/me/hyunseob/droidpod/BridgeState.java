@@ -121,6 +121,9 @@ final class BridgeState {
     final long activityLastAt;
     /** The name of the client that made it. */
     final String activityLastClient;
+    final String activityLastTool;
+    final String activityLastApp;
+    final String activityLastResult;
 
     private BridgeState(Editor e) {
         funnelReady = e.funnelReady;
@@ -156,6 +159,9 @@ final class BridgeState {
         savedScripts = e.savedScripts;
         activityLastAt = e.activityLastAt;
         activityLastClient = e.activityLastClient;
+        activityLastTool = e.activityLastTool;
+        activityLastApp = e.activityLastApp;
+        activityLastResult = e.activityLastResult;
     }
 
     /** A working copy that an {@link #update} changes before it becomes the next state. */
@@ -193,6 +199,9 @@ final class BridgeState {
         List<SavedScript> savedScripts = Collections.<SavedScript>emptyList();
         long activityLastAt = 0L;
         String activityLastClient = "";
+        String activityLastTool = "";
+        String activityLastApp = "";
+        String activityLastResult = "";
 
         private Editor() {
         }
@@ -231,6 +240,9 @@ final class BridgeState {
             savedScripts = s.savedScripts;
             activityLastAt = s.activityLastAt;
             activityLastClient = s.activityLastClient;
+            activityLastTool = s.activityLastTool;
+            activityLastApp = s.activityLastApp;
+            activityLastResult = s.activityLastResult;
         }
     }
 

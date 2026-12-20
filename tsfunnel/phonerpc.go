@@ -168,6 +168,7 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 		}
 		return nil, &phoneError{outcomeNotSent, rpcResp.ErrorCode, rpcResp.Error}
 	}
+	noteApp(ctx, rpcResp.Result)
 	return rpcResp.Result, nil
 }
 

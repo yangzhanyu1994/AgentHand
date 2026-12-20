@@ -119,6 +119,8 @@ public interface ShellBridge extends IInterface {
 
     Bundle callAudioStats(IBinder owner) throws RemoteException;
 
+    boolean wakeDisplay(int displayId) throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -161,7 +163,8 @@ public interface ShellBridge extends IInterface {
         static final int TX_STOP_CALL_AUDIO = FIRST_CALL_TRANSACTION + 31;
         static final int TX_FLUSH_CALL_AUDIO = FIRST_CALL_TRANSACTION + 32;
         static final int TX_CALL_AUDIO_STATS = FIRST_CALL_TRANSACTION + 33;
-        static final int TX_MAX = TX_CALL_AUDIO_STATS;
+        static final int TX_WAKE_DISPLAY = FIRST_CALL_TRANSACTION + 34;
+        static final int TX_MAX = TX_WAKE_DISPLAY;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -479,6 +482,13 @@ public interface ShellBridge extends IInterface {
                     Bundle res = callAudioStats(owner);
                     reply.writeNoException();
                     reply.writeBundle(res);
+                    return true;
+                }
+                case TX_WAKE_DISPLAY: {
+                    int displayId = data.readInt();
+                    boolean res = wakeDisplay(displayId);
+                    reply.writeNoException();
+                    reply.writeInt(res ? 1 : 0);
                     return true;
                 }
                 default:
@@ -1094,6 +1104,23 @@ public interface ShellBridge extends IInterface {
                 }
                 reply.readException();
                 return reply.readBundle(getClass().getClassLoader());
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public boolean wakeDisplay(int displayId) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeInt(displayId);
+                boolean ok = remote.transact(Stub.TX_WAKE_DISPLAY, data, reply, 0);
+                if (!ok) return false;
+                reply.readException();
+                return reply.readInt() != 0;
             } finally {
                 reply.recycle();
                 data.recycle();

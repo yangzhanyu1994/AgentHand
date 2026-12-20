@@ -57,7 +57,7 @@ public final class VirtualDisplayController {
     private static final long INTERACTIVE_INTERVAL_MS = 33L;
     private static final long RELEASE_GRACE_AFTER_HIDE_MS = ShellPolicy.VIRTUAL_DISPLAY_IDLE_RELEASE_GRACE_MS;
     private static final long MAX_TRACKED_GAP_MS = 60_000L;
-    private static final long CPU_WAKE_LOCK_TIMEOUT_MS = 60_000L;
+    private static final long CPU_WAKE_LOCK_TIMEOUT_MS = 180_000L;
 
     public interface FrameListener {
         void onPreviewFrame(Bitmap preview, int logicalWidth, int logicalHeight);

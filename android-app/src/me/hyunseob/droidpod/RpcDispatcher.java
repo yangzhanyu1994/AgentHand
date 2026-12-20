@@ -1479,20 +1479,25 @@ final class RpcDispatcher {
     }
 
     /**
-     * 先在原虚拟屏原地等待窗口稳定，若仍为空窗再尝试在原 displayId 上拉起目标应用，
+     * 先在原虚拟屏原地唤醒并等待窗口稳定，若仍为空窗再尝试在原 displayId 上拉起目标应用，
      * 尽量保持 displayId 与应用页面堆栈不被销毁。
      */
     private boolean tryRecoverInPlaceOnVirtualDisplay(VirtualDisplayController vd,
                                                       PhoneAccessibilityService ax,
                                                       String pkg) {
-        if (ax != null && ax.waitForVirtualWindowReady(pkg, 2000L)) {
+        int existingDid = vd.getDisplayId();
+        ShellBridge bridge = ShellManager.get().bridge();
+        if (existingDid > 0 && bridge != null) {
+            try {
+                bridge.wakeDisplay(existingDid);
+            } catch (Throwable ignored) { }
+        }
+        if (ax != null && ax.waitForVirtualWindowReady(pkg, 2200L)) {
             return true;
         }
-        int existingDid = vd.getDisplayId();
         if (existingDid <= 0 || !ShellPolicy.isRecoverableAppPackage(pkg, ctx.getPackageName())) {
             return false;
         }
-        ShellBridge bridge = ShellManager.get().bridge();
         if (bridge == null) return false;
         try {
             long watchSince = SystemClock.uptimeMillis();
@@ -1513,13 +1518,7 @@ final class RpcDispatcher {
     }
 
     private boolean shouldRebuildAfterResult(String action, JSONObject res, VirtualDisplayController vd) {
-        if (isNoActiveWindowResult(action, res)) {
-            return true;
-        }
-        if ("screenshot".equals(action) && res != null && !res.has("error_code")) {
-            return vd.isPossiblyFrozen();
-        }
-        return false;
+        return isNoActiveWindowResult(action, res);
     }
 
     /**

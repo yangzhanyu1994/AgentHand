@@ -216,4 +216,9 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public android.os.Bundle callAudioStats(android.os.IBinder owner) {
         return delegate.callAudioStats(owner);
     }
+
+    @Override
+    public boolean wakeDisplay(int displayId) {
+        return delegate.wakeDisplay(displayId);
+    }
 }
