@@ -762,4 +762,8 @@
     <string name="dash_recent_calls_clear_title">Clear all call records?</string>
     <string name="dash_recent_calls_clear_msg">This removes %1$d locally saved AI call records and transcripts. This cannot be undone.</string>
     <string name="dash_recent_calls_cleared">Cleared %1$d call records</string>
+    <string name="dash_badge_rebind">Update</string>
+    <string name="dash_companion_outdated">Helper outdated · Tap to reconnect</string>
+    <string name="settings_vdisplay_badge_outdated">Helper outdated (%1$s)</string>
+    <string name="settings_shell_shizuku_rebind">Reconnect Shizuku</string>
 </resources>

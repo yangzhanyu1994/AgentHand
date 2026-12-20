@@ -390,7 +390,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "call_summaries",
-		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 55000).",
+		"description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Each summary includes deterministic summary_brief and extracted slots (outcome, pickup_codes, times, phone_numbers). Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 55000).",
 		"inputSchema": schema(nil, map[string]any{
 			"unread_only": prop("boolean", "Default true: return only summaries not yet acknowledged via ack_ids (oldest first). Set false to return recent summaries regardless of ack state."),
 			"ack_ids": map[string]any{

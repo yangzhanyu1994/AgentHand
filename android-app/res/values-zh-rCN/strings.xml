@@ -753,4 +753,8 @@
     <string name="dash_recent_calls_clear_title">清除全部通话记录？</string>
     <string name="dash_recent_calls_clear_msg">将清除本地保存的 %1$d 条 AI 通话记录与逐字稿，清除后无法恢复。</string>
     <string name="dash_recent_calls_cleared">已清除 %1$d 条通话记录</string>
+    <string name="dash_badge_rebind">需更新</string>
+    <string name="dash_companion_outdated">助手版本过旧 · 点此重连</string>
+    <string name="settings_vdisplay_badge_outdated">助手过旧 (%1$s)</string>
+    <string name="settings_shell_shizuku_rebind">重连更新 Shizuku</string>
 </resources>

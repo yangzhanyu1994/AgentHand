@@ -614,6 +614,8 @@ final class RpcDispatcher {
                     }
                 }
                 out.put("shell_helper", ShellManager.get().getMode().wireName);
+                out.put("shell_protocol_version", ShellManager.get().getHelperProtocolVersion());
+                out.put("shell_helper_outdated", ShellManager.get().isHelperOutdated());
                 out.put("fast_mode", Prefs.fastModeEnabled(ctx));
             } else if (vEnabled) {
                 ShellManager mgr = ShellManager.get();

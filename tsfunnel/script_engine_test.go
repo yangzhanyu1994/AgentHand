@@ -734,3 +734,17 @@ func TestScriptFocusHintSurvivesCaughtAndUncaughtFailure(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestScriptCloseAppRoutesToCloseApp(t *testing.T) {
+	var gotAction string
+	var gotApp any
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		gotAction = req.Action
+		gotApp = req.Params["app"]
+		return map[string]any{"outcome": outcomeSent, "closed": true}
+	})
+	out := runTestScript(t, app, fullCaller, `return closeApp("com.example.app");`, nil)
+	if out["ok"] != true || gotAction != "close_app" || gotApp != "com.example.app" {
+		t.Fatalf("closeApp routed poorly: ok=%v action=%q app=%v out=%v", out["ok"], gotAction, gotApp, out)
+	}
+}

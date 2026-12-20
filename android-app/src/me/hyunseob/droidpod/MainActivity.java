@@ -2796,6 +2796,9 @@ public class MainActivity extends Activity {
             sb.append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(ts)))
                     .append(" · ").append(e.durationSec).append("s\n");
         }
+        if (e.summaryBrief != null && !e.summaryBrief.trim().isEmpty()) {
+            sb.append(e.summaryBrief.trim()).append("\n");
+        }
         if (e.goal != null && !e.goal.trim().isEmpty()) {
             sb.append(getString(R.string.call_transcript_goal, e.goal.trim())).append("\n");
         }
@@ -3858,7 +3861,14 @@ public class MainActivity extends Activity {
         vdCard.addView(settingRow(getString(R.string.settings_auto_heal_acc_title), healDesc, autoHealAccSwitch), topMargin(12));
 
         shizukuActionButton = button(getString(R.string.settings_shell_shizuku_connect), false);
-        shizukuActionButton.setOnClickListener(v -> ShellManager.get().connectShizukuOrRequest(this));
+        shizukuActionButton.setOnClickListener(v -> {
+            ShellManager sm = ShellManager.get();
+            if (sm.isHelperOutdated() && sm.getMode() == ShellManager.Mode.SHIZUKU) {
+                sm.restartShizukuUserService(this);
+            } else {
+                sm.connectShizukuOrRequest(this);
+            }
+        });
         Button adbCopyButton = button(getString(R.string.settings_shell_adb_copy), false);
         adbCopyButton.setOnClickListener(v -> copyAdbHelperCommand());
         vdCard.addView(buttonRow(shizukuActionButton, adbCopyButton), topMargin(14));
@@ -3872,10 +3882,14 @@ public class MainActivity extends Activity {
         if (vdisplayBadge == null) return;
         ShellManager mgr = ShellManager.get();
         boolean ready = mgr.isReady();
+        boolean outdated = mgr.isHelperOutdated();
         boolean vdOn = Prefs.virtualDisplayEnabled(this);
         String badgeText;
         int badgeColor;
-        if (ready) {
+        if (ready && outdated) {
+            badgeText = getString(R.string.settings_vdisplay_badge_outdated, mgr.getMode().wireName);
+            badgeColor = AMBER_TEXT;
+        } else if (ready) {
             badgeText = getString(R.string.settings_vdisplay_badge_ready, mgr.getMode().wireName);
             badgeColor = GREEN_TEXT;
         } else {
@@ -3886,14 +3900,18 @@ public class MainActivity extends Activity {
         vdisplayBadge.setTextColor(badgeColor);
 
         String line1 = ready
-                ? getString(R.string.dash_companion_ready, mgr.getMode().wireName)
+                ? (outdated
+                    ? getString(R.string.dash_companion_outdated)
+                    : getString(R.string.dash_companion_ready, mgr.getMode().wireName))
                 : getString(R.string.dash_companion_off);
         String line2 = getString(vdOn ? R.string.dash_display_virtual : R.string.dash_display_main);
         if (tileCompanion != null) {
-            tileCompanion.update(ready ? GREEN : AMBER,
-                    getString(ready ? R.string.dash_badge_ready : R.string.dash_badge_off),
-                    ready ? GREEN_TEXT : AMBER_TEXT,
-                    line1, line2, !ready && vdOn);
+            int dotCol = (ready && !outdated) ? GREEN : AMBER;
+            int bdgRes = !ready ? R.string.dash_badge_off
+                    : (outdated ? R.string.dash_badge_rebind : R.string.dash_badge_ready);
+            int bdgCol = (ready && !outdated) ? GREEN_TEXT : AMBER_TEXT;
+            tileCompanion.update(dotCol, getString(bdgRes), bdgCol,
+                    line1, line2, (!ready && vdOn) || outdated);
         }
         SettingAccordion displayAcc = accordions.get(SEC_DISPLAY);
         if (displayAcc != null) {
@@ -3912,7 +3930,10 @@ public class MainActivity extends Activity {
         }
         if (shizukuActionButton != null) {
             boolean shizukuReady = ready && mgr.getMode() == ShellManager.Mode.SHIZUKU;
-            if (shizukuReady) {
+            if (shizukuReady && outdated) {
+                shizukuActionButton.setText(getString(R.string.settings_shell_shizuku_rebind));
+                setEnabled(shizukuActionButton, true);
+            } else if (shizukuReady) {
                 shizukuActionButton.setText(getString(R.string.settings_shell_shizuku_connected));
                 setEnabled(shizukuActionButton, false);
             } else if (!mgr.isShizukuRunning()) {

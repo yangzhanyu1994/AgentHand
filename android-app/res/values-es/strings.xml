@@ -759,4 +759,8 @@
     <string name="dash_recent_calls_clear_title">¿Borrar todos los registros de llamadas?</string>
     <string name="dash_recent_calls_clear_msg">Se eliminarán %1$d registros y transcripciones de llamadas IA guardados localmente. Esta acción no se puede deshacer.</string>
     <string name="dash_recent_calls_cleared">Se borraron %1$d registros de llamadas</string>
+    <string name="dash_badge_rebind">Actualizar</string>
+    <string name="dash_companion_outdated">Asistente desactualizado · Pulsa para reconectar</string>
+    <string name="settings_vdisplay_badge_outdated">Asistente antiguo (%1$s)</string>
+    <string name="settings_shell_shizuku_rebind">Reconectar Shizuku</string>
 </resources>

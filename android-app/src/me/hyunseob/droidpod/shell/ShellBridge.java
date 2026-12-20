@@ -17,6 +17,9 @@ public interface ShellBridge extends IInterface {
 
     String DESCRIPTOR = "me.hyunseob.droidpod.shell.IShellBridge";
 
+    /** 协议版本号：每次新增/变更事务号时递增，供主 App 识别内存中的旧版助手并提示重连。 */
+    int PROTOCOL_VERSION = 2;
+
     int START_OK = 0;
     int START_IN_USE_ON_MAIN = 1;
     int START_NOT_FOUND = 2;
@@ -121,6 +124,8 @@ public interface ShellBridge extends IInterface {
 
     boolean wakeDisplay(int displayId) throws RemoteException;
 
+    int protocolVersion() throws RemoteException;
+
     static ShellBridge asInterface(IBinder binder) {
         if (binder == null) return null;
         IInterface iin = binder.queryLocalInterface(DESCRIPTOR);
@@ -164,7 +169,8 @@ public interface ShellBridge extends IInterface {
         static final int TX_FLUSH_CALL_AUDIO = FIRST_CALL_TRANSACTION + 32;
         static final int TX_CALL_AUDIO_STATS = FIRST_CALL_TRANSACTION + 33;
         static final int TX_WAKE_DISPLAY = FIRST_CALL_TRANSACTION + 34;
-        static final int TX_MAX = TX_WAKE_DISPLAY;
+        static final int TX_PROTOCOL_VERSION = FIRST_CALL_TRANSACTION + 35;
+        static final int TX_MAX = TX_PROTOCOL_VERSION;
 
         /** Shizuku 约定的 UserService 销毁事务号（含 AIDL 偏移与原始编号）。 */
         static final int TX_DESTROY_RAW = 16777114;
@@ -489,6 +495,12 @@ public interface ShellBridge extends IInterface {
                     boolean res = wakeDisplay(displayId);
                     reply.writeNoException();
                     reply.writeInt(res ? 1 : 0);
+                    return true;
+                }
+                case TX_PROTOCOL_VERSION: {
+                    int res = protocolVersion();
+                    reply.writeNoException();
+                    reply.writeInt(res);
                     return true;
                 }
                 default:
@@ -1121,6 +1133,23 @@ public interface ShellBridge extends IInterface {
                 if (!ok) return false;
                 reply.readException();
                 return reply.readInt() != 0;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public int protocolVersion() throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                boolean ok = remote.transact(Stub.TX_PROTOCOL_VERSION, data, reply, 0);
+                // 旧版助手不识别新事务号时返回 1（兼容降级，不抛异常）
+                if (!ok) return 1;
+                reply.readException();
+                return reply.readInt();
             } finally {
                 reply.recycle();
                 data.recycle();

@@ -36,6 +36,7 @@ public final class CallModuleTest {
         testSummaryAckStore();
         testReplyRulesAndIncomingTaskMatching();
         testSummariesWaitAndStatusDetail();
+        testCallWatchdogAndDigest();
         testReleaseCheck();
     }
 
@@ -340,6 +341,52 @@ public final class CallModuleTest {
                 "repeat after user spoke preserved");
         Check.that(!CallPolicy.isDuplicateGreetingLine(false, greet, "user", greet, greet),
                 "assistant line after user line preserved");
+    }
+
+    private static void testCallWatchdogAndDigest() {
+        long start = 1_000L;
+        // 正常刚接通未超时
+        Check.that(CallPolicy.evaluateWatchdog(start + 10_000L, start, start + 3_000L, start + 3_000L, false, true) == null,
+                "active greeting wait does not timeout");
+        // 开场白播完 25s 仍无声 -> no_speech_timeout
+        Check.eq("no_speech_timeout",
+                CallPolicy.evaluateWatchdog(start + 28_000L, start, start + 3_000L, start + 3_000L, false, true),
+                "no speech 25s after greeting triggers timeout");
+        // 未收到开场白完成事件 35s 兜底 -> no_speech_timeout
+        Check.eq("no_speech_timeout",
+                CallPolicy.evaluateWatchdog(start + 35_000L, start, 0L, start + 5_000L, false, false),
+                "no speech fallback 35s triggers timeout");
+        // 对话开始后静默 45s -> idle_timeout
+        Check.eq("idle_timeout",
+                CallPolicy.evaluateWatchdog(start + 60_000L, start, start + 3_000L, start + 15_000L, true, true),
+                "idle 45s after user spoke triggers timeout");
+        // 达到最长通话时长 5min -> max_duration_timeout
+        Check.eq("max_duration_timeout",
+                CallPolicy.evaluateWatchdog(start + 300_000L, start, start + 3_000L, start + 295_000L, true, true),
+                "max duration triggers timeout");
+
+        CallPolicy.CallDigest d = CallPolicy.buildCallDigest(
+                "incoming", 32, "等快递", "disconnected", false,
+                Arrays.asList("你好，快递放东门丰巢了，取件码是 8-2-1043", "有问题下午3点30分打我手机13800138000"),
+                Collections.singletonList("好的，我记下了。"));
+        Check.eq("completed", d.outcome, "digest outcome completed");
+        Check.that(d.pickupCodes.contains("8-2-1043"), "pickup code extracted: " + d.pickupCodes);
+        Check.that(d.times.contains("下午3点30分"), "time extracted: " + d.times);
+        Check.that(d.phoneNumbers.contains("13800138000"), "phone extracted: " + d.phoneNumbers);
+        Check.that(!d.brief.isEmpty() && d.brief.length() <= 140 && d.brief.contains("来电 32s"),
+                "digest brief bounded and readable: " + d.brief);
+
+        CallPolicy.CallDigest t = CallPolicy.buildCallDigest(
+                "outgoing", 12, "确认上门", "user_takeover", true,
+                Collections.emptyList(), Collections.singletonList("您好"));
+        Check.eq("user_takeover", t.outcome, "takeover outcome preserved");
+        Check.that(t.brief.contains("人工接管"), "takeover labeled in brief");
+
+        CallPolicy.CallDigest ns = CallPolicy.buildCallDigest(
+                "incoming", 28, "", "no_speech_timeout", false,
+                Collections.emptyList(), Collections.singletonList("您好"));
+        Check.eq("no_speech_timeout", ns.outcome, "no_speech_timeout preserved");
+        Check.that(ns.brief.contains("对方无声自动挂断"), "no speech timeout labeled in brief");
     }
 
     private static void testReleaseCheck() {

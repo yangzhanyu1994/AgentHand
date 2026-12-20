@@ -874,6 +874,9 @@ func (s *scriptRun) install() error {
 			mergeInto(p, s.objArg(call.Argument(1)))
 			return p
 		}, nil),
+		"closeApp": phone("closeApp", "close_app", true, func(call goja.FunctionCall) map[string]any {
+			return s.selectorArg(call.Argument(0), "app")
+		}, nil),
 		"openUrl": phone("openUrl", "open_url", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg(call.Argument(0), "url")
 			mergeInto(p, s.objArg(call.Argument(1)))

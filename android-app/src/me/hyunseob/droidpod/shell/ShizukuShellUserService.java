@@ -221,4 +221,9 @@ public class ShizukuShellUserService extends ShellBridge.Stub {
     public boolean wakeDisplay(int displayId) {
         return delegate.wakeDisplay(displayId);
     }
+
+    @Override
+    public int protocolVersion() {
+        return delegate.protocolVersion();
+    }
 }

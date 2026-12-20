@@ -1051,7 +1051,7 @@
         "name": "call_status"
       },
       {
-        "description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 55000).",
+        "description": "Lightweight read/ack endpoint for completed AI call summaries and transcripts without running audio probes. Each summary includes deterministic summary_brief and extracted slots (outcome, pickup_codes, times, phone_numbers). Supports persisted ack_ids (returns immediately without waiting unless wait_after_ack:true) and optional long-polling (wait_ms up to 55000).",
         "inputSchema": {
           "properties": {
             "ack_ids": {

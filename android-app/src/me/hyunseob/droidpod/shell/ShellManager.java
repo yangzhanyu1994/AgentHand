@@ -70,6 +70,7 @@ public final class ShellManager {
     private volatile Context appContext;
     private volatile ShellBridge bridge;
     private volatile Mode activeMode = Mode.NONE;
+    private volatile int helperProtocolVersion = 0;
     private volatile StateListener stateListener;
     private volatile StateListener serviceListener;
     private volatile boolean shizukuBindRequested;
@@ -164,6 +165,16 @@ public final class ShellManager {
 
     public Mode getMode() {
         return isReady() ? activeMode : Mode.NONE;
+    }
+
+    /** 返回当前已连接助手的协议版本号（未连接时返回 0）。 */
+    public int getHelperProtocolVersion() {
+        return isReady() ? helperProtocolVersion : 0;
+    }
+
+    /** 已连接助手协议版本低于主 App 预期时返回 true。 */
+    public boolean isHelperOutdated() {
+        return isReady() && helperProtocolVersion < ShellBridge.PROTOCOL_VERSION;
     }
 
     public String getLastError() {
@@ -343,9 +354,16 @@ public final class ShellManager {
     private synchronized void attachBridge(IBinder binder, Mode mode) {
         if (binder == null || !binder.pingBinder()) return;
         ShellBridge candidate = ShellBridge.asInterface(binder);
+        int protoVer = 1;
         try {
             int remoteUid = candidate.ping();
-            Log.i(TAG, "Shell helper attached: mode=" + mode.wireName + " remoteUid=" + remoteUid);
+            try {
+                protoVer = Math.max(1, candidate.protocolVersion());
+            } catch (Throwable ignored) {
+                protoVer = 1;
+            }
+            Log.i(TAG, "Shell helper attached: mode=" + mode.wireName
+                    + " remoteUid=" + remoteUid + " proto=" + protoVer);
         } catch (Throwable t) {
             Log.w(TAG, "Shell helper ping failed", t);
             return;
@@ -365,6 +383,7 @@ public final class ShellManager {
         }
         this.bridge = candidate;
         this.activeMode = mode;
+        this.helperProtocolVersion = protoVer;
         this.everConnected = true;
         if (appContext != null) {
             appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -386,6 +405,7 @@ public final class ShellManager {
             wasShizuku = this.activeMode == Mode.SHIZUKU;
             this.bridge = null;
             this.activeMode = Mode.NONE;
+            this.helperProtocolVersion = 0;
             this.shizukuBindRequested = false;
         }
         notifyChanged();
@@ -561,6 +581,24 @@ public final class ShellManager {
         }
     }
 
+    /** 强制解绑并重拉 Shizuku UserService，用于将内存中的旧版助手升级至新版。 */
+    public void restartShizukuUserService(Context ctx) {
+        Context targetCtx = ctx != null ? ctx.getApplicationContext() : appContext;
+        if (targetCtx == null) return;
+        bgExec.execute(() -> {
+            forceRebindShizukuUserService(targetCtx);
+            try {
+                Thread.sleep(250L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (shizuku.isRunning() && shizuku.isPermissionGranted() && !isReady()) {
+                bindShizuku(targetCtx);
+            }
+        });
+    }
+
     private void forceRebindShizukuUserService(Context ctx) {
         try {
             shizuku.unbindUserService(ctx, true);
@@ -568,6 +606,7 @@ public final class ShellManager {
         }
         bridge = null;
         activeMode = Mode.NONE;
+        helperProtocolVersion = 0;
         shizukuBindRequested = false;
         notifyChanged();
     }

@@ -409,6 +409,7 @@ public final class CallManager {
                     new VolcRealtimeSession.EventListener() {
                         @Override public void onUserSpeaking() {
                             t.userHasSpoken = true;
+                            t.lastActivityAtMs = SystemClock.elapsedRealtime();
                             AiSession s = aiSession;
                             if (s != null) {
                                 if (s.bridge_pcm != null) {
@@ -426,6 +427,7 @@ public final class CallManager {
                         @Override public void onUserTranscript(String text, boolean isFinal) {
                             if (text != null && !text.trim().isEmpty()) {
                                 t.userHasSpoken = true;
+                                t.lastActivityAtMs = SystemClock.elapsedRealtime();
                             }
                             if (isFinal) {
                                 t.commitTranscript("user", text);
@@ -436,6 +438,7 @@ public final class CallManager {
                         @Override public void onAssistantAudio(byte[] pcm) {
                             if (t.shouldDropPostGreetingAudio()) return;
                             t.greetingSawAudio = true;
+                            t.lastActivityAtMs = SystemClock.elapsedRealtime();
                             t.recordAssistantAudio(pcm != null ? pcm.length : 0);
                             AiSession s = aiSession;
                             if (s != null && s.bridge_pcm != null) {
@@ -446,6 +449,7 @@ public final class CallManager {
                             if (t.shouldDropPostGreetingText()) return;
                             if (delta != null && !delta.trim().isEmpty()) {
                                 t.greetingSawText = true;
+                                t.lastActivityAtMs = SystemClock.elapsedRealtime();
                             }
                             t.appendDelta("assistant", delta);
                         }
@@ -464,10 +468,12 @@ public final class CallManager {
                             if (t.greetingConfigured && !t.userHasSpoken) {
                                 if (VolcRealtimeProtocol.AUDIO_DONE.equals(type) && t.greetingSawAudio) {
                                     t.greetingAudioDone = true;
+                                    if (t.greetingDoneAtMs == 0L) t.greetingDoneAtMs = SystemClock.elapsedRealtime();
                                 } else if (VolcRealtimeProtocol.RESPONSE_DONE.equals(type)
                                         && (t.greetingSawAudio || t.greetingSawText)) {
                                     t.greetingAudioDone = true;
                                     t.greetingResponseDone = true;
+                                    if (t.greetingDoneAtMs == 0L) t.greetingDoneAtMs = SystemClock.elapsedRealtime();
                                 }
                             }
                         }
@@ -579,6 +585,10 @@ public final class CallManager {
                     t.commitTranscript("assistant", trimmedGreet);
                 }
                 pcm.start();
+                long nowMono = SystemClock.elapsedRealtime();
+                t.aiStartedAtMs = nowMono;
+                t.lastActivityAtMs = nowMono;
+                scheduleCallWatchdog(t);
             } catch (Exception e) {
                 failAiStart(svc, t, "ai_start_failed");
             } finally {
@@ -610,9 +620,37 @@ public final class CallManager {
         io.execute(() -> stopAiSync(s, reason));
     }
 
+    /** 定期检查 AI 通话是否长期无声/静默/超长，触发自动挂断防止空耗模型额度。 */
+    private void scheduleCallWatchdog(Tracked t) {
+        main.removeCallbacks(t.watchdogRunnable);
+        t.watchdogRunnable = () -> {
+            if (t.finished || t.takeover) return;
+            AiSession cur = aiSession;
+            if (cur == null || cur.tracked != t) return;
+            String reason = CallPolicy.evaluateWatchdog(
+                    SystemClock.elapsedRealtime(),
+                    t.aiStartedAtMs,
+                    t.greetingDoneAtMs,
+                    t.lastActivityAtMs,
+                    t.userHasSpoken,
+                    t.greetingConfigured);
+            if (reason != null) {
+                if (t.endReason == null || t.endReason.isEmpty()) t.endReason = reason;
+                stopAi(reason);
+                try {
+                    if (t.call != null) t.call.disconnect();
+                } catch (Exception ignored) { }
+                return;
+            }
+            main.postDelayed(t.watchdogRunnable, 3_000L);
+        };
+        main.postDelayed(t.watchdogRunnable, 3_000L);
+    }
+
     /** 必须在 io 线程内同步清理 AI 会话，并在停止后抓取最终音频统计供落盘诊断。 */
     private void stopAiSync(AiSession s, String reason) {
         if (s == null) return;
+        main.removeCallbacks(s.tracked.watchdogRunnable);
         if (s.bridge_pcm != null) s.bridge_pcm.requestStop();
         try {
             if (s.bridge != null) {
@@ -648,6 +686,7 @@ public final class CallManager {
         t.finished = true;
         if (pendingOutgoing == t) pendingOutgoing = null;
         main.removeCallbacks(t.timeoutRunnable);
+        main.removeCallbacks(t.watchdogRunnable);
         final AiSession activeForCall;
         if (aiSession != null && aiSession.tracked == t) {
             activeForCall = aiSession;
@@ -692,7 +731,30 @@ public final class CallManager {
         o.put("takeover", t.takeover);
         o.put("goal", t.goal);
         if (t.taskKind != null && !t.taskKind.isEmpty()) o.put("task_kind", t.taskKind);
-        o.put("transcript", t.transcriptJson());
+        JSONArray transcriptArr = t.transcriptJson();
+        int durSec = t.startedAt > 0 ? (int) ((end - t.startedAt) / 1000L) : 0;
+        String finalEndReason = (t.endReason != null && !t.endReason.isEmpty()) ? t.endReason : reason;
+        java.util.List<String> callerLines = new java.util.ArrayList<>();
+        java.util.List<String> aiLines = new java.util.ArrayList<>();
+        for (int i = 0; i < transcriptArr.length(); i++) {
+            JSONObject line = transcriptArr.optJSONObject(i);
+            if (line == null) continue;
+            String txt = line.optString("text", "").trim();
+            if (txt.isEmpty()) continue;
+            if ("assistant".equals(line.optString("role"))) aiLines.add(txt);
+            else callerLines.add(txt);
+        }
+        CallPolicy.CallDigest digest = CallPolicy.buildCallDigest(
+                t.outgoing ? "outgoing" : "incoming", durSec, t.goal,
+                finalEndReason, t.takeover, callerLines, aiLines);
+        if (!digest.brief.isEmpty()) o.put("summary_brief", digest.brief);
+        JSONObject extracted = new JSONObject();
+        extracted.put("outcome", digest.outcome);
+        if (!digest.pickupCodes.isEmpty()) extracted.put("pickup_codes", new JSONArray(digest.pickupCodes));
+        if (!digest.times.isEmpty()) extracted.put("times", new JSONArray(digest.times));
+        if (!digest.phoneNumbers.isEmpty()) extracted.put("phone_numbers", new JSONArray(digest.phoneNumbers));
+        o.put("extracted", extracted);
+        o.put("transcript", transcriptArr);
         o.put("diagnostics", t.diagnosticsJson());
         return o;
     }
@@ -1349,6 +1411,10 @@ public final class CallManager {
         Call call;
         final long ringingSince = SystemClock.elapsedRealtime();
         Runnable timeoutRunnable = () -> { };
+        Runnable watchdogRunnable = () -> { };
+        volatile long aiStartedAtMs;
+        volatile long greetingDoneAtMs;
+        volatile long lastActivityAtMs;
         boolean aiPlanned;
         boolean answering;
         boolean answeredByAi;

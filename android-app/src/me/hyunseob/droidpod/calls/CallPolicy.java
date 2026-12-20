@@ -23,6 +23,18 @@ public final class CallPolicy {
     public static final int MAX_ALLOWED_NUMBERS = 100;
     public static final int MAX_GREETING_CHARS = 180;
     public static final int MAX_PROMPT_CHARS = 1200;
+
+    public static final long CALL_NO_SPEECH_AFTER_GREETING_MS = 25_000L;
+    public static final long CALL_NO_SPEECH_FALLBACK_MS = 35_000L;
+    public static final long CALL_IDLE_TIMEOUT_MS = 45_000L;
+    public static final long CALL_MAX_DURATION_MS = 300_000L;
+
+    private static final Pattern DIGEST_CODE_PATTERN = Pattern.compile(
+            "(?:取件码|提取码|提货码|验证码|核销码|单号|快递码|取餐码)[是为：:\\s]*([A-Za-z0-9][A-Za-z0-9\\-]{2,15})");
+    private static final Pattern DIGEST_TIME_PATTERN = Pattern.compile(
+            "(?:(?:今天|明天|后天)\\s*)?(?:上午|下午|晚上|中午|凌晨)?\\s*(?:\\d{1,2}\\s*[:点时]\\s*\\d{0,2}\\s*分?|\\d{1,2}\\s*(?:分钟|小时)(?:后|左右|内)|半小时(?:后|内))");
+    private static final Pattern DIGEST_PHONE_PATTERN = Pattern.compile(
+            "(?<!\\d)(1[3-9]\\d{9}|0\\d{2,3}-?\\d{7,8})(?!\\d)");
     public static final long AUTO_ANSWER_WINDOW_MS = 28_000L;
 
     public enum IncomingAiPlan { IMMEDIATE, AFTER_RING_TIMEOUT, NEVER }
@@ -404,5 +416,130 @@ public final class CallPolicy {
             default:
                 return null;
         }
+    }
+
+    /**
+     * 评估进行中的 AI 通话是否触发无声/长时静默/最长时长自动挂断兜底。
+     * 返回应记录的 end_reason；无需挂断时返回 null。
+     */
+    public static String evaluateWatchdog(long nowMs, long aiStartedMs, long greetingDoneMs,
+                                          long lastActivityMs, boolean userHasSpoken,
+                                          boolean greetingConfigured) {
+        if (aiStartedMs <= 0L || nowMs <= aiStartedMs) return null;
+        if (nowMs - aiStartedMs >= CALL_MAX_DURATION_MS) return "max_duration_timeout";
+        if (!userHasSpoken) {
+            if (greetingConfigured && greetingDoneMs > 0L
+                    && nowMs - greetingDoneMs >= CALL_NO_SPEECH_AFTER_GREETING_MS) {
+                return "no_speech_timeout";
+            }
+            if (nowMs - aiStartedMs >= CALL_NO_SPEECH_FALLBACK_MS) {
+                return "no_speech_timeout";
+            }
+            return null;
+        }
+        if (lastActivityMs > 0L && nowMs - lastActivityMs >= CALL_IDLE_TIMEOUT_MS) {
+            return "idle_timeout";
+        }
+        return null;
+    }
+
+    /** 通话结束后的轻量确定性结构化摘要，零额外 LLM 延迟。 */
+    public static final class CallDigest {
+        public final String brief;
+        public final String outcome;
+        public final List<String> pickupCodes;
+        public final List<String> times;
+        public final List<String> phoneNumbers;
+
+        public CallDigest(String brief, String outcome,
+                          List<String> pickupCodes, List<String> times, List<String> phoneNumbers) {
+            this.brief = brief;
+            this.outcome = outcome;
+            this.pickupCodes = pickupCodes;
+            this.times = times;
+            this.phoneNumbers = phoneNumbers;
+        }
+    }
+
+    /** 从逐字稿与通话元数据提取单行摘要及关键槽位（取件码/时间/手机号）。 */
+    public static CallDigest buildCallDigest(String direction, int durationSec, String goal,
+                                             String endReason, boolean takeover,
+                                             List<String> callerLines, List<String> aiLines) {
+        String er = endReason == null ? "" : endReason.trim();
+        String outcome;
+        if (takeover || "user_takeover".equals(er)) {
+            outcome = "user_takeover";
+        } else if ("no_speech_timeout".equals(er) || "idle_timeout".equals(er)
+                || "max_duration_timeout".equals(er)) {
+            outcome = er;
+        } else if (er.endsWith("_error") || er.endsWith("failed") || er.endsWith("IOException")
+                || er.endsWith("missing") || er.contains("error")) {
+            outcome = "error";
+        } else {
+            outcome = "completed";
+        }
+
+        java.util.List<String> allLines = new java.util.ArrayList<>();
+        if (callerLines != null) allLines.addAll(callerLines);
+        if (aiLines != null) allLines.addAll(aiLines);
+        List<String> codes = extractMatches(DIGEST_CODE_PATTERN, allLines, 1, 3);
+        List<String> times = extractMatches(DIGEST_TIME_PATTERN, allLines, 0, 3);
+        List<String> phones = extractMatches(DIGEST_PHONE_PATTERN, allLines, 1, 3);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("outgoing".equals(direction) ? "外呼" : "来电")
+                .append(' ').append(Math.max(0, durationSec)).append('s');
+        if ("user_takeover".equals(outcome)) sb.append(" · 人工接管");
+        else if ("no_speech_timeout".equals(outcome)) sb.append(" · 对方无声自动挂断");
+        else if ("idle_timeout".equals(outcome)) sb.append(" · 长时静默自动挂断");
+        else if ("max_duration_timeout".equals(outcome)) sb.append(" · 达最长时长自动挂断");
+
+        String g = goal == null ? "" : goal.trim().replace('\n', ' ');
+        if (!g.isEmpty()) {
+            sb.append(" · ").append(truncate(g, 24));
+        }
+
+        if (callerLines != null && !callerLines.isEmpty()) {
+            StringBuilder callerBuf = new StringBuilder();
+            for (String line : callerLines) {
+                if (line == null) continue;
+                String t = line.trim().replace('\n', ' ');
+                if (t.isEmpty()) continue;
+                if (callerBuf.length() > 0) callerBuf.append(" / ");
+                callerBuf.append(t);
+                if (callerBuf.length() >= 48) break;
+            }
+            if (callerBuf.length() > 0) {
+                sb.append(" · 对方：").append(truncate(callerBuf.toString(), 48));
+            }
+        }
+
+        if (!codes.isEmpty()) sb.append(" · 码:").append(String.join(",", codes));
+        if (!times.isEmpty()) sb.append(" · 时间:").append(String.join(",", times));
+        if (!phones.isEmpty()) sb.append(" · 号码:").append(String.join(",", phones));
+
+        String brief = truncate(sb.toString(), 140);
+        return new CallDigest(brief, outcome, codes, times, phones);
+    }
+
+    private static List<String> extractMatches(Pattern p, List<String> lines, int group, int max) {
+        java.util.LinkedHashSet<String> found = new java.util.LinkedHashSet<>();
+        for (String line : lines) {
+            if (line == null || line.isEmpty()) continue;
+            Matcher m = p.matcher(line);
+            while (m.find() && found.size() < max) {
+                String v = m.group(group);
+                if (v == null) continue;
+                v = v.trim();
+                if (!v.isEmpty()) found.add(v);
+            }
+            if (found.size() >= max) break;
+        }
+        return new java.util.ArrayList<>(found);
+    }
+
+    private static String truncate(String s, int maxChars) {
+        if (s == null || s.length() <= maxChars) return s == null ? "" : s;
+        return s.substring(0, Math.max(1, maxChars - 1)) + "…";
     }
 }

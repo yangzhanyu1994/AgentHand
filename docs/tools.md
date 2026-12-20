@@ -239,7 +239,7 @@ return {total: total, count: items.length};
 | `readField(selector, {take, regex, index})` | One match's text (or the `take` field: `text`, `desc`, `hint`, `res_id` or `class`; anything else throws `invalid_args`); with `regex`, its first group |
 | `click(target, opts)`, `type(text, opts)`, `scroll(direction or opts, opts)` | The input tools; a string target is a `text`, a number a `node_id`. Each waits for and returns the settled tree; pass `{return_tree: false}` only for a tap that changes no screen |
 | `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms`. Throws `wait_timeout` when the condition did not hold |
-| `globalAction(name)`, `openApp(app)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name |
+| `globalAction(name)`, `openApp(app)`, `closeApp(app)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name |
 | `notifications(opts)`, `replyNotification(opts)`, `readList(opts)` | As the tools of the same name |
 | `sleep(ms)` | At most 5000 ms at a time |
 | `log(...)`, `console.log(...)`, `output(key, value)` | Collected into `logs` (200 lines) and `outputs` (100 keys) |

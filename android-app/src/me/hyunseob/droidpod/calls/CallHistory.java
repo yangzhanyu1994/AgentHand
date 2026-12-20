@@ -44,6 +44,8 @@ public final class CallHistory {
         public final boolean takeover;
         public final String goal;
         public final String taskKind;
+        public final String summaryBrief;
+        public final JSONObject extracted;
         public final JSONArray transcript;
         public final JSONObject diagnostics;
 
@@ -61,6 +63,8 @@ public final class CallHistory {
             takeover = o.optBoolean("takeover", false);
             goal = o.optString("goal", "");
             taskKind = o.optString("task_kind", "");
+            summaryBrief = o.optString("summary_brief", "");
+            extracted = o.optJSONObject("extracted");
             transcript = o.optJSONArray("transcript");
             diagnostics = o.optJSONObject("diagnostics");
         }
@@ -80,6 +84,8 @@ public final class CallHistory {
             o.put("takeover", takeover);
             o.put("goal", goal);
             if (!taskKind.isEmpty()) o.put("task_kind", taskKind);
+            if (!summaryBrief.isEmpty()) o.put("summary_brief", summaryBrief);
+            if (extracted != null) o.put("extracted", extracted);
             if (transcript != null) o.put("transcript", transcript);
             if (diagnostics != null) o.put("diagnostics", diagnostics);
             return o;

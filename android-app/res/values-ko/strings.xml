@@ -752,4 +752,8 @@
     <string name="dash_recent_calls_clear_title">모든 통화 기록을 지울까요?</string>
     <string name="dash_recent_calls_clear_msg">로컬에 저장된 AI 통화 기록 및 대화록 %1$d건을 모두 삭제하며 되돌릴 수 없습니다.</string>
     <string name="dash_recent_calls_cleared">통화 기록 %1$d건 삭제됨</string>
+    <string name="dash_badge_rebind">업데이트</string>
+    <string name="dash_companion_outdated">도우미 버전 오래됨 · 탭하여 재연결</string>
+    <string name="settings_vdisplay_badge_outdated">도우미 오래됨 (%1$s)</string>
+    <string name="settings_shell_shizuku_rebind">Shizuku 재연결</string>
 </resources>

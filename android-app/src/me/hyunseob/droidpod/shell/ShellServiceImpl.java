@@ -228,6 +228,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     }
 
     @Override
+    public int protocolVersion() {
+        return ShellBridge.PROTOCOL_VERSION;
+    }
+
+    @Override
     public int createDisplay(Surface surface, int width, int height, int dpi) {
         if (surface == null || width <= 0 || height <= 0 || dpi <= 0) return -1;
         try {
