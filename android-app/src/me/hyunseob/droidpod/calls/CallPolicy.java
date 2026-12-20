@@ -340,6 +340,17 @@ public final class CallPolicy {
         return ackRequestCount <= 0 || waitAfterAck;
     }
 
+    /** 判断候选助手文本是否与已落盘的首轮开场白重复（含接管中断产生的截断前缀）。 */
+    public static boolean isDuplicateGreetingLine(boolean userHasSpoken, String sentGreeting,
+                                                  String lastRole, String lastText, String candidate) {
+        if (userHasSpoken || !"assistant".equals(lastRole)) return false;
+        String g = sentGreeting == null ? "" : sentGreeting.trim();
+        String c = candidate == null ? "" : candidate.trim();
+        String last = lastText == null ? "" : lastText.trim();
+        if (g.isEmpty() || c.isEmpty() || !g.equals(last)) return false;
+        return g.equals(c) || g.startsWith(c);
+    }
+
     /**
      * 生成 call_status 始终存在的 detail 字段：
      * 所有前置条件就绪且无运行错误时返回空串 ""；缺失任一项时清晰写明缺什么。

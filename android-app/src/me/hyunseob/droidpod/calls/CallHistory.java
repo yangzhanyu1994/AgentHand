@@ -100,6 +100,23 @@ public final class CallHistory {
         ackStore.notifyNewSummary();
     }
 
+    /** 清空全部本地通话记录并落盘，不影响摘要已读记录（ackStore）。 */
+    public synchronized int clearAll() {
+        int n = entries.size();
+        if (n == 0) return 0;
+        entries.clear();
+        persist();
+        return n;
+    }
+
+    /** 按 ID 删除单条本地通话记录并落盘。 */
+    public synchronized boolean deleteById(String id) {
+        if (id == null || id.isEmpty()) return false;
+        boolean removed = entries.removeIf(e -> id.equals(e.id));
+        if (removed) persist();
+        return removed;
+    }
+
     /** 标记指定通话摘要为已读并返回本次新增确认条数。 */
     public int ackSummaries(Collection<String> ids) {
         return ackStore.ack(ids);

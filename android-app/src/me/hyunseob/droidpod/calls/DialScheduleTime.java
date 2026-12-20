@@ -10,8 +10,8 @@ import java.util.regex.Pattern;
 
 /** Resolve an explicit local date/time string for scheduled outbound dials. */
 public final class DialScheduleTime {
-    private static final Pattern CLOCK =
-            Pattern.compile("(上午|下午|晚上|中午|凌晨)?\\s*(\\d{1,2})\\s*(?::|点|时)\\s*(\\d{1,2})?\\s*分?");
+    private static final Pattern CLOCK = Pattern.compile(
+            "(上午|下午|晚上|中午|凌晨)?\\s*(\\d{1,2})\\s*(?::|点|时)(?:\\s*(\\d{1,2})\\s*分?(?:\\s*(?::\\s*(\\d{1,2})\\s*秒?|(\\d{1,2})\\s*秒))?)?");
     private static final Pattern DATE =
             Pattern.compile("(\\d{4})[-/年](\\d{1,2})[-/月](\\d{1,2})日?");
 
@@ -30,6 +30,13 @@ public final class DialScheduleTime {
             Integer m = parseInt(minGroup);
             if (m == null || m < 0 || m > 59) return null;
             minute = m;
+        }
+        int second = 0;
+        String secGroup = match.group(4) != null ? match.group(4) : match.group(5);
+        if (secGroup != null && !secGroup.isEmpty()) {
+            Integer s = parseInt(secGroup);
+            if (s == null || s < 0 || s > 59) return null;
+            second = s;
         }
         String period = match.group(1) == null ? "" : match.group(1);
         if (!period.isEmpty() && (hour < 1 || hour > 12)) return null;
@@ -57,7 +64,7 @@ public final class DialScheduleTime {
         } catch (Exception e) {
             return null;
         }
-        LocalDateTime local = LocalDateTime.of(day, java.time.LocalTime.of(hour, minute));
+        LocalDateTime local = LocalDateTime.of(day, java.time.LocalTime.of(hour, minute, second));
         ZoneId zone = now.getZone();
         if (zone.getRules().getValidOffsets(local).size() != 1) return null;
         ZonedDateTime result = ZonedDateTime.ofStrict(local, zone.getRules().getValidOffsets(local).get(0), zone);

@@ -758,4 +758,8 @@
     <string name="activity_err_accessibility_disabled">Accessibility disabled</string>
     <string name="activity_err_network">Connection interrupted</string>
     <string name="activity_err_other">Other error</string>
+    <string name="call_tag_task_short">Task</string>
+    <string name="dash_recent_calls_clear_title">Clear all call records?</string>
+    <string name="dash_recent_calls_clear_msg">This removes %1$d locally saved AI call records and transcripts. This cannot be undone.</string>
+    <string name="dash_recent_calls_cleared">Cleared %1$d call records</string>
 </resources>

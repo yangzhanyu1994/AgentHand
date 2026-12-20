@@ -1230,6 +1230,16 @@ public final class CallManager {
         return list;
     }
 
+    /** 清空全部本地通话记录，返回清除条数。 */
+    public int clearCallHistory() {
+        return history.clearAll();
+    }
+
+    /** 按 ID 删除单条本地通话记录。 */
+    public boolean deleteCallHistory(String id) {
+        return history.deleteById(id);
+    }
+
     /** 返回预约外呼任务列表（按预约时间升序，待执行优先）。 */
     public List<ScheduledDialStore.Task> listScheduledDials() {
         tasks.pruneBefore(System.currentTimeMillis());
@@ -1411,12 +1421,12 @@ public final class CallManager {
                     ? fullText.trim() : pendingAssistant.toString().trim();
             pendingAssistant.setLength(0);
             if (text.isEmpty()) return;
-            // 首轮开场白已由 startAi 预先落盘，模型回传完全一致文本时不重复追加
-            if (!userHasSpoken && !sentGreetingText.isEmpty() && sentGreetingText.equals(text)
-                    && transcript.length() > 0) {
+            // 首轮开场白已由 startAi 预先落盘，模型完整回传或接管中断前缀均不重复追加
+            if (transcript.length() > 0) {
                 JSONObject last = transcript.optJSONObject(transcript.length() - 1);
-                if (last != null && "assistant".equals(last.optString("role"))
-                        && text.equals(last.optString("text"))) {
+                if (last != null && CallPolicy.isDuplicateGreetingLine(
+                        userHasSpoken, sentGreetingText,
+                        last.optString("role"), last.optString("text"), text)) {
                     return;
                 }
             }
@@ -1444,9 +1454,7 @@ public final class CallManager {
                 if (!u.isEmpty()) appendTranscriptLine("user", u);
             }
             if (pendingAssistant.length() > 0) {
-                String a = pendingAssistant.toString().trim();
-                pendingAssistant.setLength(0);
-                if (!a.isEmpty()) appendTranscriptLine("assistant", a);
+                commitAssistantTranscript(null);
             }
         }
 

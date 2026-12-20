@@ -96,6 +96,16 @@ public final class CallModuleTest {
         Check.that(DialScheduleTime.resolve("今天 上午9点", now) == null, "past time rejected");
         long ms = DialScheduleTime.resolveEpochMs("2099-01-01 12:00", ZoneId.of("UTC"));
         Check.that(ms > 0L, "iso-like schedule");
+        ZonedDateTime secPlain = DialScheduleTime.resolve("2099-01-01 12:00:45", now);
+        Check.that(secPlain != null && secPlain.getSecond() == 45, "space datetime keeps seconds");
+        ZonedDateTime secIso = DialScheduleTime.resolve("2099-01-01T12:00:45+08:00", now);
+        Check.that(secIso != null && secIso.getSecond() == 45, "iso datetime keeps seconds");
+        ZonedDateTime secZh = DialScheduleTime.resolve("明天 下午3点30分15秒", now);
+        Check.that(secZh != null && secZh.getHour() == 15 && secZh.getMinute() == 30 && secZh.getSecond() == 15,
+                "chinese datetime keeps seconds");
+        ZonedDateTime secDefault = DialScheduleTime.resolve("2099-01-01 12:00", now);
+        Check.that(secDefault != null && secDefault.getSecond() == 0, "default seconds is zero");
+        Check.that(DialScheduleTime.resolve("2099-01-01 12:00:60", now) == null, "invalid seconds rejected");
     }
 
     private static void testCipher() throws Exception {
@@ -317,6 +327,19 @@ public final class CallModuleTest {
         // 开场白不重复指令校验
         String prompt = CallPolicy.systemPrompt("", false, null);
         Check.that(prompt.contains("严禁重复开场白"), "system prompt forbids repeating greeting");
+
+        // 开场白逐字稿去重（完整回传与人工接管截断前缀）
+        String greet = "你好，请问有什么可以帮你？";
+        Check.that(CallPolicy.isDuplicateGreetingLine(false, greet, "assistant", greet, greet),
+                "exact greeting repeat dropped");
+        Check.that(CallPolicy.isDuplicateGreetingLine(false, greet, "assistant", greet, "你好，请问有什么"),
+                "truncated greeting prefix on takeover dropped");
+        Check.that(!CallPolicy.isDuplicateGreetingLine(false, greet, "assistant", greet, "好的，我记下了。"),
+                "distinct assistant reply preserved");
+        Check.that(!CallPolicy.isDuplicateGreetingLine(true, greet, "assistant", greet, greet),
+                "repeat after user spoke preserved");
+        Check.that(!CallPolicy.isDuplicateGreetingLine(false, greet, "user", greet, greet),
+                "assistant line after user line preserved");
     }
 
     private static void testReleaseCheck() {

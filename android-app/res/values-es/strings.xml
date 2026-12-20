@@ -755,4 +755,8 @@
     <string name="activity_err_accessibility_disabled">Accesibilidad desactivada</string>
     <string name="activity_err_network">Conexión interrumpida</string>
     <string name="activity_err_other">Otro error</string>
+    <string name="call_tag_task_short">Tarea</string>
+    <string name="dash_recent_calls_clear_title">¿Borrar todos los registros de llamadas?</string>
+    <string name="dash_recent_calls_clear_msg">Se eliminarán %1$d registros y transcripciones de llamadas IA guardados localmente. Esta acción no se puede deshacer.</string>
+    <string name="dash_recent_calls_cleared">Se borraron %1$d registros de llamadas</string>
 </resources>
