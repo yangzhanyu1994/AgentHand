@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yangzhanyu1994/AgentHand/releases/latest"><img src="https://img.shields.io/github/v/release/yangzhanyu1994/AgentHand?sort=semver" alt="Latest Release"></a>
+  <a href="https://github.com/yangzhanyu1994/AgentHand/releases/latest"><img src="https://img.shields.io/badge/release-v1.5.6-brightgreen.svg" alt="Release v1.5.6"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-9%2B%20(%E8%99%9A%E6%8B%9F%E5%B1%8F%2011%2B)-3DDC84" alt="Android 9+">
   <img src="https://img.shields.io/badge/MCP-26%20Tools%20%C2%B7%20OAuth%202.0-8A2BE2" alt="MCP Streamable HTTP + OAuth 2.0">
@@ -41,7 +41,7 @@
 ### 1. 后台独立虚拟屏与画中画浮窗（Android 11+）
 - **主屏零打扰**：借助 Shizuku / Root / ADB 助手创建独立 `DisplayGroup` 与本地输入法作用域（`IME_POLICY_LOCAL`），主屏刷微信、看视频与后台 AI 操作互不干扰。
 - **左上角 PiP 实时浮窗**：基于 `TYPE_ACCESSIBILITY_OVERLAY` 免额外悬浮窗权限，首帧渲染就绪后弹出（零黑屏），支持拖拽吸边、空闲隐藏以及一键**接管 / 返回 / 静音 / 关闭 / 暂停**。
-- **锁屏独立唤醒与保活**：适配 Android 14/15 及三星 AOD 等环境，主屏保持熄屏不点亮的同时后台虚拟屏照常读屏与交互；长任务期间支持 `wakeDisplay` 按需重唤醒、活跃窗口防误拆屏与心跳保活，避免反复重建。
+- **锁屏独立唤醒与助手版本自检**：适配 Android 14/15 及三星 AOD 等环境，主屏保持熄屏不点亮的同时后台虚拟屏照常读屏与交互；长任务期间支持 `wakeDisplay` 按需重唤醒、活跃窗口防误拆屏与心跳保活；内置 Shizuku 助手协议版本自检（`PROTOCOL_VERSION`），升级 App 后若内存仍驻留旧助手会亮琥珀色提示并支持一键「重连更新 Shizuku」。
 - **冲突保护与异常自愈**：主屏正在使用的应用绝不强抢（返回 `app_in_use_on_main`）；应用退出、升级或断连时自动清理孤儿虚拟屏并还原系统动画缩放、应用静音与剪切板。
 
 ### 2. 极速引擎与低往返 MCP 协议
@@ -53,7 +53,7 @@
 - **端到端实时语音代接与外呼**：结合系统 `InCallService`、三线程有界异步通话音频管线（防背压断连）与火山端到端实时语音模型，支持**全部来电 / 指定联系人 / 响铃超时**三种自动代接模式、即时/预约外呼与开场白单次播报门控。
 - **分场景来电回复规则**：内置并支持自定义 **普通来电（默认回复）、外卖来电、快递来电、营销/推销电话** 4 类应答策略与独立开关，通话开始后由模型按来电内容实时识别执行。
 - **来电接听任务 & 预约外呼任务管理（双卡可选）**：支持在 App 内或由云端 Agent 通过 `call_tasks` 远程新建、停用/恢复、修改、取消专项来电接听任务与预约外呼任务；预约时间支持秒级精度解析（`HH:mm:ss` / 中文带秒 / `at_ms`）；支持配置全局默认外呼 SIM 卡（卡 1 / 卡 2 / 跟随系统）及单次外呼按 `sim_slot` 指定拨号卡。
-- **逐字稿落盘与 `call_summaries` 长轮询回传**：每通 AI 通话自动落盘双人逐字稿（Transcript）；`call_status` 恒定输出 `detail` 字段便于 Agent 判断就绪或缺失项；轻量 `call_summaries` 工具支持 `unread_only`、`ack_ids`（默认立即返回，支持可选 `wait_after_ack`）与 `wait_ms` 长轮询，即使云端 Agent 位于内网代理之后无公网 HTTP 回调入口，也能在挂断后低延迟稳定获取通话摘要。
+- **逐字稿落盘与 `call_summaries` 长轮询回传**：仅记录 AI 实际参与过的通话（自动排除机主手动接听、拒接或未接通的普通来电）；挂断时确定性生成单行结论 `summary_brief` 与结构化槽位 `extracted`（`outcome`、`pickup_codes`、`times`、`phone_numbers`），并支持无声/静默/超长自动挂断兜底；`call_status` 恒定输出 `detail` 字段；轻量 `call_summaries` 工具支持 `unread_only`、`ack_ids`（默认立即返回，支持可选 `wait_after_ack`）与最高 `55000ms` 的 `wait_ms` 长轮询。
 - **人工随时接管**：通话中机主手动取消静音或接听时自动触发 `user_takeover`，AI 立即退场让出通道，并自动避免开场白逐字稿重复落盘。
 
 ### 4. 仪表板主页与折叠配置中心
@@ -85,7 +85,7 @@ AgentHand 暴露标准 Streamable HTTP MCP 服务端（详见 [contract/tool-act
 | **系统与模式** | `phone_status`, `phone_list_apps`, `phone_set_execution_mode` | 查看设备电量/网络/权限/虚拟屏状态、搜索已安装应用包名、切换后台虚拟屏或主屏模式 |
 | **读屏与视觉** | `phone_get_tree`, `phone_screenshot`, `phone_wait` | 获取紧凑无障碍控件树（支持增量 diff）、快速截屏、等待界面变化 |
 | **交互操控** | `phone_open_app`, `phone_close_app`, `phone_open_url`, `phone_click`, `phone_type`, `phone_scroll`, `phone_global_action` | 启动/关闭应用、打开链接（非 HTTP(S) 需 `allow_deep_link`）、点击、输入、滑动及系统导航键 |
-| **批量与脚本** | `phone_batch`, `phone_read_list`, `phone_script`, `phone_run_script`, `phone_scripts` | 单次 `1~20` 步批量执行、滚动去重采集列表、本地运行受审批的自动化脚本 |
+| **批量与脚本** | `phone_batch`, `phone_read_list`, `phone_script`, `phone_run_script`, `phone_scripts` | 单次 `1~20` 步批量执行、滚动去重采集列表、本地运行受审批的自动化脚本（含 `closeApp` 收尾，模板见 [docs/script-recipes.md](docs/script-recipes.md)） |
 | **通知与推送** | `phone_notifications`, `phone_reply_notification` | 免开 App 读取通知与内联回复（支持 `operation_id` 幂等）；支持 [Notification Webhook](docs/webhook.md) 签名推送 |
 | **AI 电话与摘要** | `call_status`, `call_summaries`, `call_tasks`, `call_dial`, `call_answer`, `call_hangup` | 查询电话状态与可用 SIM 卡、轻量长轮询拉取未读摘要并 `ack_ids` 确认、远程增删改停来电与预约外呼任务、指定 SIM 卡即时/预约外呼、远程接听与挂断 |
 
@@ -119,7 +119,7 @@ Volcengine 端到端实时语音模型 (WebSocket)
 ### 1. 下载安装
 前往 [Releases 页面](https://github.com/yangzhanyu1994/AgentHand/releases/latest) 下载最新 `AgentHand-v*.apk` 安装：
 - **系统要求**：Android 9+；后台虚拟屏、锁屏唤醒与画中画浮窗需要 **Android 11+**。
-- **平滑升级**：保持统一包名与签名，后续版本可直接覆盖安装，完整保留配对客户端、凭据与全部设置。
+- **平滑升级（私有仓库）**：本仓库为私有仓库，升级时请登录 GitHub 前往 Releases 下载最新 `AgentHand-v*.apk`，或使用本机 `./scripts/release.sh` 打包覆盖安装（保持统一包名与签名密钥，保留全部配对客户端、凭据与设置）。
 
 ### 2. 基础权限与联网配对
 1. 打开应用按引导依次开启：**通知权限**、**无障碍服务（`AgentHand 无障碍`）**、**通知使用权（`AgentHand 通知`）**、**电池不受限制**（Android 13+ 需先在「应用信息 → 右上角菜单」开启「允许受限制的设置」）。
@@ -164,7 +164,7 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o l
 # 3. 校验四语种词条与 Android 纯 JVM 单元测试（含 Go <-> Java 联调）
 cd .. && python3 scripts/check-i18n.py && ./android-app/test.sh
 
-# 4. 编译、对齐并签名 APK
+# 4. 编译、对齐并签名 APK（或直接运行 ./scripts/release.sh 一键完成 1–4 步与 APK 核验）
 ./android-app/build.sh
 ```
 
