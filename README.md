@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yangzhanyu1994/AgentHand/releases/latest"><img src="https://img.shields.io/badge/release-v1.5.6-brightgreen.svg" alt="Release v1.5.6"></a>
+  <a href="https://github.com/yangzhanyu1994/AgentHand/releases/latest"><img src="https://img.shields.io/github/v/release/yangzhanyu1994/AgentHand?sort=semver" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-9%2B%20(%E8%99%9A%E6%8B%9F%E5%B1%8F%2011%2B)-3DDC84" alt="Android 9+">
   <img src="https://img.shields.io/badge/MCP-26%20Tools%20%C2%B7%20OAuth%202.0-8A2BE2" alt="MCP Streamable HTTP + OAuth 2.0">
@@ -119,7 +119,7 @@ Volcengine 端到端实时语音模型 (WebSocket)
 ### 1. 下载安装
 前往 [Releases 页面](https://github.com/yangzhanyu1994/AgentHand/releases/latest) 下载最新 `AgentHand-v*.apk` 安装：
 - **系统要求**：Android 9+；后台虚拟屏、锁屏唤醒与画中画浮窗需要 **Android 11+**。
-- **平滑升级（私有仓库）**：本仓库为私有仓库，升级时请登录 GitHub 前往 Releases 下载最新 `AgentHand-v*.apk`，或使用本机 `./scripts/release.sh` 打包覆盖安装（保持统一包名与签名密钥，保留全部配对客户端、凭据与设置）。
+- **平滑升级**：保持统一包名与签名，后续版本可直接在 App 内「检查更新」或下载最新 `AgentHand-v*.apk` 覆盖安装，完整保留配对客户端、凭据与全部设置。
 
 ### 2. 基础权限与联网配对
 1. 打开应用按引导依次开启：**通知权限**、**无障碍服务（`AgentHand 无障碍`）**、**通知使用权（`AgentHand 通知`）**、**电池不受限制**（Android 13+ 需先在「应用信息 → 右上角菜单」开启「允许受限制的设置」）。
