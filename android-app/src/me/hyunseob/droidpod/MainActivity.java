@@ -173,6 +173,9 @@ public class MainActivity extends Activity {
     private TextView updateStatusText;
     private Button checkUpdateBtn;
     private boolean checkingUpdate;
+    private TextView topUpdateBadge;
+    private ReleaseCheck.ReleaseInfo availableUpdate;
+    private boolean downloadingUpdate;
 
     // Navigation & top-level containers
     private ScrollView scroll;
@@ -351,6 +354,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
         if (activityDialog != null) activityDialog.dismiss();
+        if (topUpdateBadge != null) topUpdateBadge.clearAnimation();
         super.onDestroy();
         syncBackCallback(false);
     }
@@ -394,7 +398,33 @@ public class MainActivity extends Activity {
         bar.addView(icon, ilp);
 
         TextView title = text(getString(R.string.app_name), 20, TEXT, true);
-        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        title.setSingleLine(true);
+        bar.addView(title, wrap());
+
+        // 顶部中间弹性容器：检测到新版本时显示呼吸闪烁更新胶囊，点击自动下载并拉起安装器
+        LinearLayout midSlot = new LinearLayout(this);
+        midSlot.setOrientation(LinearLayout.HORIZONTAL);
+        midSlot.setGravity(Gravity.CENTER);
+        topUpdateBadge = text("", 11, GREEN_TEXT, true);
+        topUpdateBadge.setSingleLine(true);
+        topUpdateBadge.setEllipsize(TextUtils.TruncateAt.END);
+        topUpdateBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable ubg = new GradientDrawable();
+        ubg.setCornerRadius(dp(999));
+        ubg.setColor(GREEN_SURFACE);
+        ubg.setStroke(dp(1), GREEN_STROKE);
+        topUpdateBadge.setBackground(ubg);
+        topUpdateBadge.setVisibility(View.GONE);
+        topUpdateBadge.setOnClickListener(v -> {
+            if (availableUpdate != null && !downloadingUpdate) {
+                startAutoUpdateDownload(availableUpdate);
+            }
+        });
+        midSlot.addView(topUpdateBadge, wrap());
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.leftMargin = dp(6);
+        mlp.rightMargin = dp(6);
+        bar.addView(midSlot, mlp);
 
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
@@ -3120,32 +3150,18 @@ public class MainActivity extends Activity {
                         return;
                     }
                     if (ReleaseCheck.isNewer(currentVer, info.version)) {
-                        if (aboutBadge != null) {
-                            setText(aboutBadge, getString(R.string.about_update_badge_new));
-                            aboutBadge.setTextColor(GREEN_TEXT);
-                        }
-                        if (updateStatusText != null) {
-                            updateStatusText.setTextColor(GREEN_TEXT);
-                            setText(updateStatusText, getString(R.string.about_update_available, info.tag, currentVer));
-                        }
+                        saveCachedUpdate(info);
+                        applyAvailableUpdateUi(info);
                         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                                 .setTitle(getString(R.string.about_update_dialog_title, info.tag))
                                 .setMessage(getString(R.string.about_update_dialog_msg, currentVer, info.tag))
-                                .setPositiveButton(R.string.about_update_download, (d, w) ->
-                                        open(new Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)), null))
+                                .setPositiveButton(R.string.about_update_download, (d, w) -> startAutoUpdateDownload(info))
                                 .setNeutralButton(R.string.about_update_view_release, (d, w) ->
                                         open(new Intent(Intent.ACTION_VIEW, Uri.parse(info.pageUrl)), null))
                                 .setNegativeButton(R.string.action_close, null)
                                 .show();
                     } else {
-                        if (aboutBadge != null) {
-                            setText(aboutBadge, "v" + currentVer);
-                            aboutBadge.setTextColor(TEXT_DIM);
-                        }
-                        if (updateStatusText != null) {
-                            updateStatusText.setTextColor(GREEN_TEXT);
-                            setText(updateStatusText, getString(R.string.about_update_latest, currentVer));
-                        }
+                        clearAvailableUpdateUi(currentVer);
                     }
                 });
             } catch (Exception e) {
@@ -3159,6 +3175,166 @@ public class MainActivity extends Activity {
                 });
             }
         }, "droidpod-release-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private android.content.SharedPreferences updatePrefs() {
+        return getSharedPreferences("droidpod_update", MODE_PRIVATE);
+    }
+
+    private void saveCachedUpdate(ReleaseCheck.ReleaseInfo info) {
+        updatePrefs().edit()
+                .putString("tag", info.tag)
+                .putString("version", info.version)
+                .putString("download_url", info.downloadUrl)
+                .putString("page_url", info.pageUrl)
+                .putLong("last_check_ms", System.currentTimeMillis())
+                .apply();
+    }
+
+    private void restoreCachedUpdate() {
+        android.content.SharedPreferences sp = updatePrefs();
+        String ver = sp.getString("version", "");
+        String tag = sp.getString("tag", "");
+        String dl = sp.getString("download_url", "");
+        String page = sp.getString("page_url", "");
+        String currentVer = appVersionName();
+        if (!ver.isEmpty() && !dl.isEmpty() && ReleaseCheck.isNewer(currentVer, ver)) {
+            applyAvailableUpdateUi(new ReleaseCheck.ReleaseInfo(
+                    tag.isEmpty() ? "v" + ver : tag, ver, dl,
+                    page.isEmpty() ? ReleaseCheck.RELEASES_PAGE : page));
+        } else {
+            clearAvailableUpdateUi(currentVer);
+        }
+    }
+
+    private void applyAvailableUpdateUi(ReleaseCheck.ReleaseInfo info) {
+        availableUpdate = info;
+        String currentVer = appVersionName();
+        if (aboutBadge != null) {
+            setText(aboutBadge, getString(R.string.about_update_badge_new));
+            aboutBadge.setTextColor(GREEN_TEXT);
+        }
+        if (updateStatusText != null) {
+            updateStatusText.setTextColor(GREEN_TEXT);
+            setText(updateStatusText, getString(R.string.about_update_available, info.tag, currentVer));
+        }
+        if (topUpdateBadge != null && !downloadingUpdate) {
+            setText(topUpdateBadge, "● " + getString(R.string.top_update_badge, info.tag));
+            topUpdateBadge.setVisibility(View.VISIBLE);
+            startUpdateBadgeBlink();
+        }
+    }
+
+    private void clearAvailableUpdateUi(String currentVer) {
+        availableUpdate = null;
+        if (aboutBadge != null) {
+            setText(aboutBadge, "v" + currentVer);
+            aboutBadge.setTextColor(TEXT_DIM);
+        }
+        if (updateStatusText != null) {
+            updateStatusText.setTextColor(GREEN_TEXT);
+            setText(updateStatusText, getString(R.string.about_update_latest, currentVer));
+        }
+        if (topUpdateBadge != null) {
+            topUpdateBadge.clearAnimation();
+            topUpdateBadge.setVisibility(View.GONE);
+        }
+        updatePrefs().edit().remove("version").remove("tag").remove("download_url").remove("page_url").apply();
+    }
+
+    private void startUpdateBadgeBlink() {
+        if (topUpdateBadge == null || topUpdateBadge.getVisibility() != View.VISIBLE) return;
+        topUpdateBadge.clearAnimation();
+        android.view.animation.AlphaAnimation anim = new android.view.animation.AlphaAnimation(1.0f, 0.35f);
+        anim.setDuration(850L);
+        anim.setRepeatMode(android.view.animation.Animation.REVERSE);
+        anim.setRepeatCount(android.view.animation.Animation.INFINITE);
+        topUpdateBadge.startAnimation(anim);
+    }
+
+    /** 前台恢复时按 6 小时周期静默检查 GitHub 最新 Release，不打扰用户操作。 */
+    private void maybeAutoCheckUpdate() {
+        restoreCachedUpdate();
+        long now = System.currentTimeMillis();
+        long last = updatePrefs().getLong("last_check_ms", 0L);
+        if (checkingUpdate || !ReleaseCheck.shouldAutoCheck(now, last, ReleaseCheck.AUTO_CHECK_INTERVAL_MS)) {
+            return;
+        }
+        checkingUpdate = true;
+        final String currentVer = appVersionName();
+        Thread t = new Thread(() -> {
+            try {
+                ReleaseCheck.ReleaseInfo info = ReleaseCheck.fetchLatest(8_000);
+                handler.post(() -> {
+                    checkingUpdate = false;
+                    updatePrefs().edit().putLong("last_check_ms", System.currentTimeMillis()).apply();
+                    if (info == null) return;
+                    if (ReleaseCheck.isNewer(currentVer, info.version)) {
+                        saveCachedUpdate(info);
+                        applyAvailableUpdateUi(info);
+                    } else {
+                        clearAvailableUpdateUi(currentVer);
+                    }
+                });
+            } catch (Exception ignored) {
+                handler.post(() -> checkingUpdate = false);
+            }
+        }, "droidpod-auto-update-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 点击顶部闪烁胶囊后直接下载 APK 并拉起系统安装器完成覆盖更新。 */
+    private void startAutoUpdateDownload(ReleaseCheck.ReleaseInfo info) {
+        if (downloadingUpdate || info == null) return;
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(R.string.update_install_perm_title)
+                    .setMessage(R.string.update_install_perm_msg)
+                    .setPositiveButton(R.string.update_install_perm_action, (d, w) -> {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName()));
+                        open(intent, null);
+                    })
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .show();
+            return;
+        }
+        downloadingUpdate = true;
+        if (topUpdateBadge != null) {
+            topUpdateBadge.clearAnimation();
+            topUpdateBadge.setVisibility(View.VISIBLE);
+            setText(topUpdateBadge, getString(R.string.top_update_downloading, 0));
+        }
+        final java.io.File dest = ApkUpdateProvider.updateFile(this);
+        Thread t = new Thread(() -> {
+            try {
+                ReleaseCheck.downloadApk(info.downloadUrl, dest, pct ->
+                        handler.post(() -> {
+                            if (topUpdateBadge != null && downloadingUpdate) {
+                                setText(topUpdateBadge, getString(R.string.top_update_downloading, pct));
+                            }
+                        }));
+                handler.post(() -> {
+                    downloadingUpdate = false;
+                    if (availableUpdate != null) applyAvailableUpdateUi(availableUpdate);
+                    Intent install = new Intent(Intent.ACTION_VIEW);
+                    install.setDataAndType(ApkUpdateProvider.updateUri(),
+                            "application/vnd.android.package-archive");
+                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    open(install, null);
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    downloadingUpdate = false;
+                    if (availableUpdate != null) applyAvailableUpdateUi(availableUpdate);
+                    Toast.makeText(this, R.string.update_download_failed, Toast.LENGTH_LONG).show();
+                    open(new Intent(Intent.ACTION_VIEW, Uri.parse(info.pageUrl)), null);
+                });
+            }
+        }, "droidpod-apk-download");
         t.setDaemon(true);
         t.start();
     }
@@ -3803,6 +3979,7 @@ public class MainActivity extends Activity {
         BridgeService.refreshAlertNotification(this);
         ShellManager.get().setStateListener(() -> runOnUiThread(this::updateShellUi));
         ShellManager.get().refreshOnResume(this);
+        maybeAutoCheckUpdate();
         handler.post(refresher);
     }
 
@@ -3810,6 +3987,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         ShellManager.get().setStateListener(null);
+        if (topUpdateBadge != null) topUpdateBadge.clearAnimation();
         handler.removeCallbacks(refresher);
     }
 

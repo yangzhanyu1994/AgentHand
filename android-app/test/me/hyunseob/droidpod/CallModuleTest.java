@@ -487,5 +487,12 @@ public final class CallModuleTest {
         ReleaseCheck.ReleaseInfo info = ReleaseCheck.parseLatestReleaseJson(sample);
         Check.that(info != null && "1.5.0".equals(info.version), "parses version from tag_name");
         Check.that(info != null && info.downloadUrl.endsWith("AgentHand-v1.5.0.apk"), "picks apk download url");
+
+        // 自动检查更新周期控制
+        long interval = ReleaseCheck.AUTO_CHECK_INTERVAL_MS;
+        Check.that(ReleaseCheck.shouldAutoCheck(1_000_000L, 0L, interval), "first check runs immediately");
+        Check.that(!ReleaseCheck.shouldAutoCheck(1_000_000L, 900_000L, interval), "skips inside interval");
+        Check.that(ReleaseCheck.shouldAutoCheck(interval + 1_000L, 1_000L, interval), "runs after interval");
+        Check.that(ReleaseCheck.shouldAutoCheck(500L, 1_000L, interval), "runs on clock rollback");
     }
 }
