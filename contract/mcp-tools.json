@@ -1087,7 +1087,7 @@
         "name": "call_summaries"
       },
       {
-        "description": "Place or schedule an outbound cellular call with optional goal/opening for the on-device Volcengine voice assistant. Carrier charges may apply.",
+        "description": "Place or schedule an outbound cellular call with optional goal/opening for the on-device Volcengine voice assistant. Accepts a phone number or a saved contact name (with homophone-tolerant unique matching; returns candidates [{name, tail}] without dialing if ambiguous or not found). Carrier charges may apply.",
         "inputSchema": {
           "properties": {
             "at_ms": {
@@ -1095,7 +1095,7 @@
               "type": "integer"
             },
             "contact_name": {
-              "description": "Alternative to number: resolve a saved contact display name.",
+              "description": "Alternative to number: resolve a saved contact display name (supports homophone fallback).",
               "type": "string"
             },
             "goal": {
@@ -1103,7 +1103,7 @@
               "type": "string"
             },
             "number": {
-              "description": "E.164 or local digits to dial.",
+              "description": "E.164/local digits to dial, or a saved contact name to resolve uniquely.",
               "type": "string"
             },
             "opening": {

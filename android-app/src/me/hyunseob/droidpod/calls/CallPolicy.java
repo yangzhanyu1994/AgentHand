@@ -341,6 +341,170 @@ public final class CallPolicy {
         return sb.toString();
     }
 
+    /** 提取号码后 4 位尾号（仅保留数字），用于候选展示避免泄露完整号码。 */
+    public static String phoneTail(String number) {
+        if (number == null || number.isEmpty()) return "";
+        String digits = number.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return "";
+        return digits.length() <= 4 ? digits : digits.substring(digits.length() - 4);
+    }
+
+    /** 通讯录候选条目（纯 JVM 可测）。 */
+    public static final class ContactCandidate {
+        public final String name;
+        public final String number;
+        public final String tail;
+
+        public ContactCandidate(String name, String number) {
+            this.name = name == null ? "" : name.trim();
+            this.number = number == null ? "" : number.trim();
+            this.tail = phoneTail(this.number);
+        }
+    }
+
+    /** 联系人姓名匹配结果：唯一命中 / 多候选歧义 / 未找到。 */
+    public static final class ContactMatchResult {
+        public enum Status { UNIQUE, AMBIGUOUS, NOT_FOUND }
+
+        public final Status status;
+        public final ContactCandidate unique;
+        public final List<ContactCandidate> candidates;
+
+        public ContactMatchResult(Status status, ContactCandidate unique, List<ContactCandidate> candidates) {
+            this.status = status;
+            this.unique = unique;
+            this.candidates = candidates;
+        }
+    }
+
+    /** 文本转无声调 ASCII 拼音的轻量函数接口（Android 侧由系统 ICU 实现）。 */
+    public interface PinyinEncoder {
+        String encode(String text);
+    }
+
+    /**
+     * 按分级策略匹配联系人姓名（容错语音谐音字），确保安全不乱拨：
+     * 1) 精确名称；2) 精确拼音（同音字）；3) 模糊音拼音（平翘舌/前后鼻音）；
+     * 4) 名称子串（>=2 字符）；5) 模糊拼音子串（>=4 字符）。
+     * 任一级别命中唯一归一化号码即直接返回；命中 >=2 个不同号码则立即返回歧义候选。
+     */
+    public static ContactMatchResult matchContactByName(String rawQuery,
+                                                          List<ContactCandidate> contacts,
+                                                          PinyinEncoder encoder) {
+        String qCompact = compactContactText(rawQuery);
+        if (qCompact.isEmpty() || contacts == null || contacts.isEmpty()) {
+            return new ContactMatchResult(ContactMatchResult.Status.NOT_FOUND, null,
+                    java.util.Collections.emptyList());
+        }
+
+        // 先按归一化号码去重，避免同一人存了两条相同号码被误判为歧义
+        List<ContactCandidate> dedup = new java.util.ArrayList<>();
+        java.util.HashSet<String> seenKeys = new java.util.HashSet<>();
+        for (ContactCandidate c : contacts) {
+            if (c == null || c.name.isEmpty()) continue;
+            String outNum = outgoingNumber(c.number);
+            if (outNum == null) continue;
+            String key = incomingMatchKey(outNum);
+            if (key == null) key = outNum;
+            if (seenKeys.add(key)) {
+                dedup.add(new ContactCandidate(c.name, outNum));
+            }
+        }
+        if (dedup.isEmpty()) {
+            return new ContactMatchResult(ContactMatchResult.Status.NOT_FOUND, null,
+                    java.util.Collections.emptyList());
+        }
+
+        // 1) 精确名称（忽略大小写与空白）
+        List<ContactCandidate> tier = new java.util.ArrayList<>();
+        for (ContactCandidate c : dedup) {
+            if (compactContactText(c.name).equals(qCompact)) tier.add(c);
+        }
+        if (!tier.isEmpty()) return finalizeContactMatch(tier);
+
+        String qPinyin = encodePinyinKey(encoder, rawQuery);
+        String qFuzzy = fuzzyPinyinKey(qPinyin);
+
+        // 2) 精确无声调拼音（同音字，如 李思 <-> 李四）
+        if (!qPinyin.isEmpty()) {
+            for (ContactCandidate c : dedup) {
+                if (encodePinyinKey(encoder, c.name).equals(qPinyin)) tier.add(c);
+            }
+            if (!tier.isEmpty()) return finalizeContactMatch(tier);
+        }
+
+        // 3) 模糊音拼音（平翘舌/前后鼻音，如 张珊 <-> 张三）
+        if (!qFuzzy.isEmpty()) {
+            for (ContactCandidate c : dedup) {
+                if (fuzzyPinyinKey(encodePinyinKey(encoder, c.name)).equals(qFuzzy)) tier.add(c);
+            }
+            if (!tier.isEmpty()) return finalizeContactMatch(tier);
+        }
+
+        // 4) 名称子串包含（查询词 >= 2 字符）
+        if (qCompact.length() >= 2) {
+            for (ContactCandidate c : dedup) {
+                if (compactContactText(c.name).contains(qCompact)) tier.add(c);
+            }
+            if (!tier.isEmpty()) return finalizeContactMatch(tier);
+        }
+
+        // 5) 模糊音拼音子串包含（查询词拼音 >= 4 字符）
+        if (qFuzzy.length() >= 4) {
+            for (ContactCandidate c : dedup) {
+                String cFuzzy = fuzzyPinyinKey(encodePinyinKey(encoder, c.name));
+                if (!cFuzzy.isEmpty() && cFuzzy.contains(qFuzzy)) tier.add(c);
+            }
+            if (!tier.isEmpty()) return finalizeContactMatch(tier);
+        }
+
+        return new ContactMatchResult(ContactMatchResult.Status.NOT_FOUND, null,
+                java.util.Collections.emptyList());
+    }
+
+    private static ContactMatchResult finalizeContactMatch(List<ContactCandidate> hits) {
+        if (hits.size() == 1) {
+            return new ContactMatchResult(ContactMatchResult.Status.UNIQUE, hits.get(0), hits);
+        }
+        int cap = Math.min(8, hits.size());
+        return new ContactMatchResult(ContactMatchResult.Status.AMBIGUOUS, null,
+                new java.util.ArrayList<>(hits.subList(0, cap)));
+    }
+
+    private static String compactContactText(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        String lower = s.trim().toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < lower.length(); i++) {
+            char ch = lower.charAt(i);
+            if (Character.isWhitespace(ch) || ch == '-' || ch == '_' || ch == '·' || ch == '.') continue;
+            sb.append(ch);
+        }
+        return sb.toString();
+    }
+
+    private static String encodePinyinKey(PinyinEncoder encoder, String raw) {
+        if (encoder == null || raw == null || raw.trim().isEmpty()) return "";
+        String encoded = encoder.encode(raw);
+        if (encoded == null) return "";
+        String lower = encoded.toLowerCase(java.util.Locale.ROOT);
+        StringBuilder sb = new StringBuilder(lower.length());
+        for (int i = 0; i < lower.length(); i++) {
+            char ch = lower.charAt(i);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) sb.append(ch);
+        }
+        return sb.toString();
+    }
+
+    /** 中文语音识别常见模糊音折叠：平翘舌与前后鼻音。 */
+    public static String fuzzyPinyinKey(String pinyin) {
+        if (pinyin == null || pinyin.isEmpty()) return "";
+        String s = pinyin.toLowerCase(java.util.Locale.ROOT);
+        s = s.replace("zh", "z").replace("ch", "c").replace("sh", "s");
+        s = s.replace("ing", "in").replace("eng", "en").replace("ang", "an");
+        return s;
+    }
+
     /**
      * 决定 call_summaries 是否应进入长轮询等待：
      * 只要本次请求携带了 ack_ids（确认已读），默认立即返回不再阻塞等待 wait_ms，

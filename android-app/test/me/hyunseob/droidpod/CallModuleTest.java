@@ -37,6 +37,7 @@ public final class CallModuleTest {
         testReplyRulesAndIncomingTaskMatching();
         testSummariesWaitAndStatusDetail();
         testCallWatchdogAndDigest();
+        testContactNameMatching();
         testReleaseCheck();
     }
 
@@ -399,6 +400,80 @@ public final class CallModuleTest {
                 Collections.emptyList(), Collections.singletonList("您好"));
         Check.eq("no_speech_timeout", ns.outcome, "no_speech_timeout preserved");
         Check.that(ns.brief.contains("对方无声自动挂断"), "no speech timeout labeled in brief");
+    }
+
+    private static void testContactNameMatching() {
+        Check.eq("5678", CallPolicy.phoneTail("13812345678"), "tail of 11-digit mobile");
+        Check.eq("1234", CallPolicy.phoneTail("+86-138-0000-1234"), "tail ignores separators");
+        Check.eq("86", CallPolicy.phoneTail("86"), "short tail preserved");
+
+        CallPolicy.PinyinEncoder stubPinyin = text -> {
+            if (text == null) return "";
+            return text.replace("张", "zhang")
+                    .replace("三", "san")
+                    .replace("珊", "shan")
+                    .replace("山", "shan")
+                    .replace("李", "li")
+                    .replace("四", "si")
+                    .replace("思", "si")
+                    .replace("小", "xiao")
+                    .replace("王", "wang")
+                    .replace("汪", "wang")
+                    .replace("老", "lao");
+        };
+
+        List<CallPolicy.ContactCandidate> book = Arrays.asList(
+                new CallPolicy.ContactCandidate("张三", "13800001111"),
+                new CallPolicy.ContactCandidate("张三", "+8613800001111"),
+                new CallPolicy.ContactCandidate("李四", "13800002222"),
+                new CallPolicy.ContactCandidate("小王", "13800003333"),
+                new CallPolicy.ContactCandidate("老王", "13800004444")
+        );
+
+        // 1) 精确匹配 + 同号去重 -> 唯一命中
+        CallPolicy.ContactMatchResult r1 = CallPolicy.matchContactByName("张三", book, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.UNIQUE, r1.status, "exact match deduped to unique");
+        Check.eq("13800001111", r1.unique.number, "exact match number");
+
+        // 2) 同音字匹配（李思 -> 李四）
+        CallPolicy.ContactMatchResult r2 = CallPolicy.matchContactByName("李思", book, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.UNIQUE, r2.status, "exact pinyin homophone match");
+        Check.eq("李四", r2.unique.name, "homophone resolved to 李四");
+
+        // 3) 模糊音匹配（张珊 -> 张三，sh->s）
+        CallPolicy.ContactMatchResult r3 = CallPolicy.matchContactByName("张珊", book, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.UNIQUE, r3.status, "fuzzy pinyin match");
+        Check.eq("张三", r3.unique.name, "fuzzy pinyin resolved to 张三");
+
+        // 4) 同音字命中多个不同号码 -> ambiguous_contact
+        List<CallPolicy.ContactCandidate> dupSameName = Arrays.asList(
+                new CallPolicy.ContactCandidate("张三", "13800001111"),
+                new CallPolicy.ContactCandidate("张三", "13800009999")
+        );
+        CallPolicy.ContactMatchResult r4 = CallPolicy.matchContactByName("张三", dupSameName, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.AMBIGUOUS, r4.status, "same name hits 2 distinct numbers");
+        Check.eq(Integer.valueOf(2), Integer.valueOf(r4.candidates.size()), "returns 2 candidates");
+        Check.eq("1111", r4.candidates.get(0).tail, "first candidate tail");
+        Check.eq("9999", r4.candidates.get(1).tail, "second candidate tail");
+
+        // 5) 精确拼音优先于模糊音（{张三, 张山} 中搜“张珊”优先命中同音“张山”）
+        List<CallPolicy.ContactCandidate> dupBook = Arrays.asList(
+                new CallPolicy.ContactCandidate("张三", "13800001111"),
+                new CallPolicy.ContactCandidate("张山", "13800009999")
+        );
+        CallPolicy.ContactMatchResult r4b = CallPolicy.matchContactByName("张珊", dupBook, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.UNIQUE, r4b.status, "exact pinyin beats fuzzy");
+        Check.eq("张山", r4b.unique.name, "homophone 张山 wins over fuzzy 张三");
+
+        // 6) 精确名称优先于同音（搜“张山”只命中“张山”）
+        CallPolicy.ContactMatchResult r5 = CallPolicy.matchContactByName("张山", dupBook, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.UNIQUE, r5.status, "exact beats fuzzy");
+        Check.eq("13800009999", r5.unique.number, "exact target dialed");
+
+        // 6) 查不到 -> NOT_FOUND
+        CallPolicy.ContactMatchResult r6 = CallPolicy.matchContactByName("不存在的人", book, stubPinyin);
+        Check.eq(CallPolicy.ContactMatchResult.Status.NOT_FOUND, r6.status, "unknown contact not found");
+        Check.that(r6.candidates.isEmpty(), "empty candidates on not found");
     }
 
     private static void testReleaseCheck() {

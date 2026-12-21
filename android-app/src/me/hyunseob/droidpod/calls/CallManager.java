@@ -864,12 +864,36 @@ public final class CallManager {
     }
 
     public JSONObject rpcDial(JSONObject p) throws Exception {
-        String number = CallPolicy.outgoingNumber(p.optString("number", ""));
+        String rawNumber = p.optString("number", "").trim();
+        String number = CallPolicy.outgoingNumber(rawNumber);
+        String matchedContact = "";
         if (number == null) {
             String contact = p.optString("contact_name", "").trim();
-            number = resolveContactNumber(contact);
+            if (contact.isEmpty()) contact = rawNumber;
+            if (contact.isEmpty()) return error("invalid_number", "Invalid dial target");
+            CallPolicy.ContactMatchResult match = PhoneContacts.matchName(app, contact);
+            if (match.status == CallPolicy.ContactMatchResult.Status.UNIQUE) {
+                number = match.unique.number;
+                matchedContact = match.unique.name;
+            } else {
+                String code = match.status == CallPolicy.ContactMatchResult.Status.AMBIGUOUS
+                        ? "ambiguous_contact" : "contact_not_found";
+                String msg = match.status == CallPolicy.ContactMatchResult.Status.AMBIGUOUS
+                        ? "Multiple contacts matched \"" + contact + "\"; specify a number or disambiguate."
+                        : "No matching contact found for \"" + contact + "\".";
+                JSONObject err = error(code, msg);
+                err.put("query", contact);
+                JSONArray cands = new JSONArray();
+                for (CallPolicy.ContactCandidate c : match.candidates) {
+                    JSONObject item = new JSONObject();
+                    item.put("name", c.name);
+                    item.put("tail", c.tail);
+                    cands.put(item);
+                }
+                err.put("candidates", cands);
+                return err;
+            }
         }
-        if (number == null) return error("invalid_number", "Invalid dial target");
         String goal = p.optString("goal", p.optString("task", ""));
         String opening = p.optString("opening", "");
         int simSlot = CallPolicy.normalizeSimSlot(p.optInt("sim_slot", CallPolicy.SIM_SLOT_DEFAULT));
@@ -883,7 +907,7 @@ public final class CallManager {
         }
         if (at > System.currentTimeMillis() + 1000L) {
             String id = UUID.randomUUID().toString();
-            String resolvedName = PhoneContacts.displayName(app, number);
+            String resolvedName = !matchedContact.isEmpty() ? matchedContact : PhoneContacts.displayName(app, number);
             tasks.add(new ScheduledDialStore.Task(id, number, resolvedName == null ? "" : resolvedName,
                     goal, opening, at, "pending", simSlot));
             boolean exact = DialAlarm.schedule(app, id, at);
@@ -896,10 +920,19 @@ public final class CallManager {
             ok.put("at_ms", at);
             ok.put("sim_slot", simSlot);
             ok.put("effective_sim_slot", effectiveSlot);
+            if (!matchedContact.isEmpty()) {
+                ok.put("matched_contact", matchedContact);
+                ok.put("matched_tail", CallPolicy.phoneTail(number));
+            }
             return ok;
         }
         String scheduledTaskId = p.optString("scheduled_task_id", "").trim();
-        return dialNow(number, goal, opening, simSlot, scheduledTaskId.isEmpty() ? "" : "scheduled_dial");
+        JSONObject res = dialNow(number, goal, opening, simSlot, scheduledTaskId.isEmpty() ? "" : "scheduled_dial");
+        if (!matchedContact.isEmpty() && res.optBoolean("ok", false)) {
+            res.put("matched_contact", matchedContact);
+            res.put("matched_tail", CallPolicy.phoneTail(number));
+        }
+        return res;
     }
 
     /** 统一远程管理来电接听任务与预约外呼任务（供 MCP call_tasks 调用）。 */

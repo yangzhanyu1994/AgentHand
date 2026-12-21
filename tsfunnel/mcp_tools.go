@@ -415,10 +415,10 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "call_dial",
-		"description": "Place or schedule an outbound cellular call with optional goal/opening for the on-device Volcengine voice assistant. Carrier charges may apply.",
+		"description": "Place or schedule an outbound cellular call with optional goal/opening for the on-device Volcengine voice assistant. Accepts a phone number or a saved contact name (with homophone-tolerant unique matching; returns candidates [{name, tail}] without dialing if ambiguous or not found). Carrier charges may apply.",
 		"inputSchema": schema(nil, map[string]any{
-			"number":       prop("string", "E.164 or local digits to dial."),
-			"contact_name": prop("string", "Alternative to number: resolve a saved contact display name."),
+			"number":       prop("string", "E.164/local digits to dial, or a saved contact name to resolve uniquely."),
+			"contact_name": prop("string", "Alternative to number: resolve a saved contact display name (supports homophone fallback)."),
 			"goal":         prop("string", "What the assistant should accomplish on this call."),
 			"opening":      prop("string", "Custom opening line (overrides default greeting)."),
 			"schedule_at":  prop("string", "Optional local schedule phrase or ISO-style datetime for later dialing."),

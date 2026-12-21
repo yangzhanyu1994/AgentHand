@@ -4,11 +4,48 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.ContactsContract;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import me.hyunseob.droidpod.calls.ContactLookup.NumberMatcher;
 
 /** READ_CONTACTS lookup for caller display and policy. */
 public final class PhoneContacts {
+    private static volatile boolean pinyinChecked;
+    private static volatile Object pinyinTransliterator;
+    private static volatile Method pinyinMethod;
+
     private PhoneContacts() {}
+
+    /** 通过系统 ICU Transliterator（API 29+ 内置）将汉字转为无声调 ASCII 拼音，低版本或不可用时安全回退。 */
+    private static String toAsciiPinyin(String text) {
+        if (text == null || text.isEmpty()) return "";
+        if (!pinyinChecked) {
+            synchronized (PhoneContacts.class) {
+                if (!pinyinChecked) {
+                    try {
+                        Class<?> cls = Class.forName("android.icu.text.Transliterator");
+                        Method getInst = cls.getMethod("getInstance", String.class);
+                        Object inst = getInst.invoke(null, "Han-Latin; Latin-ASCII;");
+                        Method trans = cls.getMethod("transliterate", String.class);
+                        pinyinTransliterator = inst;
+                        pinyinMethod = trans;
+                    } catch (Throwable ignored) {
+                    }
+                    pinyinChecked = true;
+                }
+            }
+        }
+        Object inst = pinyinTransliterator;
+        Method trans = pinyinMethod;
+        if (inst == null || trans == null) return "";
+        try {
+            Object out = trans.invoke(inst, text);
+            return out instanceof String ? (String) out : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
 
     public static ContactLookup lookup(Context ctx) {
         try {
@@ -50,9 +87,9 @@ public final class PhoneContacts {
         return "";
     }
 
-    public static String numberForName(Context ctx, String name) {
-        if (name == null || name.trim().isEmpty()) return null;
-        String want = name.trim();
+    /** 按姓名（含同音/谐音容错与包含匹配）检索通讯录候选，仅唯一命中时返回可直拨号码。 */
+    public static CallPolicy.ContactMatchResult matchName(Context ctx, String name) {
+        List<CallPolicy.ContactCandidate> all = new ArrayList<>();
         try (Cursor c = ctx.getContentResolver().query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 new String[] {
@@ -60,15 +97,19 @@ public final class PhoneContacts {
                     ContactsContract.CommonDataKinds.Phone.NUMBER
                 },
                 null, null, null)) {
-            if (c == null) return null;
-            while (c.moveToNext()) {
-                if (want.equalsIgnoreCase(c.getString(0))) {
-                    return CallPolicy.outgoingNumber(c.getString(1));
+            if (c != null) {
+                while (c.moveToNext()) {
+                    all.add(new CallPolicy.ContactCandidate(c.getString(0), c.getString(1)));
                 }
             }
         } catch (SecurityException ignored) {
         }
-        return null;
+        return CallPolicy.matchContactByName(name, all, PhoneContacts::toAsciiPinyin);
+    }
+
+    public static String numberForName(Context ctx, String name) {
+        CallPolicy.ContactMatchResult res = matchName(ctx, name);
+        return res.status == CallPolicy.ContactMatchResult.Status.UNIQUE ? res.unique.number : null;
     }
 
     public static java.util.List<String[]> listContacts(Context ctx) {
