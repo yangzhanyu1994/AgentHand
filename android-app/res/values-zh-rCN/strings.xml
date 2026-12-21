@@ -758,9 +758,4 @@
     <string name="settings_vdisplay_badge_outdated">助手过旧 (%1$s)</string>
     <string name="settings_shell_shizuku_rebind">重连更新 Shizuku</string>
     <string name="top_update_badge">新版本 %1$s</string>
-    <string name="top_update_downloading">下载 %1$d%%</string>
-    <string name="update_install_perm_title">需要安装权限</string>
-    <string name="update_install_perm_msg">请允许 AgentHand 安装未知应用，授权返回后再次点击即可自动更新。</string>
-    <string name="update_install_perm_action">去授权</string>
-    <string name="update_download_failed">下载更新失败，可在浏览器中打开下载页。</string>
 </resources>

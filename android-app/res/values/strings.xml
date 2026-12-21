@@ -767,9 +767,4 @@
     <string name="settings_vdisplay_badge_outdated">Helper outdated (%1$s)</string>
     <string name="settings_shell_shizuku_rebind">Reconnect Shizuku</string>
     <string name="top_update_badge">New %1$s</string>
-    <string name="top_update_downloading">Downloading %1$d%%</string>
-    <string name="update_install_perm_title">Install permission needed</string>
-    <string name="update_install_perm_msg">Allow AgentHand to install unknown apps, then tap the update badge again.</string>
-    <string name="update_install_perm_action">Allow</string>
-    <string name="update_download_failed">Download failed. You can open the release page in a browser.</string>
 </resources>

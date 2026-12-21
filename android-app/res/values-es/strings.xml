@@ -764,9 +764,4 @@
     <string name="settings_vdisplay_badge_outdated">Asistente antiguo (%1$s)</string>
     <string name="settings_shell_shizuku_rebind">Reconectar Shizuku</string>
     <string name="top_update_badge">Nueva %1$s</string>
-    <string name="top_update_downloading">Descargando %1$d%%</string>
-    <string name="update_install_perm_title">Permiso de instalación</string>
-    <string name="update_install_perm_msg">Permite que AgentHand instale apps desconocidas y vuelve a pulsar para actualizar.</string>
-    <string name="update_install_perm_action">Permitir</string>
-    <string name="update_download_failed">Error de descarga. Puedes abrir la página en el navegador.</string>
 </resources>

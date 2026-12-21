@@ -1,10 +1,6 @@
 package me.hyunseob.droidpod;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -21,11 +17,6 @@ public final class ReleaseCheck {
     public static final String AUTHOR_X_URL = "https://x.com/Yangzhanyucfoz";
     /** 自动检查更新默认间隔：6 小时。 */
     public static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
-    private static final long MAX_APK_BYTES = 120L * 1024L * 1024L;
-
-    public interface ProgressListener {
-        void onProgress(int percent);
-    }
 
     private static final Pattern TAG_NAME = Pattern.compile("\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern RELEASE_URL = Pattern.compile("\"html_url\"\\s*:\\s*\"(https://github\\.com/[^\"\\\\]+/releases/tag/[^\"\\\\]+)\"");
@@ -138,105 +129,6 @@ public final class ReleaseCheck {
             return parseLatestReleaseJson(buf.toString(StandardCharsets.UTF_8.name()));
         } finally {
             conn.disconnect();
-        }
-    }
-
-    /**
-     * 从 HTTPS 地址下载 Release APK 到指定文件（支持最多 5 次 HTTPS 重定向），
-     * 校验 ZIP/APK 文件头后原子重命名落地。仅在后台线程调用。
-     */
-    public static boolean downloadApk(String downloadUrl, File destFile, ProgressListener listener) throws Exception {
-        if (downloadUrl == null || !downloadUrl.startsWith("https://") || destFile == null) {
-            throw new IOException("Invalid APK download URL");
-        }
-        File parent = destFile.getParentFile();
-        if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            throw new IOException("Failed to create update directory");
-        }
-        File tmp = new File(parent, destFile.getName() + ".part");
-        String current = downloadUrl;
-        HttpURLConnection conn = null;
-        try {
-            for (int redirects = 0; redirects < 6; redirects++) {
-                if (!current.startsWith("https://")) {
-                    throw new IOException("Blocked non-HTTPS redirect");
-                }
-                conn = (HttpURLConnection) new URL(current).openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(15_000);
-                conn.setReadTimeout(30_000);
-                conn.setRequestMethod("GET");
-                conn.setRequestProperty("User-Agent", "AgentHand-Android");
-                int code = conn.getResponseCode();
-                if (code == HttpURLConnection.HTTP_MOVED_PERM
-                        || code == HttpURLConnection.HTTP_MOVED_TEMP
-                        || code == HttpURLConnection.HTTP_SEE_OTHER
-                        || code == 307 || code == 308) {
-                    String loc = conn.getHeaderField("Location");
-                    conn.disconnect();
-                    conn = null;
-                    if (loc == null || loc.isEmpty()) throw new IOException("Empty redirect location");
-                    current = new URL(new URL(current), loc).toString();
-                    continue;
-                }
-                if (code < 200 || code >= 300) {
-                    throw new IOException("HTTP " + code);
-                }
-                long total = conn.getContentLengthLong();
-                if (total > MAX_APK_BYTES) {
-                    throw new IOException("APK exceeds max size");
-                }
-                long read = 0L;
-                int lastPct = -1;
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[16 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        read += n;
-                        if (read > MAX_APK_BYTES) {
-                            throw new IOException("APK exceeds max size");
-                        }
-                        out.write(buf, 0, n);
-                        if (listener != null && total > 0L) {
-                            int pct = (int) Math.min(99L, (read * 100L) / total);
-                            if (pct != lastPct) {
-                                lastPct = pct;
-                                listener.onProgress(pct);
-                            }
-                        }
-                    }
-                    out.flush();
-                }
-                if (read < 4L || !isZipMagic(tmp)) {
-                    throw new IOException("Downloaded file is not a valid APK");
-                }
-                if (destFile.exists() && !destFile.delete()) {
-                    throw new IOException("Failed to replace old update APK");
-                }
-                if (!tmp.renameTo(destFile)) {
-                    throw new IOException("Failed to finalize update APK");
-                }
-                if (listener != null) listener.onProgress(100);
-                return true;
-            }
-            throw new IOException("Too many redirects");
-        } finally {
-            if (conn != null) conn.disconnect();
-            if (tmp.exists()) {
-                // 失败时清理残留半包文件
-                tmp.delete();
-            }
-        }
-    }
-
-    private static boolean isZipMagic(File file) {
-        try (FileInputStream fis = new FileInputStream(file)) {
-            int b0 = fis.read();
-            int b1 = fis.read();
-            return b0 == 0x50 && b1 == 0x4B;
-        } catch (IOException ignored) {
-            return false;
         }
     }
 }
