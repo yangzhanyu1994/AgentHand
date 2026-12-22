@@ -40,7 +40,7 @@ const (
 	agentMaxErrorLen      = 240
 	agentActionMaxNodes   = 260
 	agentFullTreeMaxNodes = 300
-	agentMaxAuxBudget     = 8
+	agentMaxAuxBudget     = 6
 	agentMaxFindings      = 30
 	agentMaxVisited       = 20
 )
@@ -1241,9 +1241,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		lastBlockAction    string
 		resumedStalled     bool
 		priorStalledCount  int
-		priorBlockAction   string
-		priorBlockReason   string
-		priorScreenFP      string
+		priorBlockAction    string
+		priorBlockReason    string
+		priorScreenFP       string
+		sawUnreadableDetail string
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1289,6 +1290,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		priorBlockAction = resumedSession.LastBlockAction
 		priorBlockReason = resumedSession.LastBlockReason
 		priorScreenFP = resumedSession.LastScreenFP
+		sawUnreadableDetail = resumedSession.SawUnreadableDetail
 		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
 		history = append(history, appendMsg)
 	}
@@ -1465,21 +1467,22 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					}
 				}
 				savedID := a.localAgent.sessions.save(&agentSession{
-					ID:              sid,
-					ClientID:        caller.ClientID,
-					Goal:            goal,
-					OpenedPkg:       openedPkg,
-					Findings:        append([]string(nil), findings...),
-					Checklist:       append([]string(nil), checklist...),
-					Tasks:           tasks,
-					Ledger:          ledger,
-					VisitedTargets:  append([]string(nil), visitedTargets...),
-					CollectedItems:  collectedItems,
-					LastStatus:      status,
-					LastBlockAction: lastBlockAction,
-					LastBlockReason: lastBlockReason,
-					LastScreenFP:    screenFingerprint(lastScreen),
-					StalledCount:    nextStalledCount,
+					ID:                  sid,
+					ClientID:            caller.ClientID,
+					Goal:                goal,
+					OpenedPkg:           openedPkg,
+					Findings:            append([]string(nil), findings...),
+					Checklist:           append([]string(nil), checklist...),
+					Tasks:               tasks,
+					Ledger:              ledger,
+					VisitedTargets:      append([]string(nil), visitedTargets...),
+					CollectedItems:      collectedItems,
+					LastStatus:          status,
+					LastBlockAction:     lastBlockAction,
+					LastBlockReason:     lastBlockReason,
+					LastScreenFP:        screenFingerprint(lastScreen),
+					SawUnreadableDetail: sawUnreadableDetail,
+					StalledCount:        nextStalledCount,
 				})
 				res["resume_id"] = savedID
 			}
@@ -1519,13 +1522,14 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if !shouldClose && lastScreen != nil {
 			res["screen"] = lastScreen
 		}
-		// 当因不可读空容器页（Weex/Canvas）或需机主/云端视觉确认而停下时，自动抓一张当前页截图随 MCP 响应返回
-		unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
-		if unreadableNow && status != "done" {
+		// 当因不可读空容器页（Weex/Canvas）或需机主/云端视觉确认而停下时，顶层明确返回 unreadable 字段并自动附带截图
+		_, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
+		effectiveUnreadable := firstNonEmpty(unreadableDetail, sawUnreadableDetail)
+		if effectiveUnreadable != "" && status != "done" {
 			res["unreadable_page"] = true
-			res["unreadable_reason"] = unreadableDetail
+			res["unreadable_reason"] = effectiveUnreadable
 		}
-		needAttachShot := !shouldClose && errCode == "" && (status == "need_user" || (unreadableNow && status != "done"))
+		needAttachShot := !shouldClose && errCode == "" && (status == "need_user" || (effectiveUnreadable != "" && status != "done"))
 		if needAttachShot && !a.isPaused() && !a.callerRevoked(caller) {
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
 			sraw, serr := a.callPhoneRPCBudget(sctx, "screenshot", nil, caller, ttl, 5000)
@@ -1648,6 +1652,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 	lastVerifyFP := ""
 	verifySameFPCount := 0
+	lastVerifyZeroHit := false
 	allVerifiedAfterVerify := false
 	lastAuxFP := ""
 	sameFPAuxCount := 0
@@ -1800,10 +1805,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					checklist = finalizeChecklistOnDone(checklist)
 					return finish("done", buildPartialSummary(fmt.Sprintf("全部 %d 项任务已通过明细核验（共 %d 步）", len(tasks), stepsTaken)), "", "", nil, nil)
 				}
-				if curFP != "" && curFP == lastVerifyFP && verifySameFPCount >= 2 {
+				if curFP != "" && curFP == lastVerifyFP && (verifySameFPCount >= 2 || (lastVerifyZeroHit && verifySameFPCount >= 1)) {
 					auxUsed++
 					consecutiveBlocked++
-					reason := "当前屏幕已连续多次 verify_items 且无新进展，已拦截重复核验；请滚动页面、切换至购物车或修正异常项"
+					reason := "当前屏幕已核验过且无新进展，已拦截重复 verify_items；请切换到购物车页、滚动页面或修正异常项"
+					if sawUnreadableDetail != "" {
+						reason = fmt.Sprintf("当前页无目标条目且本应用购物车为不可读空容器（%s）；请点击「购物车」触发自动截图视觉核验，或输出 need_user，严禁在详情页重复 verify_items", sawUnreadableDetail)
+					}
 					guardFeedback = reason
 					recordBlock("verify_items", reason)
 					appendHistory("守卫拦截: " + clipRunes(reason, 70))
@@ -1857,8 +1865,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					lastVerifyFP = curFP
 					verifySameFPCount = 1
 				}
+				verCnt, _ := mo.traceExtra["verified_count"].(int)
 				missCnt, _ := mo.traceExtra["missing_count"].(int)
 				misCnt, _ := mo.traceExtra["mismatch_count"].(int)
+				lastVerifyZeroHit = verCnt == 0 && missCnt > 0
+				if lastVerifyZeroHit && sawUnreadableDetail != "" {
+					extraFeedback = fmt.Sprintf("当前页未看到目标（可能在商品详情页），且已知本应用购物车为无障碍不可读容器（%s）；若已完成加购请直接点击「购物车」进入购物车页，系统将自动截取购物车画面交由云端视觉核验，严禁在详情页继续 verify_items。", sawUnreadableDetail)
+				}
 				allVerifiedAfterVerify = len(tasks) > 0 && len(unverifiedTaskDescriptions()) == 0 && missCnt == 0 && misCnt == 0
 			}
 
@@ -1931,38 +1944,57 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						blockReason = fmt.Sprintf("目标绑定失败（已阻止误点）：node %d 所在卡片校验未通过 — %s", act.NodeID, reason)
 					}
 				}
-				if blockReason == "" && len(tasks) > 0 && isAddToCartButton(bn) && cardText != "" {
+				if blockReason == "" && len(tasks) > 0 && isDetailAddOrSkuConfirmButton(bn, curTree) {
 					normCard := normalizeMatchText(cardText)
-					for _, t := range tasks {
-						if t.Constraint.Name == "" || !nameMatchesText(normCard, t.Constraint.Name) {
-							continue
-						}
-						if okBind, reason := checkTargetBinding(cardText, t.Constraint); !okBind {
-							blockReason = fmt.Sprintf("目标绑定失败（已阻止普通 click 误加）：node %d 所在卡片与任务不符 — %s", act.NodeID, reason)
+					var matchedTask *agentTaskItem
+					matchedFromDetail := false
+					if cardText != "" && isAddToCartButton(bn) {
+						for _, t := range tasks {
+							if t.Constraint.Name == "" || !nameMatchesText(normCard, t.Constraint.Name) {
+								continue
+							}
+							if okBind, reason := checkTargetBinding(cardText, t.Constraint); !okBind {
+								blockReason = fmt.Sprintf("目标绑定失败（已阻止普通 click 误加）：node %d 所在卡片与任务不符 — %s", act.NodeID, reason)
+								break
+							}
+							matchedTask = t
 							break
 						}
-						key := t.Constraint.key()
-						wantQty := t.Constraint.Quantity
+					}
+					// 商品详情页底栏「加入购物车」或 SKU 弹窗「确定」远离上方商品标题：按整页唯一匹配绑定到对应任务
+					if blockReason == "" && matchedTask == nil {
+						if dt := matchSingleDetailPageTask(curTree, tasks); dt != nil {
+							matchedTask = dt
+							matchedFromDetail = true
+							if plainClickCardText == "" {
+								plainClickCardText = dt.Constraint.display()
+							}
+						}
+					}
+					if blockReason == "" && matchedTask != nil {
+						key := matchedTask.Constraint.key()
+						wantQty := matchedTask.Constraint.Quantity
 						if wantQty <= 0 {
 							wantQty = 1
 						}
 						// 跨轮防重：商品卡片本身已显示数量 >= 目标时，直接拦住普通 click 点 +
-						if curQty, hasQty := extractCardQuantity(curNodes, cardReg); hasQty && curQty >= wantQty {
-							blockReason = fmt.Sprintf("幂等拦截：「%s」卡片已显示在购数量=%d（已达目标 %d），禁止普通 click 重复加购；请进购物车 verify_items 核验", t.Constraint.display(), curQty, wantQty)
-							break
-						}
-						if le := ledger[key]; le != nil {
-							if le.Status == "uncertain" {
-								blockReason = fmt.Sprintf("「%s」上次加购结果不确定，禁止普通 click 重试；请先到购物车 verify_items", t.Constraint.display())
-								break
-							}
-							if (le.Status == "acted" || le.Status == "verified") && le.ExecutedCount >= wantQty {
-								blockReason = fmt.Sprintf("幂等拦截：「%s」已加购 %d 次（已达目标 %d 份），禁止普通 click 重复加购", t.Constraint.display(), le.ExecutedCount, wantQty)
-								break
+						if !matchedFromDetail {
+							if curQty, hasQty := extractCardQuantity(curNodes, cardReg); hasQty && curQty >= wantQty {
+								blockReason = fmt.Sprintf("幂等拦截：「%s」卡片已显示在购数量=%d（已达目标 %d），禁止普通 click 重复加购；请进购物车 verify_items 核验", matchedTask.Constraint.display(), curQty, wantQty)
 							}
 						}
-						plainClickMatchedTask = t
-						break
+						if blockReason == "" {
+							if le := ledger[key]; le != nil {
+								if le.Status == "uncertain" {
+									blockReason = fmt.Sprintf("「%s」上次加购结果不确定，禁止普通 click 重试；请先到购物车 verify_items", matchedTask.Constraint.display())
+								} else if (le.Status == "acted" || le.Status == "verified") && le.ExecutedCount >= wantQty {
+									blockReason = fmt.Sprintf("幂等拦截：「%s」已加购 %d 次（已达目标 %d 份），禁止连点重复加购；请进购物车核验", matchedTask.Constraint.display(), le.ExecutedCount, wantQty)
+								}
+							}
+						}
+						if blockReason == "" {
+							plainClickMatchedTask = matchedTask
+						}
 					}
 				}
 			}
@@ -2163,32 +2195,6 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if act.Action == "click" && errCode == "" && winChanged && clickedNodeFP != "" {
 			recordVisited(clickedNodeFP)
 		}
-		// 普通 click 点击了任务对应的加购按钮时，自动同步写入幂等账本，防止后续再次加购变成 2 份
-		if act.Action == "click" && errCode == "" && plainClickMatchedTask != nil {
-			key := plainClickMatchedTask.Constraint.key()
-			wantQty := plainClickMatchedTask.Constraint.Quantity
-			if wantQty <= 0 {
-				wantQty = 1
-			}
-			prev := 0
-			if le := ledger[key]; le != nil && (le.Status == "acted" || le.Status == "verified") {
-				prev = le.ExecutedCount
-			}
-			plainClickMatchedTask.Status = "acted"
-			ev := fmt.Sprintf("普通点击加购 %d 次（待核验）；卡片：%s", prev+1, clipRunes(plainClickCardText, 60))
-			plainClickMatchedTask.Evidence = ev
-			ledger[key] = &ledgerEntry{
-				Key:           key,
-				Target:        plainClickMatchedTask.Constraint.display(),
-				Action:        "click_add",
-				TargetQty:     wantQty,
-				ExecutedCount: prev + 1,
-				Status:        "acted",
-				LastCardText:  clipRunes(plainClickCardText, 80),
-				LastEvidence:  ev,
-			}
-		}
-
 		if sc := extractScreenFromRPC(m); sc != nil {
 			if act.Action == "click" || act.Action == "open_app" {
 				sc = refetchFullTreeIfNeeded(sc)
@@ -2213,6 +2219,85 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					if sc := extractScreenFromRPC(tm); sc != nil {
 						lastScreen = sc
 					}
+				}
+			}
+		}
+
+		// 普通 click 点击了任务对应的加购/SKU确认按钮且未只是弹出规格选择框时，自动写入幂等账本，彻底防止连点 3 次加入购物车
+		if act.Action == "click" && errCode == "" && plainClickMatchedTask != nil {
+			afterTree := screenTreeText(lastScreen)
+			if !isSkuPickerOpened(curTree, afterTree) {
+				key := plainClickMatchedTask.Constraint.key()
+				wantQty := plainClickMatchedTask.Constraint.Quantity
+				if wantQty <= 0 {
+					wantQty = 1
+				}
+				prev := 0
+				if le := ledger[key]; le != nil && (le.Status == "acted" || le.Status == "verified") {
+					prev = le.ExecutedCount
+				}
+				plainClickMatchedTask.Status = "acted"
+				ev := fmt.Sprintf("已执行加购 %d 次（待购物车核验）；目标：%s", prev+1, clipRunes(plainClickCardText, 60))
+				plainClickMatchedTask.Evidence = ev
+				ledger[key] = &ledgerEntry{
+					Key:           key,
+					Target:        plainClickMatchedTask.Constraint.display(),
+					Action:        "click_add",
+					TargetQty:     wantQty,
+					ExecutedCount: prev + 1,
+					Status:        "acted",
+					LastCardText:  clipRunes(plainClickCardText, 80),
+					LastEvidence:  ev,
+				}
+			}
+		}
+
+		// 进入无障碍不可读空容器页（如淘宝 Weex 购物车）时立即记录并在已完成加购场景下原地截图收尾，打破详情页/购物车死锁
+		if !isAuxAction && errCode == "" {
+			if unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen); unreadableNow {
+				sawUnreadableDetail = unreadableDetail
+				hasActed := false
+				for _, t := range tasks {
+					if t.Status == "acted" {
+						hasActed = true
+						break
+					}
+				}
+				if hasActed {
+					// 已完成加购并进入不可读购物车页：短等一次确认不是慢加载，仍不可读则直接原地附截图返回供云端视觉核验
+					if sleepBatchDelay(runCtx, 700) == nil {
+						if traw, terr := a.callPhoneRPCBudget(runCtx, "get_tree", map[string]any{
+							"only_interactive": false,
+							"max_nodes":        agentFullTreeMaxNodes,
+						}, caller, ttl, phoneBudgetFor("get_tree")); terr == nil {
+							var tm map[string]any
+							if json.Unmarshal(traw, &tm) == nil {
+								if sc := extractScreenFromRPC(tm); sc != nil {
+									lastScreen = sc
+								}
+							}
+						}
+					}
+					if stillUnreadable, stillDetail := detectUnreadableEmptyScreen(lastScreen); stillUnreadable {
+						sawUnreadableDetail = stillDetail
+						stepsTaken++
+						trace = append(trace, map[string]any{
+							"step":    stepsTaken,
+							"action":  act.Action,
+							"outcome": stepOut,
+							"reason":  clipText(act.Reason, 60),
+						})
+						msg := fmt.Sprintf("已完成加购并进入目标页，但该页面为无障碍不可读容器（%s），已自动附带当前页高清截图供云端视觉核验", stillDetail)
+						return finish("need_user", buildPartialSummary(msg), "", "", nil, map[string]any{
+							"needs_visual_verify": true,
+						})
+					}
+				} else {
+					// 尚未加购即遇到不可读空容器页：首轮直接注入纠偏，省掉无意义 wait 轮次
+					guardFeedback = fmt.Sprintf(
+						"当前页面为无障碍不可读空容器（%s），继续 wait/get_tree 无效！若需云端直接看当前页截图防重请立刻输出 need_user（系统将自动附带高清截图）；若需返回商品详情页先选规格加购请立刻执行 back。",
+						unreadableDetail,
+					)
 				}
 			}
 		}

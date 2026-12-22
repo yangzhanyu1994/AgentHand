@@ -596,6 +596,80 @@ func isPromoOrUpsellCard(text string) bool {
 	return false
 }
 
+// isDetailAddOrSkuConfirmButton 判断按钮是否为商品详情页加购按钮或 SKU 弹窗内的确认加购按钮。
+func isDetailAddOrSkuConfirmButton(n treeNode, fullTree string) bool {
+	if isAddToCartButton(n) {
+		return true
+	}
+	if !n.Clickable || (n.width() > 900 && n.height() > 260) {
+		return false
+	}
+	t := stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc))
+	if t != "确定" && t != "确认" && t != "确认加入购物车" && t != "确定加入购物车" {
+		return false
+	}
+	// 仅当屏幕处于商品规格/SKU 选择语境时，把「确定/确认」识别为最终加购提交
+	for _, kw := range []string{"款式", "颜色分类", "规格", "尺码", "套餐", "已选", "加入购物车"} {
+		if strings.Contains(fullTree, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSkuPickerOpened 判断点击「加入购物车」后是否刚展开 SKU 规格选择弹窗（此时尚未真正入车，不应提前锁死幂等账本）。
+func isSkuPickerOpened(beforeTree, afterTree string) bool {
+	if beforeTree == afterTree || strings.TrimSpace(afterTree) == "" {
+		return false
+	}
+	hasConfirm := func(tree string) bool {
+		for _, n := range parseTreeNodes(tree) {
+			if !n.Clickable {
+				continue
+			}
+			lbl := stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc))
+			if lbl == "确定" || lbl == "确认" || lbl == "确认加入购物车" {
+				return true
+			}
+		}
+		return false
+	}
+	if hasConfirm(beforeTree) || !hasConfirm(afterTree) {
+		return false
+	}
+	for _, kw := range []string{"款式", "颜色分类", "规格", "尺码", "套餐", "已选", "请选择"} {
+		if strings.Contains(afterTree, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchSingleDetailPageTask 在商品详情页/SKU 弹窗中将底栏加购按钮绑定到唯一对应的未完成任务。
+func matchSingleDetailPageTask(fullTree string, tasks []*agentTaskItem) *agentTaskItem {
+	if len(tasks) == 0 {
+		return nil
+	}
+	normFull := normalizeMatchText(fullTree)
+	var matched []*agentTaskItem
+	var unfinished []*agentTaskItem
+	for _, t := range tasks {
+		if t.Status != "verified" {
+			unfinished = append(unfinished, t)
+		}
+		if t.Constraint.Name != "" && nameMatchesText(normFull, t.Constraint.Name) {
+			matched = append(matched, t)
+		}
+	}
+	if len(matched) == 1 {
+		return matched[0]
+	}
+	if len(unfinished) == 1 {
+		return unfinished[0]
+	}
+	return nil
+}
+
 // isAddToCartButton 判断节点是否属于加购/加号按钮，用于普通 click 路径强制走幂等账本与目标绑定。
 func isAddToCartButton(n treeNode) bool {
 	if !n.Clickable {
@@ -1268,10 +1342,11 @@ type agentSession struct {
 	VisitedTargets  []string
 	CollectedItems  []any
 	LastStatus      string
-	LastBlockAction string
-	LastBlockReason string
-	LastScreenFP    string
-	StalledCount    int
+	LastBlockAction     string
+	LastBlockReason     string
+	LastScreenFP        string
+	SawUnreadableDetail string
+	StalledCount        int
 }
 
 type agentSessionStore struct {

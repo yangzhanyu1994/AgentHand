@@ -1286,3 +1286,199 @@ func TestVerifyItemsOnUnreadableEmptyScreenBlocksWithClearReason(t *testing.T) {
 		t.Fatalf("expected clear unreadable Weex reason in output, got %s", text)
 	}
 }
+
+// TestDetailPageAddToCartIdempotencyAndWeexCartVisualVerify 完整复现淘宝 Aqara C200 流程：
+// 详情页点加入购物车弹 SKU（不误锁）-> 选款式2 -> 点确定真加购（写账本 acted）-> 试图连点第2次加入购物车被幂等拦截 -> 点购物车进 Weex 空树页 -> 原地自动附截图与 unreadable_page=true 返回！
+func TestDetailPageAddToCartIdempotencyAndWeexCartVisualVerify(t *testing.T) {
+	detailTree := strings.Join([]string{
+		`[1] TextView "Aqara C200隐藏款电动窗帘电机 限时补贴¥760" [40,300,1040,420]`,
+		`[2] TextView "加入购物车" click [500,2100,780,2240]`,
+		`[3] TextView "购物车" click [160,2100,320,2240]`,
+	}, "\n")
+	skuPopupTree := strings.Join([]string{
+		`[10] TextView "已选：款式1" [40,900,800,960]`,
+		`[11] TextView "C200电机+3米内直轨+安装+测量" click [40,1100,900,1180]`,
+		`[12] TextView "确定" click [100,2100,980,2240]`,
+	}, "\n")
+	weexCartTree := strings.Join([]string{
+		`[1] FrameLayout #com.taobao.taobao:id/cart_activity_root [0,0,1080,2400]`,
+		`[2] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,120,1080,2240]`,
+	}, "\n")
+
+	var (
+		mu              sync.Mutex
+		llmStep         int
+		confirmAddCount int
+		shotCalled      int
+		curTree         = detailTree
+	)
+	replies := []string{
+		// 1. 详情页底栏点加入购物车 -> 弹 SKU 选择框（不算最终加购）
+		`{"action":"click","node_id":2,"reason":"打开规格选择弹窗"}`,
+		// 2. 选款式2
+		`{"action":"click","node_id":11,"reason":"选择款式2"}`,
+		// 3. 点 SKU 弹窗确定 -> 真正加入购物车（写入账本、task=acted）
+		`{"action":"click","node_id":12,"reason":"确认加入购物车"}`,
+		// 4. 试图在详情页连点第 2 次加入购物车 -> 必须被幂等账本硬拦截！
+		`{"action":"click","node_id":2,"reason":"再点一次加入购物车"}`,
+		// 5. 点购物车进入 Weex 空树页 -> 运行时原地自动拍截图并以 unreadable_page=true 返回，不再踢皮球！
+		`{"action":"click","node_id":3,"reason":"进入购物车核验"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			shotCalled++
+			return map[string]any{"base64": "V0VFWF9DQVJU", "mime_type": "image/jpeg", "screenshot_id": "s-cart", "image_width": 540, "image_height": 1200}
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		case "click":
+			nid, _ := req.Params["node_id"].(float64)
+			switch int(nid) {
+			case 2:
+				if curTree == detailTree {
+					curTree = skuPopupTree
+				}
+			case 12:
+				confirmAddCount++
+				curTree = detailTree
+			case 3:
+				curTree = weexCartTree
+			}
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	resp := app.handleRPC(ctx, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "phone_agent",
+			"arguments": map[string]any{
+				"goal": "在淘宝加购Aqara C200款式2并核验",
+				"tasks": []any{
+					map[string]any{"name": "Aqara C200", "spec": "3米内直轨", "price": "760", "quantity": 1},
+				},
+			},
+		},
+	})
+	result := resp["result"].(map[string]any)
+	contents := result["content"].([]map[string]any)
+	var hasImg bool
+	var jsonText string
+	for _, c := range contents {
+		if c["type"] == "image" && c["data"] == "V0VFWF9DQVJU" {
+			hasImg = true
+		}
+		if c["type"] == "text" {
+			jsonText = c["text"].(string)
+		}
+	}
+	if !hasImg || shotCalled != 1 {
+		t.Fatalf("expected Weex cart screenshot attached automatically, hasImg=%v shotCalled=%d", hasImg, shotCalled)
+	}
+	if confirmAddCount != 1 {
+		t.Fatalf("expected exactly 1 confirmed add-to-cart, got %d", confirmAddCount)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(jsonText), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "need_user" || out["unreadable_page"] != true || out["needs_visual_verify"] != true {
+		t.Fatalf("expected status=need_user with unreadable_page=true and needs_visual_verify=true, got %+v", out)
+	}
+	if reason, _ := out["unreadable_reason"].(string); !strings.Contains(reason, "icart_weex_root_view") {
+		t.Fatalf("expected icart_weex_root_view in unreadable_reason, got %q", reason)
+	}
+	if lc, _ := out["llm_calls"].(float64); lc != 5 {
+		t.Fatalf("expected clean 5 llm_calls with zero ping-pong, got %v", out["llm_calls"])
+	}
+	// 验证第 4 步试图连点第 2 次加入购物车确实被幂等账本拦住
+	if evs, _ := out["blocked_events"].([]any); len(evs) != 1 {
+		t.Fatalf("expected 1 idempotency block event on 2nd add-to-cart click, got %+v", out["blocked_events"])
+	}
+}
+
+// TestUnreadableDetailPreservedWhenBackOnDetailPage 验证曾遇 Weex 不可读页后退回详情页停下时，顶层仍输出 unreadable_page=true 与原因，且同屏 0 命中 verify_items 不重复空转。
+func TestUnreadableDetailPreservedWhenBackOnDetailPage(t *testing.T) {
+	detailTree := `[1] TextView "Aqara C200隐藏款 ¥760" [40,300,1040,420]` + "\n" + `[3] TextView "购物车" click [160,2100,320,2240]`
+	weexCartTree := `[1] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,0,1080,2400]`
+
+	var (
+		mu      sync.Mutex
+		llmStep int
+		curTree = detailTree
+	)
+	replies := []string{
+		`{"action":"click","node_id":3,"reason":"去购物车"}`,
+		`{"action":"back","reason":"退回详情页"}`,
+		`{"action":"verify_items"}`,
+		`{"action":"verify_items"}`,
+		`{"action":"verify_items"}`,
+		`{"action":"verify_items"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			return map[string]any{"base64": "U0hPVA==", "mime_type": "image/jpeg", "screenshot_id": "s-1"}
+		case "click":
+			curTree = weexCartTree
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 1, "tree": curTree}}
+		case "global_action":
+			curTree = detailTree
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		default:
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "查购物车",
+		"tasks": []any{
+			map[string]any{"name": "Aqara C200", "price": "760", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	_ = json.Unmarshal([]byte(text), &out)
+	if out["unreadable_page"] != true {
+		t.Fatalf("expected top-level unreadable_page=true even after backing to detail page, got %+v", out)
+	}
+	if reason, _ := out["unreadable_reason"].(string); !strings.Contains(reason, "icart_weex_root_view") {
+		t.Fatalf("expected icart_weex_root_view in unreadable_reason, got %q", reason)
+	}
+	if aux, _ := out["aux_steps"].(float64); aux > 4 {
+		t.Fatalf("expected tight aux_steps <= 4 on repeated zero-hit verify_items, got %v", aux)
+	}
+}
