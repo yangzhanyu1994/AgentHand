@@ -99,6 +99,43 @@ func (n treeNode) contains(other treeNode) bool {
 		n.Bounds[3] >= other.Bounds[3]-tol
 }
 
+// detectUnreadableEmptyScreen 判断当前屏幕是否为无障碍不可读空容器页（如淘宝 Weex 购物车、Flutter/Canvas/空 WebView）。
+func detectUnreadableEmptyScreen(sc map[string]any) (unreadable bool, detail string) {
+	if sc == nil {
+		return true, "当前屏幕无可用无障碍树"
+	}
+	tree := strings.TrimSpace(screenTreeText(sc))
+	nodes := parseTreeNodes(tree)
+	if len(nodes) == 0 {
+		return true, "当前屏幕无障碍树为空（0 个节点），疑似自绘/Weex/WebView 页面"
+	}
+	textNodes := 0
+	var ids []string
+	seenID := map[string]bool{}
+	for _, n := range nodes {
+		if strings.TrimSpace(n.Text) != "" || strings.TrimSpace(n.Desc) != "" || strings.TrimSpace(n.Hint) != "" || n.Editable {
+			textNodes++
+		}
+		if n.ResID != "" {
+			short := n.ResID
+			if idx := strings.LastIndex(short, "/"); idx >= 0 && idx+1 < len(short) {
+				short = short[idx+1:]
+			}
+			if !seenID[short] && len(ids) < 3 {
+				seenID[short] = true
+				ids = append(ids, short)
+			}
+		}
+	}
+	if len(nodes) <= 8 && textNodes == 0 {
+		if len(ids) > 0 {
+			return true, fmt.Sprintf("无障碍树仅含 %d 个无文字空壳节点（%s），疑似 Weex/WebView/Canvas 自绘页", len(nodes), strings.Join(ids, ", "))
+		}
+		return true, fmt.Sprintf("无障碍树仅含 %d 个无文字空壳节点，疑似 Weex/WebView/Canvas 自绘页", len(nodes))
+	}
+	return false, ""
+}
+
 // parseTreeNodes 将紧凑屏幕树解析为节点列表。
 func parseTreeNodes(treeText string) []treeNode {
 	if strings.TrimSpace(treeText) == "" {

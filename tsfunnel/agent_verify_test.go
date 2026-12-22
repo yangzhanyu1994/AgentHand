@@ -1106,3 +1106,183 @@ func TestMultiTaskEvidenceIsolatedPerCard(t *testing.T) {
 		t.Fatalf("task 2 evidence leaked sibling card text: %q", tasks[2].Evidence)
 	}
 }
+
+// TestUnreadableWeexScreenStopsAuxLoopAndAttachesScreenshot 复现淘宝 Weex 购物车 4 个空节点：不再白等 8 次，快速拦截并随 MCP 响应附带截图。
+func TestUnreadableWeexScreenStopsAuxLoopAndAttachesScreenshot(t *testing.T) {
+	weexCartTree := strings.Join([]string{
+		`[1] FrameLayout #com.taobao.taobao:id/cart_activity_root [0,0,1080,2400]`,
+		`[2] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,120,1080,2240]`,
+		`[3] ViewGroup [0,120,1080,2240]`,
+		`[4] FrameLayout [0,2240,1080,2400]`,
+	}, "\n")
+	var (
+		mu         sync.Mutex
+		shotCalled int
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		// 模拟模型对着空树一直反复 wait
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": `{"action":"wait","ms":200}`}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "screenshot" {
+			shotCalled++
+			return map[string]any{"base64": "QUJDRA==", "mime_type": "image/jpeg", "screenshot_id": "s-weex", "image_width": 540, "image_height": 1200}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 4, "tree": weexCartTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	resp := app.handleRPC(ctx, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "phone_agent",
+			"arguments": map[string]any{
+				"goal": "核验淘宝购物车Aqara C200",
+				"tasks": []any{
+					map[string]any{"name": "Aqara C200", "price": "760", "quantity": 1},
+				},
+			},
+		},
+	})
+	result := resp["result"].(map[string]any)
+	contents := result["content"].([]map[string]any)
+	var hasImg bool
+	var jsonText string
+	for _, c := range contents {
+		if c["type"] == "image" && c["data"] == "QUJDRA==" {
+			hasImg = true
+		}
+		if c["type"] == "text" {
+			jsonText = c["text"].(string)
+		}
+	}
+	if !hasImg || shotCalled != 1 {
+		t.Fatalf("expected unreadable Weex screen to attach screenshot via imageResult, hasImg=%v shotCalled=%d", hasImg, shotCalled)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(jsonText), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["unreadable_page"] != true {
+		t.Fatalf("expected unreadable_page=true, got %+v", out)
+	}
+	if reason, _ := out["unreadable_reason"].(string); !strings.Contains(reason, "icart_weex_root_view") {
+		t.Fatalf("expected icart_weex_root_view in unreadable_reason, got %q", reason)
+	}
+	// 1 次放行 wait + 3 次拦截 -> llm_calls=4，绝不再烧满 8 次 aux_steps
+	if lc, _ := out["llm_calls"].(float64); lc > 5 {
+		t.Fatalf("expected fast bailout within <=5 llm_calls instead of 8-loop, got %v", out["llm_calls"])
+	}
+}
+
+// TestResumeAutoBacksOutOfUnreadableStalledPage 复现淘宝 Weex 购物车 stalled 后 resume_id 续跑：自动 back 退回商品详情页推进，绝不 0 步打转。
+func TestResumeAutoBacksOutOfUnreadableStalledPage(t *testing.T) {
+	weexCartTree := strings.Join([]string{
+		`[1] FrameLayout #com.taobao.taobao:id/cart_activity_root [0,0,1080,2400]`,
+		`[2] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,120,1080,2240]`,
+	}, "\n")
+	detailPageTree := strings.Join([]string{
+		`[10] TextView "Aqara C200隐藏款 ¥760" [40,400,960,500]`,
+		`[11] TextView "加入购物车" click [500,2100,820,2240]`,
+	}, "\n")
+
+	var (
+		mu        sync.Mutex
+		phase     = 1
+		backCount int
+		curTree   = weexCartTree
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+		reply := `{"action":"wait","ms":200}`
+		if p == 2 {
+			// 自动 back 回到详情页后，模型看到正常详情页直接完成任务
+			reply = `{"action":"done","summary":"已退回详情页完成处理"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "global_action" && req.Params["action"] == "back" {
+			backCount++
+			curTree = detailPageTree
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 2, "tree": curTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text1, isErr1 := callTool(t, app, ctx, "phone_agent", map[string]any{"goal": "处理淘宝C200", "verify_write": false})
+	if isErr1 {
+		t.Fatalf("round 1 error: %s", text1)
+	}
+	var out1 map[string]any
+	_ = json.Unmarshal([]byte(text1), &out1)
+	if out1["status"] != "stalled" {
+		t.Fatalf("expected round 1 stalled on unreadable page, got %+v", out1)
+	}
+	resumeID, _ := out1["resume_id"].(string)
+	if resumeID == "" {
+		t.Fatalf("expected resume_id, got %+v", out1)
+	}
+
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+
+	text2, isErr2 := callTool(t, app, ctx, "phone_agent", map[string]any{"resume_id": resumeID, "verify_write": false})
+	if isErr2 {
+		t.Fatalf("round 2 error: %s", text2)
+	}
+	var out2 map[string]any
+	_ = json.Unmarshal([]byte(text2), &out2)
+	if out2["status"] != "done" {
+		t.Fatalf("expected round 2 to recover and finish done, got %+v", out2)
+	}
+	if backCount != 1 {
+		t.Fatalf("expected auto-back out of unreadable page once on resume, got backCount=%d", backCount)
+	}
+	if st, _ := out2["steps_taken"].(float64); st < 1 {
+		t.Fatalf("resumed run must make real progress (steps_taken >= 1), got %v", out2["steps_taken"])
+	}
+}
+
+// TestVerifyItemsOnUnreadableEmptyScreenBlocksWithClearReason 验证在空容器页调 verify_items 直接报不可读原因且不盲目 read_list。
+func TestVerifyItemsOnUnreadableEmptyScreenBlocksWithClearReason(t *testing.T) {
+	weexCartTree := `[1] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,0,1080,2400]`
+	readListCalls := 0
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": `{"action":"verify_items"}`}}},
+		})
+	}, func(req bridgeRequest) any {
+		if req.Action == "read_list" {
+			readListCalls++
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 1, "tree": weexCartTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "核验购物车",
+		"tasks": []any{
+			map[string]any{"name": "Aqara C200", "price": "760", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if readListCalls != 0 {
+		t.Fatalf("must NOT call read_list on unreadable empty Weex screen, got %d", readListCalls)
+	}
+	if !strings.Contains(text, "icart_weex_root_view") || !strings.Contains(text, `"unreadable_page":true`) {
+		t.Fatalf("expected clear unreadable Weex reason in output, got %s", text)
+	}
+}

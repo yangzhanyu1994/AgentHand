@@ -1519,6 +1519,24 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if !shouldClose && lastScreen != nil {
 			res["screen"] = lastScreen
 		}
+		// 当因不可读空容器页（Weex/Canvas）或需机主/云端视觉确认而停下时，自动抓一张当前页截图随 MCP 响应返回
+		unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
+		if unreadableNow && status != "done" {
+			res["unreadable_page"] = true
+			res["unreadable_reason"] = unreadableDetail
+		}
+		needAttachShot := !shouldClose && errCode == "" && (status == "need_user" || (unreadableNow && status != "done"))
+		if needAttachShot && !a.isPaused() && !a.callerRevoked(caller) {
+			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+			sraw, serr := a.callPhoneRPCBudget(sctx, "screenshot", nil, caller, ttl, 5000)
+			scancel()
+			if serr == nil {
+				if img, meta := screenshotContent(sraw); img != nil {
+					res["screenshot"] = meta
+					return imageResult(id, img, marshalResult(res))
+				}
+			}
+		}
 		return agentToolResult(id, res)
 	}
 
@@ -1563,25 +1581,57 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if json.Unmarshal(raw, &m) == nil && m != nil {
 			lastScreen = extractScreenFromRPC(m)
 		}
-		// 断点续跑时对比当前屏与上次受阻屏：页面已变按新状态重规划，未变且上次 stalled 则强制换策略
+		// 断点续跑时对比当前屏与上次受阻屏：页面已变按新状态重规划；
+		// 若仍在同一不可读空容器页或连续 stalled>=2，直接先自动 back 一步脱离死胡同，绝不 0 步原地打转
 		if resumedSession != nil {
 			newFP := screenFingerprint(lastScreen)
+			unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
 			if priorScreenFP != "" && newFP != "" && newFP != priorScreenFP {
 				visitedTargets = nil
 				visitedSet = map[string]bool{}
 				guardFeedback = "已从断点续跑，且当前页面已发生变化；请直接基于当前最新屏幕树重新规划下一步，不要照搬旧页面步骤。"
-			} else if resumedStalled {
-				if priorStalledCount >= 2 {
-					guardFeedback = fmt.Sprintf(
-						"已连续 %d 次在同一页面受阻（上次动作 %s 失败：%s）。严禁再重复 %s！请立即换完全不同的路径：先用 back 退回上一页搜索结果，或用 read_list 采集列表定位，或改用普通 click 点击搜索图标/商品。",
-						priorStalledCount, priorBlockAction, clipRunes(priorBlockReason, 60), priorBlockAction,
-					)
-				} else {
-					guardFeedback = fmt.Sprintf(
-						"上一轮在当前页面因「%s」受阻（stalled），本轮严禁再重复失败动作 %s！请立即换策略：改用普通 click 点击页面内搜索图标/具体商品、用 read_list 采集列表，或用 back 退回上一页重新定位。",
-						clipRunes(priorBlockReason, 70), priorBlockAction,
-					)
+			} else if unreadableNow || (resumedStalled && priorStalledCount >= 2) {
+				braw, berr := a.callPhoneRPCBudget(runCtx, "global_action", map[string]any{
+					"action":      "back",
+					"return_tree": true,
+					"max_nodes":   agentActionMaxNodes,
+					"_agent_step": fmt.Sprintf("1/%d 脱离受阻页", maxSteps),
+				}, caller, ttl, phoneBudgetFor("global_action"))
+				if berr == nil {
+					var bm map[string]any
+					if json.Unmarshal(braw, &bm) == nil && bm != nil {
+						if outStr, _ := bm["outcome"].(string); outStr == outcomeSent {
+							anySent = true
+						}
+						if sc := extractScreenFromRPC(bm); sc != nil {
+							lastScreen = refetchFullTreeIfNeeded(sc)
+						}
+						stepsTaken++
+						reasonMsg := "续跑自动脱离不可读/受阻页面"
+						if unreadableDetail != "" {
+							reasonMsg = "续跑自动脱离不可读空容器页"
+						}
+						trace = append(trace, map[string]any{
+							"step":    stepsTaken,
+							"action":  "back",
+							"outcome": outcomeSent,
+							"reason":  reasonMsg,
+						})
+						appendHistory("续跑已自动执行 back 脱离受阻页")
+						visitedTargets = nil
+						visitedSet = map[string]bool{}
+						guardFeedback = fmt.Sprintf(
+							"续跑检测到仍停留在上次受阻页（%s），系统已自动执行 back 退回上一页！请基于当前最新屏幕树换策略推进（例如在详情页直接选规格加购、或用 read_list 定位），严禁再次进入刚脱离的不可读页面。",
+							firstNonEmpty(unreadableDetail, clipRunes(priorBlockReason, 60)),
+						)
+					}
 				}
+			} else if resumedStalled {
+				guardFeedback = fmt.Sprintf(
+					"上一轮在当前页面因「%s」受阻（stalled），本轮严禁再重复失败动作 %s！请立即换策略：改用普通 click 点击页面内搜索图标/具体商品、用 read_list 采集列表，或用 back 退回上一页重新定位。",
+					firstNonEmpty(clipRunes(priorBlockReason, 70), "辅助等待或操作未推进"),
+					firstNonEmpty(priorBlockAction, "重复等待"),
+				)
 			}
 		}
 	}
@@ -1599,6 +1649,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	lastVerifyFP := ""
 	verifySameFPCount := 0
 	allVerifiedAfterVerify := false
+	lastAuxFP := ""
+	sameFPAuxCount := 0
+	lastAuxAction := ""
 
 	for stepsTaken < maxSteps && auxUsed < agentMaxAuxBudget {
 		if a.isPaused() {
@@ -1932,7 +1985,39 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		semSig := semanticActionSignature(act, curTree)
 		saKey := curFP + "|" + semSig
-		if blockReason == "" && curFP != "" && act.Action != "wait" && act.Action != "get_tree" && screenActionCounts[saKey] >= 2 {
+		isAuxAction := act.Action == "wait" || act.Action == "get_tree"
+		if blockReason == "" && isAuxAction {
+			unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
+			auxCap := 2
+			if unreadableNow {
+				auxCap = 1
+			}
+			if curFP == lastAuxFP && sameFPAuxCount >= auxCap {
+				if unreadableNow {
+					hasPending := false
+					for _, t := range tasks {
+						if t.Status == "pending" {
+							hasPending = true
+							break
+						}
+					}
+					if hasPending {
+						blockReason = fmt.Sprintf(
+							"当前页面为不可读空容器（%s），继续 %s 无效且已被禁止！任务尚未加购，请立即执行 back 返回上一页（如商品详情页）完成选规格加购，或直接输出 need_user 附带截图交由云端核验",
+							unreadableDetail, act.Action,
+						)
+					} else {
+						blockReason = fmt.Sprintf(
+							"当前页面为不可读空容器（%s），继续 %s 无效且已被禁止！请立即输出 need_user（系统将自动附带当前页截图交由云端视觉核验），或执行 back 换路径",
+							unreadableDetail, act.Action,
+						)
+					}
+				} else {
+					blockReason = fmt.Sprintf("当前页面已连续 %s %d 次无变化，已拦截重复等待/刷新；请直接操作界面、back 返回上一页或换策略", act.Action, sameFPAuxCount)
+				}
+			}
+		}
+		if blockReason == "" && curFP != "" && !isAuxAction && screenActionCounts[saKey] >= 2 {
 			blockReason = fmt.Sprintf("同一页面已重复执行相同动作（%s）2 次未产生推进，已拦截；请换用其他按钮、返回上一页，或基于已记录发现直接 done", act.Action)
 		}
 		if blockReason != "" {
@@ -1947,8 +2032,6 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			continue
 		}
 		consecutiveBlocked = 0
-
-		isAuxAction := act.Action == "wait" || act.Action == "get_tree"
 
 		var (
 			rpcAction string
@@ -2137,6 +2220,15 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		// wait / get_tree / reached_end 滚屏走独立辅助预算，保证主 max_steps 和 trace 严格 1:1 记录有效交互步
 		if isAuxAction || (act.Action == "scroll" && errCode == "reached_end") {
 			auxUsed++
+			if isAuxAction {
+				lastAuxAction = act.Action
+				if curFP == lastAuxFP {
+					sameFPAuxCount++
+				} else {
+					lastAuxFP = curFP
+					sameFPAuxCount = 1
+				}
+			}
 			if errCode == "reached_end" {
 				appendHistory(fmt.Sprintf("scroll(%s) 触底(reached_end)，禁止继续向该方向滚动", scrollDir))
 			} else {
@@ -2144,6 +2236,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 			continue
 		}
+		lastAuxFP = ""
+		sameFPAuxCount = 0
 
 		stepsTaken++
 		stepTrace := map[string]any{"step": stepsTaken, "action": act.Action}
@@ -2191,7 +2285,14 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	if auxUsed >= agentMaxAuxBudget && stepsTaken < maxSteps {
-		return finish("stalled", buildPartialSummary(fmt.Sprintf("辅助等待/重试达上限提前结束（已执行 %d 步）", stepsTaken)), "", "", nil, nil)
+		if unreadableNow, detail := detectUnreadableEmptyScreen(lastScreen); unreadableNow {
+			recordBlock(firstNonEmpty(lastAuxAction, "get_tree"), detail)
+			return finish("stalled", buildPartialSummary(fmt.Sprintf("当前页面无障碍不可读（%s），已附截图并保存断点", detail)), "", "", nil, nil)
+		}
+		if lastBlockReason == "" {
+			recordBlock(firstNonEmpty(lastAuxAction, "wait"), "辅助等待/刷新达上限且页面未推进")
+		}
+		return finish("stalled", buildPartialSummary(fmt.Sprintf("辅助等待/重试达上限提前结束（原因：%s；已执行 %d 步）", clipRunes(lastBlockReason, 60), stepsTaken)), "", "", nil, nil)
 	}
 	// 主步数耗尽时，若时间余量充足（>3s）且无未核验写任务，给模型最后一次零操作纯汇总回合
 	if runCtx.Err() == nil && (!verifyWrite || len(unverifiedTaskDescriptions()) == 0) {

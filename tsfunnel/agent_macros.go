@@ -590,6 +590,15 @@ func (st *agentRunState) execDeleteItemMacro(act agentAction, islandStep string)
 
 // execVerifyItemsMacro 通用结果核验宏：优先在当前屏幕直接核验（避免盲目 read_list 把购物车滚飞到底部换购区），仅存在缺失项时才滚动补查。
 func (st *agentRunState) execVerifyItemsMacro(islandStep string) (macroOutcome, string) {
+	if unreadable, detail := detectUnreadableEmptyScreen(st.lastScreen); unreadable {
+		return macroOutcome{
+			blocked: true,
+			blockReason: fmt.Sprintf(
+				"当前页面不可读（%s），无法通过无障碍树核验购物车明细；请直接输出 need_user（系统将自动附带当前页截图供云端视觉核验），或若尚未加购请先 back 返回上一页",
+				detail,
+			),
+		}, ""
+	}
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
 	verified, missing, mismatches := verifyItemsAgainstScreen(nodes, nil, st.tasks, st.ledger)
 
