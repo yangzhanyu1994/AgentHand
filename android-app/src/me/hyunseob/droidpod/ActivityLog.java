@@ -190,6 +190,8 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_run_script);
             case "phone_batch":
                 return ctx.getString(R.string.activity_tool_batch);
+            case "phone_agent":
+                return ctx.getString(R.string.activity_tool_agent);
             case "phone_set_execution_mode":
                 return ctx.getString(R.string.activity_tool_set_execution_mode);
             case "call_status":
@@ -351,6 +353,12 @@ final class ActivityLog {
             case "accessibility_disabled":
             case "accessibility_not_bound":
                 return ctx.getString(R.string.activity_err_accessibility_disabled);
+            case "local_agent_not_configured":
+                return ctx.getString(R.string.activity_err_local_agent_not_configured);
+            case "local_agent_llm_error":
+                return ctx.getString(R.string.activity_err_local_agent_llm_error);
+            case "local_agent_bad_response":
+                return ctx.getString(R.string.activity_err_local_agent_bad_response);
             case "bridge_timeout":
             case "bridge_unreachable":
             case "bridge_interrupted":

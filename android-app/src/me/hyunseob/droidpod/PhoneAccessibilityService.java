@@ -396,6 +396,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** 在当前后台虚拟屏灵动岛中实时刷新本地代理（phone_agent）步骤进度与注意态边框。 */
+    public void updatePipAgentProgress(String callerName, String stepText, boolean needsAttention) {
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        if (!vd.isActive()) return;
+        if (callerName != null && !callerName.trim().isEmpty()) {
+            vd.setActiveCallerName(callerName.trim());
+        }
+        if (stepText != null && !stepText.trim().isEmpty()) {
+            vd.setActiveStepText(stepText.trim());
+        }
+        PipOverlay pip = pipOverlay;
+        if (pip == null) return;
+        pip.setNeedsAttention(needsAttention);
+        if (isScreenOn() && !isLocked() && !pip.isShown()) {
+            vd.setPipAllowed(true);
+            pip.show();
+        }
+        pip.refreshControls();
+    }
+
     public boolean isPipShown() {
         PipOverlay pip = pipOverlay;
         return pip != null && pip.isShown();

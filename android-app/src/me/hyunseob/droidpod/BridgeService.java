@@ -299,6 +299,7 @@ public class BridgeService extends Service {
         instance = this;
         Prefs.getPairingCode(this);
         Prefs.webhookUrl(this);
+        LocalAgentPrefs.primeRedaction(this);
         refreshPowerAndDataState(this);
         checkRecentBackgroundKill();
         if (Prefs.isPaused(this)) postStatus();

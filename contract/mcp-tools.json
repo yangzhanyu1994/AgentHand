@@ -1043,6 +1043,56 @@
         "name": "phone_set_execution_mode"
       },
       {
+        "description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching Taobao, closing popups, filtering, collecting product lists) using the owner-configured fast OpenAI-compatible model (DeepSeek, MiniCPM, Ollama, etc.). Much faster than step-by-step cloud calls, shows live progress in the Dynamic Island, and automatically blocks high-risk payment/delete/send actions.",
+        "inputSchema": {
+          "properties": {
+            "app": {
+              "description": "Optional app name or package to launch first (e.g. '淘宝').",
+              "type": "string"
+            },
+            "close_app": {
+              "description": "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user or blocked_high_risk).",
+              "type": "boolean"
+            },
+            "goal": {
+              "description": "Task goal in natural language (max 2000 chars), e.g. 'Search electronic photo frame around 300 CNY and list top items with price'.",
+              "type": "string"
+            },
+            "max_steps": {
+              "description": "Max local decision steps (default 15, range 1-25).",
+              "maximum": 25,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Overall local loop timeout in ms (default 90000, range 10000-180000).",
+              "maximum": 180000,
+              "minimum": 10000,
+              "type": "integer"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "goal"
+          ],
+          "type": "object"
+        },
+        "name": "phone_agent"
+      },
+      {
         "description": "Cellular call companion status: answer mode, default_sim_slot, available sim_cards, audio probe, detail (always present: empty string when ready, or missing prerequisites), active call_id, incoming_tasks, scheduled_tasks, and recent call history with transcripts.",
         "inputSchema": {
           "properties": {},

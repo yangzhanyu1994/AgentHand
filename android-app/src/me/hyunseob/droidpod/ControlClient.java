@@ -48,6 +48,16 @@ final class ControlClient {
             if (st.optBoolean("paused", false) != want) {
                 control("POST", "/control/pause", new JSONObject().put("paused", want));
             }
+            // 比对本地极速代理配置摘要，若不一致（如 tsfunnel 重启后）自动重推内存配置
+            JSONObject localAgentSt = st.optJSONObject("local_agent");
+            String remoteAgentHash = localAgentSt == null ? "" : localAgentSt.optString("config_hash", "");
+            String localAgentHash = LocalAgentPrefs.configHash(ctx);
+            if (!localAgentHash.isEmpty() && !localAgentHash.equals(remoteAgentHash)) {
+                try {
+                    pushLocalAgentConfig(ctx);
+                } catch (Exception ignored) {
+                }
+            }
             StringBuilder names = new StringBuilder();
             List<BridgeState.ConnectedClient> list = new ArrayList<>();
             JSONArray clients = st.optJSONArray("clients");
@@ -351,6 +361,29 @@ final class ControlClient {
             bs.activityLastApp = "";
             bs.activityLastResult = "";
         });
+    }
+
+    /** 将本机加密保存的本地极速代理配置同步到运行中的 tsfunnel。 */
+    public static void pushLocalAgentConfig(Context ctx) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("enabled", LocalAgentPrefs.isEnabled(ctx))
+                .put("base_url", LocalAgentPrefs.baseUrl(ctx))
+                .put("model", LocalAgentPrefs.model(ctx))
+                .put("api_key", LocalAgentPrefs.apiKey(ctx));
+        JSONObject res = controlCall("POST", "/control/agent-config", body, 4000);
+        int status = res.optInt("http_status", 0);
+        if (status != 200) {
+            throw new IOException(res.optString("error", "agent-config answered " + status));
+        }
+    }
+
+    /** 触发 tsfunnel 向模型端点发送极简连通性测试（阻塞，请在后台线程调用）。 */
+    public static JSONObject testLocalAgent(String baseUrl, String model, String apiKey) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("base_url", baseUrl == null ? "" : baseUrl.trim())
+                .put("model", model == null ? "" : model.trim())
+                .put("api_key", apiKey == null ? "" : apiKey.trim());
+        return controlCall("POST", "/control/agent-test", body, 18000);
     }
 
     /** A control call that must answer 200. */

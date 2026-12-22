@@ -5,7 +5,7 @@ const mcpInstructions = "AgentHand drives a real Android phone. " +
 	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
 	"Screens come as a compact tree, `[node_id] Class \"text\" #res_id flags [l,t,r,b]`, or an incremental `screen_diff` where unchanged nodes keep their `node_id` (pass `full:true` or call `phone_get_tree` for the full tree; stale IDs fail with `stale_node`). " +
 	"Input tools return the settled screen (`return_tree:false` skips it). " +
-	"Use `phone_batch` to run multiple known steps in one call without intermediate trees, `phone_script` for loops/branching, `phone_wait` instead of polling, and `phone_read_list` to collect a list. " +
+	"Use `phone_agent` for dynamic multi-step tasks (shopping, searching, browsing), `phone_batch` for known steps, `phone_script` for loops, `phone_wait` over polling, and `phone_read_list` to collect lists. " +
 	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
 	"When done with background tasks, call `phone_close_app` to force-stop the opened app(s) and close the virtual display (or `phone_global_action` home to leave apps running)."
 
@@ -39,6 +39,7 @@ var toolActions = map[string]toolSpec{
 	"phone_run_script":         {"", false, screenControl, true},
 	"phone_scripts":            {"", false, screenNone, true},
 	"phone_batch":              {"", false, screenControl, true},
+	"phone_agent":              {"", false, screenControl, true},
 	"phone_set_execution_mode": {"", true, screenNone, true},
 	"call_status":              {"call_status", false, screenNone, false},
 	"call_summaries":           {"call_summaries", false, screenNone, false},
@@ -381,6 +382,17 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"mode"}, map[string]any{
 			"mode":        enumProp("Target execution mode.", "virtual_display", "main_screen"),
 			"approval_id": prop("string", "One-time approval_id obtained after the phone owner confirms on approval_url."),
+		}),
+	},
+	{
+		"name":        "phone_agent",
+		"description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching Taobao, closing popups, filtering, collecting product lists) using the owner-configured fast OpenAI-compatible model (DeepSeek, MiniCPM, Ollama, etc.). Much faster than step-by-step cloud calls, shows live progress in the Dynamic Island, and automatically blocks high-risk payment/delete/send actions.",
+		"inputSchema": schema([]string{"goal"}, map[string]any{
+			"goal":       prop("string", "Task goal in natural language (max 2000 chars), e.g. 'Search electronic photo frame around 300 CNY and list top items with price'."),
+			"app":        prop("string", "Optional app name or package to launch first (e.g. '淘宝')."),
+			"max_steps":  map[string]any{"type": "integer", "minimum": 1, "maximum": 25, "description": "Max local decision steps (default 15, range 1-25)."},
+			"timeout_ms": map[string]any{"type": "integer", "minimum": 10000, "maximum": 180000, "description": "Overall local loop timeout in ms (default 90000, range 10000-180000)."},
+			"close_app":  prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user or blocked_high_risk)."),
 		}),
 	},
 	{

@@ -56,5 +56,16 @@ final class SafeUrlsTest {
         };
         for (String u : others) Check.that(!SafeUrls.isOwnHost(u, own), "not an own page: " + u);
         Check.that(!SafeUrls.isOwnHost("https://example.com/", ""), "no own URL yet: nothing is own");
+
+        Check.that(SafeUrls.looksLikeAgentBaseUrl("https://api.deepseek.com/v1"), "deepseek ok");
+        Check.that(SafeUrls.looksLikeAgentBaseUrl("http://192.168.1.50:11434/v1"), "lan ollama ok");
+        Check.that(SafeUrls.looksLikeAgentBaseUrl("http://100.64.0.2:11434/v1"), "tailnet ok");
+        Check.that(!SafeUrls.looksLikeAgentBaseUrl("http://127.0.0.1:18788/control"), "loopback blocked");
+        Check.that(!SafeUrls.looksLikeAgentBaseUrl("http://localhost:11434/v1"), "localhost blocked");
+        Check.that(!SafeUrls.looksLikeAgentBaseUrl("http://0.0.0.0:8080/v1"), "unspecified blocked");
+        Check.that(!SafeUrls.looksLikeAgentBaseUrl("http://[::1]:11434/v1"), "ipv6 loopback blocked");
+        Check.that(SafeUrls.isPrivateOrTailnetAgentHost("http://192.168.1.50:11434/v1"), "lan private");
+        Check.that(SafeUrls.isPrivateOrTailnetAgentHost("http://100.64.0.2:11434/v1"), "tailnet private");
+        Check.that(!SafeUrls.isPrivateOrTailnetAgentHost("https://api.deepseek.com/v1"), "deepseek public");
     }
 }

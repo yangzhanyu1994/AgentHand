@@ -53,6 +53,8 @@ final class Prefs {
     private static volatile Pattern pairingCodePattern;
     /** The saved webhook URL and signing secret, blanked out of DroidPod's own screen like the code. */
     private static volatile String[] webhookRedactions = new String[0];
+    /** 本地极速代理 API Key 脱敏缓存。 */
+    private static volatile String localAgentKeyRedaction = "";
 
     /** The 6-digit code a client must enter on the OAuth consent page. Created on first use. */
     public static String getPairingCode(Context ctx) {
@@ -118,7 +120,17 @@ final class Prefs {
         for (String secret : webhookRedactions) {
             if (s.contains(secret)) s = s.replace(secret, "[hidden]");
         }
+        String agentKey = localAgentKeyRedaction;
+        if (agentKey.length() >= 4 && s.contains(agentKey)) {
+            s = s.replace(agentKey, "[hidden]");
+        }
         return redactPairingCode(s);
+    }
+
+    /** 更新本地极速代理 API Key 内存脱敏缓存。 */
+    public static void setLocalAgentRedaction(String apiKey) {
+        String k = apiKey == null ? "" : apiKey.trim();
+        localAgentKeyRedaction = k.length() >= 4 ? k : "";
     }
 
     public static String networkMode(Context ctx) {

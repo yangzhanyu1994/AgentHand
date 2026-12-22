@@ -132,6 +132,7 @@ var activityCodes = func() map[string]bool {
 		"append_unsupported", "approval_denied", "approval_pending", "approval_required", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
 		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "close_failed", "confirmation_required", "deep_link_not_allowed",
+		"local_agent_bad_response", "local_agent_llm_error", "local_agent_not_configured",
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",
 		"ime_text_unavailable", "ime_unsupported", "ime_unverified", "in_flight", "insufficient_scope", "internal_error",
@@ -744,7 +745,7 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 		if note.app != "" {
 			e.App = note.app
 		}
-		if e.App == "" && (name == "phone_open_app" || name == "phone_close_app") {
+		if e.App == "" && (name == "phone_open_app" || name == "phone_close_app" || name == "phone_agent") {
 			e.App = activityApp(optString(args, "app"))
 		}
 		if note.code != "" {

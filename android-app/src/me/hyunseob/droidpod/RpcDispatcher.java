@@ -89,6 +89,22 @@ final class RpcDispatcher {
         if (Prefs.isPaused(ctx) && !"pairing_code".equals(action)) {
             return BridgeException.guarded("paused", "AgentHand is paused on the phone.").toJson(true);
         }
+        // 本地代理灵动岛进度推送：无锁极速直通，不占输入队列也不触发虚拟屏重建
+        if ("agent_progress".equals(action)) {
+            PhoneAccessibilityService axInst = PhoneAccessibilityService.instance;
+            if (axInst != null) {
+                axInst.updatePipAgentProgress(
+                        callerName,
+                        p != null ? p.optString("step_text", "") : "",
+                        p != null && p.optBoolean("needs_attention", false));
+            }
+            JSONObject ok = new JSONObject();
+            try {
+                ok.put("ok", true);
+            } catch (Exception ignored) {
+            }
+            return ok;
+        }
         boolean mutating = MUTATING.contains(action);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
@@ -259,7 +275,10 @@ final class RpcDispatcher {
         if (callerName != null && !callerName.trim().isEmpty()) {
             vd.setActiveCallerName(callerName.trim());
         }
-        String stepText = describeStep(action, p, vd.getActivePackage());
+        String overrideStep = p != null ? p.optString("_agent_step", "").trim() : "";
+        String stepText = !overrideStep.isEmpty()
+                ? overrideStep
+                : describeStep(action, p, vd.getActivePackage());
         if (!stepText.isEmpty()) {
             vd.setActiveStepText(stepText);
         }

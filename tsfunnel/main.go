@@ -108,6 +108,8 @@ type App struct {
 	paused atomic.Bool
 
 	webhooks *webhookSender
+	// localAgent 管理本地极速代理（phone_agent）配置与安全 HTTP 客户端。
+	localAgent *localAgentStore
 	lease    *screenLease
 	queue    *opQueue
 	// scripts are the saved scripts (scripts.json next to the state file).
@@ -260,6 +262,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.activity = newActivityLog(filepath.Join(stateDir, activityFileName), func() time.Time { return a.now() })
 	a.pairingCode = a.fetchPairingCode
 	a.webhooks = newWebhookSender(a.isPaused)
+	a.localAgent = newLocalAgentStore()
 	a.lease = newScreenLease(func() time.Time { return a.now() })
 	a.queue = newOpQueue(func() time.Time { return a.now() })
 	a.net = newNetworkManager(func() time.Time { return a.now() })
@@ -470,6 +473,14 @@ func main() {
 
 	// Webhooks to other tailnet devices leave through this node.
 	app.webhooks.setTailnet(srv.Dial, func(ctx context.Context, host string) []netip.Addr {
+		st, err := lc.Status(ctx)
+		if err != nil {
+			return nil
+		}
+		return tailnetPeerAddrs(st, host)
+	})
+	// 本地极速代理同样支持通过 Tailnet 访问内网自建模型服务（如 Ollama / MiniCPM）。
+	app.localAgent.setTailnet(srv.Dial, func(ctx context.Context, host string) []netip.Addr {
 		st, err := lc.Status(ctx)
 		if err != nil {
 			return nil

@@ -133,6 +133,7 @@ public class MainActivity extends Activity {
     private static final String SEC_CHECKS = "checks";
     private static final String SEC_CALL = "call";
     private static final String SEC_DISPLAY = "display";
+    private static final String SEC_LOCAL_AGENT = "local_agent";
     private static final String SEC_WEBHOOK = "webhook";
     private static final String SEC_PRIVACY = "privacy";
     private static final String SEC_SCRIPTS = "scripts";
@@ -243,6 +244,14 @@ public class MainActivity extends Activity {
     private Button webhookTestButton;
     private TextView webhookStatus;
     private boolean webhookTesting;
+    private TextView localAgentBadge;
+    private Switch localAgentSwitch;
+    private EditText localAgentUrlInput;
+    private EditText localAgentModelInput;
+    private EditText localAgentKeyInput;
+    private Button localAgentTestButton;
+    private TextView localAgentStatusText;
+    private boolean localAgentTesting;
     private TextView checksSummaryText;
     private LinearLayout checksListBox;
     private View settingsRestrictedBox;
@@ -987,6 +996,12 @@ public class MainActivity extends Activity {
         buildVirtualDisplayBody(displayAcc.body);
         container.addView(displayAcc.card, topMargin(10));
 
+        // 4.5) 本地极速代理（phone_agent）
+        SettingAccordion agentAcc = addAccordion(SEC_LOCAL_AGENT, getString(R.string.settings_local_agent_title));
+        localAgentBadge = agentAcc.badge;
+        buildLocalAgentBody(agentAcc.body);
+        container.addView(agentAcc.card, topMargin(10));
+
         // 5) 通知 Webhook
         SettingAccordion hookAcc = addAccordion(SEC_WEBHOOK, getString(R.string.settings_webhook_title));
         webhookBadge = hookAcc.badge;
@@ -1423,6 +1438,7 @@ public class MainActivity extends Activity {
         }
         settingsRestrictedBox.setVisibility(ui.needRestricted ? View.VISIBLE : View.GONE);
         updateShellUi();
+        updateLocalAgentUi();
 
         bindStep(settingsSteps[0], ui.notifOk ? DONE : TODO, !ui.notifOk,
                 getString(R.string.setup_step_notifications_title),
@@ -3817,6 +3833,198 @@ public class MainActivity extends Activity {
                 updateUi();
             });
         }, "droidpod-webhook-test").start();
+    }
+
+    /** 构建「本地极速代理（phone_agent）」设置卡片展开区。 */
+    private void buildLocalAgentBody(LinearLayout body) {
+        TextView desc = text(getString(R.string.settings_local_agent_desc), 12, TEXT_DIM, false);
+        desc.setLineSpacing(dp(2), 1f);
+        body.addView(desc, topMargin(2));
+
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        localAgentSwitch = new Switch(this);
+        localAgentSwitch.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        localAgentSwitch.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        localAgentSwitch.setMinHeight(dp(48));
+        localAgentSwitch.setChecked(LocalAgentPrefs.isEnabled(this));
+        localAgentSwitch.setContentDescription(getString(R.string.settings_local_agent_enable));
+        localAgentSwitch.setOnCheckedChangeListener((v, on) -> saveLocalAgent(false));
+        body.addView(settingRow(getString(R.string.settings_local_agent_enable), null, localAgentSwitch), topMargin(8));
+
+        body.addView(text(getString(R.string.settings_local_agent_presets), 12, TEXT_DIM, true), topMargin(10));
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(agentPresetChip("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        View gap1 = new View(this);
+        row1.addView(gap1, new LinearLayout.LayoutParams(dp(8), 1));
+        row1.addView(agentPresetChip(getString(R.string.local_agent_preset_minicpm),
+                "https://api.siliconflow.cn/v1", "openbmb/MiniCPM4-8B"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(row1, topMargin(6));
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(agentPresetChip(getString(R.string.local_agent_preset_ark),
+                "https://ark.cn-beijing.volces.com/api/v3", "doubao-seed-1-6-flash"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        View gap2 = new View(this);
+        row2.addView(gap2, new LinearLayout.LayoutParams(dp(8), 1));
+        row2.addView(agentPresetChip(getString(R.string.local_agent_preset_ollama),
+                "http://192.168.1.2:11434/v1", "minicpm-v"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(row2, topMargin(8));
+
+        body.addView(text(getString(R.string.settings_local_agent_url_label), 13, TEXT_DIM, true), topMargin(12));
+        localAgentUrlInput = field(LocalAgentPrefs.baseUrl(this), "https://api.deepseek.com/v1",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        body.addView(localAgentUrlInput, fieldParams());
+
+        body.addView(text(getString(R.string.settings_local_agent_model_label), 13, TEXT_DIM, true), topMargin(12));
+        localAgentModelInput = field(LocalAgentPrefs.model(this), "deepseek-chat",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        body.addView(localAgentModelInput, fieldParams());
+
+        body.addView(text(getString(R.string.settings_local_agent_key_label), 13, TEXT_DIM, true), topMargin(12));
+        String keyHint = getString(LocalAgentPrefs.hasApiKey(this)
+                ? R.string.settings_local_agent_key_saved_hint
+                : R.string.settings_local_agent_key_hint);
+        localAgentKeyInput = field("", keyHint,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        body.addView(localAgentKeyInput, fieldParams());
+
+        Button saveBtn = button(getString(R.string.action_save), false);
+        saveBtn.setOnClickListener(v -> saveLocalAgent(true));
+        localAgentTestButton = button(getString(R.string.action_test_connection), false);
+        localAgentTestButton.setOnClickListener(v -> testLocalAgentConnection());
+        body.addView(buttonRow(saveBtn, localAgentTestButton), topMargin(14));
+
+        localAgentStatusText = text("", 12, TEXT_DIM, false);
+        localAgentStatusText.setLineSpacing(dp(2), 1f);
+        body.addView(localAgentStatusText, topMargin(10));
+    }
+
+    private TextView agentPresetChip(String label, String url, String model) {
+        TextView chip = text(label, 12, TEXT, false);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        bg.setColor(0xFF1F242C);
+        bg.setStroke(dp(1), BUTTON_STROKE);
+        chip.setBackground(bg);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setOnClickListener(v -> {
+            localAgentUrlInput.setText(url);
+            localAgentModelInput.setText(model);
+            setText(localAgentStatusText, getString(R.string.local_agent_preset_applied, label));
+            localAgentStatusText.setTextColor(TEXT_DIM);
+        });
+        return chip;
+    }
+
+    private boolean saveLocalAgent(boolean announce) {
+        if (localAgentUrlInput == null || localAgentModelInput == null || localAgentKeyInput == null) {
+            return false;
+        }
+        boolean enabled = localAgentSwitch != null && localAgentSwitch.isChecked();
+        String url = LocalAgentPrefs.normalizeBaseUrl(localAgentUrlInput.getText().toString());
+        String model = localAgentModelInput.getText().toString().trim();
+        String enteredKey = localAgentKeyInput.getText().toString().trim();
+        if (!url.isEmpty() && !SafeUrls.looksLikeAgentBaseUrl(url)) {
+            Toast.makeText(this, R.string.toast_local_agent_url_invalid, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        try {
+            LocalAgentPrefs.save(this, enabled, url, model, enteredKey.isEmpty() ? null : enteredKey, false);
+            localAgentUrlInput.setText(url);
+            localAgentModelInput.setText(model);
+            if (!enteredKey.isEmpty()) {
+                localAgentKeyInput.setText("");
+                localAgentKeyInput.setHint(getString(R.string.settings_local_agent_key_saved_hint));
+            }
+            for (EditText e : new EditText[] {localAgentUrlInput, localAgentModelInput, localAgentKeyInput}) {
+                e.clearFocus();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.toast_local_agent_save_failed, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        ControlClient.controlPool.execute(() -> {
+            try {
+                ControlClient.pushLocalAgentConfig(this);
+            } catch (Exception ignored) {
+            }
+        });
+        if (announce) {
+            Toast.makeText(this, R.string.toast_local_agent_saved, Toast.LENGTH_SHORT).show();
+        }
+        updateLocalAgentUi();
+        return true;
+    }
+
+    private void testLocalAgentConnection() {
+        if (localAgentTesting || !saveLocalAgent(false)) return;
+        String url = LocalAgentPrefs.baseUrl(this);
+        String model = LocalAgentPrefs.model(this);
+        String key = LocalAgentPrefs.apiKey(this);
+        if (url.isEmpty() || model.isEmpty()) {
+            Toast.makeText(this, R.string.toast_local_agent_fill_first, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        localAgentTesting = true;
+        setEnabled(localAgentTestButton, false);
+        setText(localAgentStatusText, getString(R.string.local_agent_testing));
+        localAgentStatusText.setTextColor(TEXT_DIM);
+        new Thread(() -> {
+            String msg;
+            boolean ok = false;
+            try {
+                JSONObject res = ControlClient.testLocalAgent(url, model, key);
+                ok = res.optBoolean("ok", false);
+                if (ok) {
+                    long ms = res.optLong("latency_ms", 0L);
+                    String reply = res.optString("reply", "OK");
+                    msg = getString(R.string.local_agent_test_ok, ms, reply);
+                } else {
+                    String err = res.optString("error", "HTTP " + res.optInt("http_status", 0));
+                    msg = getString(R.string.local_agent_test_fail, err);
+                }
+            } catch (Exception e) {
+                msg = getString(R.string.local_agent_test_fail, String.valueOf(e.getMessage()));
+            }
+            final boolean finalOk = ok;
+            final String finalMsg = msg;
+            runOnUiThread(() -> {
+                localAgentTesting = false;
+                setEnabled(localAgentTestButton, true);
+                setText(localAgentStatusText, finalMsg);
+                localAgentStatusText.setTextColor(finalOk ? GREEN_TEXT : AMBER_TEXT);
+            });
+        }, "droidpod-local-agent-test").start();
+    }
+
+    private void updateLocalAgentUi() {
+        SettingAccordion acc = accordions.get(SEC_LOCAL_AGENT);
+        if (acc == null || localAgentBadge == null) return;
+        boolean enabled = LocalAgentPrefs.isEnabled(this);
+        boolean configured = LocalAgentPrefs.isConfigured(this);
+        String model = LocalAgentPrefs.model(this);
+        if (enabled && configured) {
+            setText(localAgentBadge, getString(R.string.local_agent_badge_on));
+            localAgentBadge.setTextColor(GREEN_TEXT);
+            acc.setSummary(getString(R.string.local_agent_summary_on, model));
+        } else if (configured) {
+            setText(localAgentBadge, getString(R.string.local_agent_badge_off));
+            localAgentBadge.setTextColor(TEXT_DIM);
+            acc.setSummary(getString(R.string.local_agent_summary_off, model));
+        } else {
+            setText(localAgentBadge, getString(R.string.local_agent_badge_unconfigured));
+            localAgentBadge.setTextColor(TEXT_DIM);
+            acc.setSummary(getString(R.string.local_agent_summary_unconfigured));
+        }
     }
 
     private void bindPrompt(Button button, String prompt) {

@@ -37,6 +37,65 @@ final class SafeUrls {
         return isTailscale(url) ? url : "";
     }
 
+    /** 校验本地极速代理模型 Base URL（允许公网、局域网与 Tailnet，拒绝本机 loopback/unspecified）。 */
+    static boolean looksLikeAgentBaseUrl(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim();
+        if (s.isEmpty() || s.length() > 512) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '\\') return false;
+        }
+        try {
+            URI u = new URI(s);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+            if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+            if (u.getRawUserInfo() != null) return false;
+            String host = u.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String norm = normalizeAgentHost(host);
+            if (norm.equals("localhost") || norm.endsWith(".localhost")) return false;
+            if (norm.equals("0.0.0.0") || norm.startsWith("0.") || norm.equals("::") || norm.equals("::1")) return false;
+            if (norm.startsWith("127.")) return false;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 判断模型地址是否位于局域网或 Tailnet 内网（此类自建服务允许免 API Key）。 */
+    static boolean isPrivateOrTailnetAgentHost(String raw) {
+        if (!looksLikeAgentBaseUrl(raw)) return false;
+        try {
+            String host = normalizeAgentHost(new URI(raw.trim()).getHost());
+            if (host.isEmpty()) return false;
+            if (!host.contains(".") || host.endsWith(".ts.net") || host.endsWith(".local")) return true;
+            String[] parts = host.split("\\.");
+            if (parts.length == 4) {
+                int a = Integer.parseInt(parts[0]);
+                int b = Integer.parseInt(parts[1]);
+                if (a == 10) return true;
+                if (a == 172 && b >= 16 && b <= 31) return true;
+                if (a == 192 && b == 168) return true;
+                if (a == 100 && b >= 64 && b <= 127) return true;
+                if (a == 169 && b == 254) return true;
+            }
+            return host.startsWith("fd7a:115c:a1e0:") || host.startsWith("fc") || host.startsWith("fd");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static String normalizeAgentHost(String host) {
+        if (host == null) return "";
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[") && h.endsWith("]") && h.length() >= 2) {
+            h = h.substring(1, h.length() - 1);
+        }
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        return h;
+    }
+
     /**
      * Whether url points at the same host as ownUrl (DroidPod's own server).
      * The pages there (consent and script approvals) act for

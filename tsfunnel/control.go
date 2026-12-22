@@ -58,6 +58,8 @@ type controlStatus struct {
 	OwnerSessionCount int `json:"owner_session_count"`
 	// Activity is the latest tool call; the log itself is /control/activity.
 	Activity activitySummary `json:"activity"`
+	// LocalAgent 是本地极速代理状态与配置摘要（不含 API Key）。
+	LocalAgent localAgentStatus `json:"local_agent"`
 }
 
 type controlPairing struct {
@@ -100,6 +102,7 @@ func (a *App) controlStatus() controlStatus {
 		Paused:          a.isPaused(),
 		Webhook:         a.webhooks.snapshot(),
 		Activity:        activity,
+		LocalAgent:      a.localAgent.status(),
 	}
 	if wd := a.watchdog.Load(); wd != nil {
 		st.Tailscale = wd.snapshot()
@@ -311,6 +314,8 @@ func (a *App) controlHandler() http.Handler {
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared_failures": failures})
 	})
 	mux.HandleFunc("/control/webhook", a.handleControlWebhook)
+	mux.HandleFunc("/control/agent-config", a.handleControlAgentConfig)
+	mux.HandleFunc("/control/agent-test", a.handleControlAgentTest)
 	mux.HandleFunc("/control/script-policy", a.controlScriptPolicy)
 	mux.HandleFunc("/control/script-update", a.controlScriptUpdate)
 	mux.HandleFunc("/control/script-delete", a.controlScriptDelete)

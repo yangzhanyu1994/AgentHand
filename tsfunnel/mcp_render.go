@@ -55,6 +55,9 @@ var errorHints = map[string]string{
 	"shell_required":                 "Nothing was sent. Closing background apps requires the Shizuku/Shell helper to be connected. Ask the user to start Shizuku and open AgentHand.",
 	"protected_app":                  "Nothing was sent. This app is a protected system, persistent, launcher, IME, Shizuku, or AgentHand app and cannot be force-stopped.",
 	"close_failed":                   "The Shell helper could not force-stop the target app. Verify Shizuku is running and retry, or check phone_status.",
+	"local_agent_not_configured":     "Enable and configure Local Fast Agent (DeepSeek, MiniCPM, Ollama, etc.) in AgentHand Settings > Local Fast Agent, or use step-by-step tools instead.",
+	"local_agent_llm_error":          "The configured fast model returned an error or was unreachable. Check the Base URL, model name, API key, and network connectivity in AgentHand Settings.",
+	"local_agent_bad_response":       "The configured fast model did not return valid JSON actions. Try a stronger instruction-following model (e.g. deepseek-chat) or use step-by-step tools.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a

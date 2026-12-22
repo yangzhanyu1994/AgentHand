@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "1.5.10"
+const serverVersion = "1.6.0"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -203,6 +203,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			if name == "phone_batch" {
 				return a.handleBatchTool(ctx, id, args, caller, hasCaller)
 			}
+			if name == "phone_agent" {
+				return a.handleAgentTool(ctx, id, args, caller, hasCaller)
+			}
 			if name == "phone_set_execution_mode" {
 				return a.handleSetExecutionMode(ctx, id, args, caller, hasCaller)
 			}
@@ -269,6 +272,12 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				res = injectField(res, "queue", a.queue.snapshot())
 			}
 			res = injectField(res, "scripts", a.scriptsStatus())
+			la := a.localAgent.status()
+			res = injectField(res, "local_agent", map[string]any{
+				"configured": la.Configured,
+				"enabled":    la.Enabled,
+				"model":      la.Model,
+			})
 		}
 		if name == "phone_screenshot" {
 			if image, meta := screenshotContent(res); image != nil {
