@@ -876,6 +876,7 @@ func isNavigationalLabel(fp string) bool {
 		"我的", "首页", "订单", "全部订单", "订单详情", "待收货", "待发货", "已买到", "我买到的",
 		"查看物流", "物流", "物流详情", "物流信息", "查看全部物流", "全部物流",
 		"加入购物车", "确定加入购物车", "确认加入购物车", "确认加购", "选好了", "选择规格", "选规格",
+		"发送", "发送消息", "send", "send message",
 		"消息", "购物车", "设置", "back", "close", "search",
 	}
 	for _, c := range common {
@@ -978,7 +979,8 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 6. 页面提示 reached_end 时禁止再向该方向滚动；遇登录、验证码、人脸、付款、提交订单、清空购物车、注销账号、发送消息时，必须返回 need_user，严禁自行点击。
 7. 一旦 verify_items 返回全部任务核验通过，下一步必须立刻返回 done（并将 checklist 已完成项标为 [已查]），严禁重复调用 verify_items。
 8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。
-9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。`
+9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。
+10. 发送消息/私信属于不可逆写操作：点击发送或 type(submit=true) 后，若输入框已清空或会话中出现该消息即视为发送成功，严禁再次输入或重发；如未立即看到气泡，先 wait 或滚动确认，绝不重复发送。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1260,6 +1262,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		skuPickerPending    bool
 		addSubmitted        bool
 		addToastSeen        bool
+		lastTypedText       string
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1309,6 +1312,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		skuPickerPending = resumedSession.SkuPickerPending
 		addSubmitted = resumedSession.AddSubmitted
 		addToastSeen = resumedSession.AddToastSeen
+		lastTypedText = resumedSession.LastTypedText
 		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
 		history = append(history, appendMsg)
 	}
@@ -1520,6 +1524,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					SkuPickerPending:    skuPickerPending,
 					AddSubmitted:        addSubmitted,
 					AddToastSeen:        addToastSeen,
+					LastTypedText:       lastTypedText,
 					StalledCount:        nextStalledCount,
 				})
 				res["resume_id"] = savedID
@@ -2040,6 +2045,16 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		var plainClickSubmitted bool
 		var plainClickSkuConfirmed bool
 		var plainClickToastSeen bool
+		var plainSendText string
+		var plainSendVerified bool
+		curPkg := firstNonEmpty(screenPackage(lastScreen), openedPkg)
+		if act.Action == "type" {
+			if sKey := sendMessageLedgerKey(curPkg, curTree, act.Text); sKey != "" {
+				if le := ledger[sKey]; le != nil && le.Action == "send_message" && (le.Status == "acted" || le.Status == "verified" || le.Status == "uncertain") {
+					blockReason = fmt.Sprintf("幂等拦截：消息「%s」已在当前会话执行过发送（状态=%s），严禁再次输入或重发！若未在最新区域看到，请 wait 或向下滚动确认；如已完成请直接输出 done。", clipRunes(act.Text, 30), le.Status)
+				}
+			}
+		}
 		if skuPickerPending && act.Action == "click" {
 			selCart := false
 			for _, raw := range []string{act.Text, act.Desc} {
@@ -2067,6 +2082,26 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				plainClickCardText = cardText
 				if len(tasks) > 0 && !isFilterPanelScreen(curTree) && isSkuEntryTriggerButton(bn) {
 					plainClickOpenedSkuEntry = true
+				}
+				if blockReason == "" && isSendMessageButton(bn) {
+					cand := strings.TrimSpace(firstNonEmpty(lastTypedText, extractEditableDraftText(curTree)))
+					if cand != "" {
+						if sKey := sendMessageLedgerKey(curPkg, curTree, cand); sKey != "" {
+							if le := ledger[sKey]; le != nil && le.Action == "send_message" && (le.Status == "acted" || le.Status == "verified" || le.Status == "uncertain") {
+								blockReason = fmt.Sprintf("幂等拦截：消息「%s」已在当前会话执行过发送（状态=%s），严禁重复点击发送！若未在最新区域看到，请 wait 或向下滚动确认；如已完成请直接输出 done。", clipRunes(cand, 30), le.Status)
+							} else {
+								plainSendText = cand
+							}
+						}
+					} else {
+						chatKey := extractChatContextKey(curPkg, curTree)
+						for _, le := range ledger {
+							if le.Action == "send_message" && le.LastCardText == chatKey && (le.Status == "acted" || le.Status == "verified" || le.Status == "uncertain") {
+								blockReason = fmt.Sprintf("幂等拦截：当前输入框为空，且本会话已发送过「%s」（状态=%s），严禁重复点击发送！如需发新内容请先 type，如已完成请直接输出 done。", clipRunes(le.Target, 30), le.Status)
+								break
+							}
+						}
+					}
 				}
 				if skuPickerPending && isCartNavButton(bn) {
 					blockReason = "规格选择弹窗尚未确认提交加购！严禁直接点击「购物车」核验；请先在弹窗内选定规格并点击「确定/确认加入购物车」"
@@ -2379,6 +2414,73 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			skuPickerPending = false
 		}
 
+		// 记录输入草稿；若为发送动作（click 发送按钮 或 type submit=true），立即核验并写入 send_message 幂等账本
+		if act.Action == "type" && errCode == "" && !act.Submit {
+			if txt := strings.TrimSpace(act.Text); txt != "" {
+				lastTypedText = txt
+			}
+		}
+		submittedMsgText := ""
+		if errCode == "" {
+			if act.Action == "type" && act.Submit && strings.TrimSpace(act.Text) != "" {
+				submittedMsgText = strings.TrimSpace(act.Text)
+			} else if act.Action == "click" && plainSendText != "" {
+				submittedMsgText = plainSendText
+			}
+		}
+		if submittedMsgText != "" {
+			afterTree := screenTreeText(lastScreen)
+			afterFP := screenFingerprint(lastScreen)
+			confirmed, sendEv := isMessageSentConfirmed(curTree, afterTree, submittedMsgText)
+			if !confirmed {
+				// 异步上屏容错：短等一次刷新再复核，避免因刷新慢误判未发送导致重发
+				if sleepBatchDelay(runCtx, 600) == nil {
+					if traw, terr := callScreenRPC(runCtx, "get_tree", map[string]any{
+						"only_interactive": false,
+						"max_nodes":        agentFullTreeMaxNodes,
+					}, phoneBudgetFor("get_tree")); terr == nil {
+						var tm map[string]any
+						if json.Unmarshal(traw, &tm) == nil {
+							if sc := extractScreenFromRPC(tm); sc != nil {
+								lastScreen = sc
+								afterTree = screenTreeText(lastScreen)
+								afterFP = screenFingerprint(lastScreen)
+								confirmed, sendEv = isMessageSentConfirmed(curTree, afterTree, submittedMsgText)
+							}
+						}
+					}
+				}
+			}
+			sKey := sendMessageLedgerKey(curPkg, curTree, submittedMsgText)
+			stVal := "acted"
+			if confirmed {
+				stVal = "verified"
+				plainSendVerified = true
+				recordFinding(fmt.Sprintf("已发送消息：%s（%s）", clipRunes(submittedMsgText, 40), sendEv))
+				guardFeedback = fmt.Sprintf("已确认消息「%s」发送成功（%s），已记入幂等账本，严禁再次输入或重发！如无其他步骤请直接输出 done。", clipRunes(submittedMsgText, 30), sendEv)
+			} else if !winChanged && afterFP == curFP {
+				stVal = "uncertain"
+				sendEv = "发送后输入框未清空且页面无变化"
+				guardFeedback = fmt.Sprintf("已点击发送「%s」但页面无变化（结果不确定），已记入幂等账本禁止自动重发！请先确认会话最新消息或交由机主处理。", clipRunes(submittedMsgText, 30))
+			} else {
+				sendEv = "已点击发送且页面已变化（待确认气泡）"
+				guardFeedback = fmt.Sprintf("已点击发送「%s」且页面已变化，暂未检测到气泡，已记入幂等账本禁止重发！请先 wait 或向下滚动确认，不要重新输入或再点发送。", clipRunes(submittedMsgText, 30))
+			}
+			if sKey != "" {
+				ledger[sKey] = &ledgerEntry{
+					Key:           sKey,
+					Target:        clipRunes(submittedMsgText, 60),
+					Action:        "send_message",
+					TargetQty:     1,
+					ExecutedCount: 1,
+					Status:        stVal,
+					LastCardText:  extractChatContextKey(curPkg, curTree),
+					LastEvidence:  sendEv,
+				}
+			}
+			lastTypedText = ""
+		}
+
 		// 若点击的是详情页「选择规格/已选」入口行且弹出了 SKU 规格窗，进入强制状态机（不写账本）
 		if act.Action == "click" && errCode == "" && plainClickOpenedSkuEntry && plainClickMatchedTask == nil {
 			afterTree := screenTreeText(lastScreen)
@@ -2563,6 +2665,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			if plainClickToastSeen {
 				stepTrace["add_toast_seen"] = true
 			}
+		}
+		if plainSendVerified {
+			stepTrace["send_verified"] = true
 		}
 		if act.Reason != "" {
 			stepTrace["reason"] = clipText(act.Reason, 60)

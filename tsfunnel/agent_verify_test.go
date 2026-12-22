@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -2194,4 +2195,193 @@ func TestPrematureVerifyItemsBlockedOnSearchAndFilterPage(t *testing.T) {
 			`[4] TextView "确定" click [520,2100,1040,2240]`,
 		}, "\n"))
 	})
+}
+
+// TestSendMessageIdempotencyBlocksDuplicateTypeAndSend 复现 X 私信给 Shihao Hou 发「你在干嘛呢。」重复发送 3 次的 bug：
+// 输入 -> 点发送（输入框清空但气泡不在当前视口）-> 立刻判 verified 并记入账本 -> 后续重复输入/重复点击发送全部被硬拦截。
+func TestSendMessageIdempotencyBlocksDuplicateTypeAndSend(t *testing.T) {
+	chatEmptyInput := strings.Join([]string{
+		`[1] TextView "Shihao Hou" [160,120,560,200]`,
+		`[2] TextView "旧消息内容" [60,600,500,680]`,
+		`[3] EditText "" hint="Start a message" edit click [40,2100,820,2220]`,
+		`[4] ImageButton desc="Send" #com.twitter.android:id/dm_send_btn click [860,2100,1020,2220]`,
+	}, "\n")
+	chatWithDraft := strings.Join([]string{
+		`[1] TextView "Shihao Hou" [160,120,560,200]`,
+		`[2] TextView "旧消息内容" [60,600,500,680]`,
+		`[3] EditText "你在干嘛呢。" hint="Start a message" edit click [40,2100,820,2220]`,
+		`[4] ImageButton desc="Send" #com.twitter.android:id/dm_send_btn click [860,2100,1020,2220]`,
+	}, "\n")
+
+	var (
+		mu        sync.Mutex
+		llmStep   int
+		typeCount int
+		sendCount int
+		curTree   = chatEmptyInput
+	)
+	replies := []string{
+		`{"action":"type","node_id":3,"text":"你在干嘛呢。","reason":"输入私信内容"}`,
+		`{"action":"click","node_id":4,"reason":"点击发送"}`,
+		// 模拟原 bug：没滚到最新看不到气泡，模型抽风重复输入再发
+		`{"action":"type","node_id":3,"text":"你在干嘛呢。","reason":"再输入一次"}`,
+		`{"action":"click","node_id":4,"reason":"再点发送"}`,
+		`{"action":"done","summary":"已发送私信"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "type":
+			typeCount++
+			curTree = chatWithDraft
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.twitter.android", "node_count": 4, "tree": curTree}}
+		case "click":
+			if int(req.Params["node_id"].(float64)) == 4 {
+				sendCount++
+				// 模拟输入框清空但会话底部未滚到最新（气泡不在树里）
+				curTree = chatEmptyInput
+			}
+			return map[string]any{"outcome": outcomeSent, "window_changed": false, "screen": map[string]any{"package": "com.twitter.android", "node_count": 4, "tree": curTree}}
+		default:
+			return map[string]any{"screen": map[string]any{"package": "com.twitter.android", "node_count": 4, "tree": curTree}}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "在X给Shihao Hou发私信：你在干嘛呢。",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if typeCount != 1 || sendCount != 1 {
+		t.Fatalf("expected exactly 1 type and 1 send, got typeCount=%d sendCount=%d; out=%s", typeCount, sendCount, text)
+	}
+	if !strings.Contains(text, `"send_verified":true`) {
+		t.Fatalf("expected send_verified=true via cleared input box, got %s", text)
+	}
+	if !strings.Contains(text, `"action":"send_message"`) || !strings.Contains(text, `"status":"verified"`) {
+		t.Fatalf("expected verified send_message ledger entry, got %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if evs, _ := out["blocked_events"].([]any); len(evs) != 2 {
+		t.Fatalf("expected 2 blocked events (duplicate type + duplicate empty send click), got %+v", out["blocked_events"])
+	}
+}
+
+// TestSendMessageLedgerPersistsAcrossResumeAndAllowsDifferentText 验证 send_message 账本跨 resume 续跑保持防重，且允许在同一会话发送不同文本。
+func TestSendMessageLedgerPersistsAcrossResumeAndAllowsDifferentText(t *testing.T) {
+	chatEmpty := strings.Join([]string{
+		`[1] TextView "Shihao Hou" [160,120,560,200]`,
+		`[3] EditText "" hint="Start a message" edit click [40,2100,820,2220]`,
+		`[4] ImageButton desc="Send" click [860,2100,1020,2220]`,
+	}, "\n")
+	makeDraft := func(msg string) string {
+		return strings.Join([]string{
+			`[1] TextView "Shihao Hou" [160,120,560,200]`,
+			fmt.Sprintf(`[3] EditText %q hint="Start a message" edit click [40,2100,820,2220]`, msg),
+			`[4] ImageButton desc="Send" click [860,2100,1020,2220]`,
+		}, "\n")
+	}
+
+	var (
+		mu       sync.Mutex
+		phase    = 1
+		llmStep  int
+		sentMsgs []string
+		lastText string
+		curTree  = chatEmpty
+	)
+	round1 := []string{
+		`{"action":"type","node_id":3,"text":"你在干嘛呢。","submit":true,"reason":"发送第一条"}`,
+		`{"action":"need_user","summary":"请确认是否还有补充"}`,
+	}
+	round2 := []string{
+		// 续跑试图重发同一句话 -> 必须被账本拦截
+		`{"action":"type","node_id":3,"text":"你在干嘛呢。","submit":true,"reason":"误重发"}`,
+		// 续跑发送不同内容 -> 必须放行
+		`{"action":"type","node_id":3,"text":"晚点聊","submit":true,"reason":"发新消息"}`,
+		`{"action":"done","summary":"完成"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		list := round1
+		if p == 2 {
+			list = round2
+		}
+		if i >= len(list) {
+			i = len(list) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": list[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "type" {
+			txt, _ := req.Params["text"].(string)
+			lastText = txt
+			if req.Params["submit"] == true {
+				sentMsgs = append(sentMsgs, txt)
+				curTree = chatEmpty + "\n" + fmt.Sprintf(`[9] TextView %q [200,1500,900,1600]`, txt)
+			} else {
+				curTree = makeDraft(lastText)
+			}
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": map[string]any{"package": "com.twitter.android", "node_count": 5, "tree": curTree}}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.twitter.android", "node_count": 4, "tree": curTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text1, isErr1 := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "给Shihao Hou发消息",
+		"verify_write": false,
+	})
+	if isErr1 {
+		t.Fatalf("round 1 error: %s", text1)
+	}
+	var out1 map[string]any
+	_ = json.Unmarshal([]byte(text1), &out1)
+	resumeID, _ := out1["resume_id"].(string)
+	if resumeID == "" {
+		t.Fatalf("expected resume_id from round 1, got %+v", out1)
+	}
+
+	mu.Lock()
+	phase = 2
+	llmStep = 0
+	mu.Unlock()
+
+	text2, isErr2 := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"resume_id":    resumeID,
+		"verify_write": false,
+	})
+	if isErr2 {
+		t.Fatalf("round 2 error: %s", text2)
+	}
+	if len(sentMsgs) != 2 || sentMsgs[0] != "你在干嘛呢。" || sentMsgs[1] != "晚点聊" {
+		t.Fatalf("expected exactly [你在干嘛呢。, 晚点聊], got %v; out2=%s", sentMsgs, text2)
+	}
 }

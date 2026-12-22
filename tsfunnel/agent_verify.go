@@ -625,6 +625,131 @@ func hasSkuContext(tree string) bool {
 	return false
 }
 
+// isSendMessageButton 判断节点是否为聊天/私信页面的发送按钮（用于幂等账本防重复发送）。
+func isSendMessageButton(n treeNode) bool {
+	if !n.Clickable || (n.width() > 600 && n.height() > 260) {
+		return false
+	}
+	for _, raw := range []string{n.Text, n.Desc} {
+		t := strings.ToLower(stripButtonRoleSuffix(raw))
+		switch t {
+		case "发送", "发送消息", "确认发送", "send", "send message", "send dm":
+			return true
+		}
+	}
+	rid := strings.ToLower(n.ResID)
+	for _, kw := range []string{
+		"send_btn", "btn_send", "send_button", "chat_send", "dm_send", "composer_send", "msg_send", "ib_send", "iv_send",
+	} {
+		if strings.Contains(rid, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractEditableDraftText 读取当前屏幕输入框内的非空草稿文本（排除占位符 hint）。
+func extractEditableDraftText(tree string) string {
+	for _, n := range parseTreeNodes(tree) {
+		if !n.Editable {
+			continue
+		}
+		txt := strings.TrimSpace(n.Text)
+		if txt != "" && txt != strings.TrimSpace(n.Hint) {
+			return txt
+		}
+	}
+	return ""
+}
+
+// extractChatContextKey 提取当前会话的稳定标识（包名 + 顶部会话标题），用于跨页面/跨联系人隔离发送幂等账本。
+func extractChatContextKey(pkg, tree string) string {
+	normPkg := strings.ToLower(strings.TrimSpace(pkg))
+	header := ""
+	for _, n := range parseTreeNodes(tree) {
+		if n.Editable || (n.HasBounds && (n.Bounds[1] < 0 || n.Bounds[1] >= 420)) {
+			continue
+		}
+		raw := strings.TrimSpace(firstNonEmpty(n.Text, n.Desc))
+		if raw == "" || raw == strings.TrimSpace(n.Hint) {
+			continue
+		}
+		low := strings.ToLower(stripButtonRoleSuffix(raw))
+		switch low {
+		case "", "返回", "back", "搜索", "search", "更多", "more", "菜单", "menu", "通话", "call", "视频", "语音", "发送", "send", "详情", "info", "设置":
+			continue
+		}
+		runes := []rune(raw)
+		if len(runes) < 1 || len(runes) > 30 {
+			continue
+		}
+		if strings.Contains(raw, ":") && len(runes) <= 6 {
+			continue
+		}
+		header = normalizeMatchText(raw)
+		if header != "" {
+			break
+		}
+	}
+	if header == "" {
+		header = "chat"
+	}
+	return normPkg + "|" + header
+}
+
+// sendMessageLedgerKey 生成「会话 + 规范化消息文本」的唯一幂等键。
+func sendMessageLedgerKey(pkg, tree, msgText string) string {
+	normMsg := normalizeMatchText(msgText)
+	if normMsg == "" {
+		return ""
+	}
+	return "send|" + extractChatContextKey(pkg, tree) + "|" + normMsg
+}
+
+// isMessageSentConfirmed 通过「会话新增气泡」或「输入框已清空」判定消息已发送成功，避免靠滚动到最新才确认导致重复发消息。
+func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bool, evidence string) {
+	normMsg := normalizeMatchText(msgText)
+	if normMsg == "" {
+		return false, ""
+	}
+	beforeNodes := parseTreeNodes(beforeTree)
+	afterNodes := parseTreeNodes(afterTree)
+
+	beforeEditHas := false
+	beforeBubbleCnt := 0
+	for _, n := range beforeNodes {
+		if n.Editable {
+			if strings.Contains(normalizeMatchText(n.Text), normMsg) {
+				beforeEditHas = true
+			}
+			continue
+		}
+		if strings.Contains(normalizeMatchText(firstNonEmpty(n.Text, n.Desc)), normMsg) {
+			beforeBubbleCnt++
+		}
+	}
+	afterEditHas := false
+	afterBubbleCnt := 0
+	for _, n := range afterNodes {
+		if n.Editable {
+			if strings.Contains(normalizeMatchText(n.Text), normMsg) {
+				afterEditHas = true
+			}
+			continue
+		}
+		if strings.Contains(normalizeMatchText(firstNonEmpty(n.Text, n.Desc)), normMsg) {
+			afterBubbleCnt++
+		}
+	}
+	if afterBubbleCnt > beforeBubbleCnt {
+		return true, "会话中已出现新发送的消息气泡"
+	}
+	if beforeEditHas && !afterEditHas {
+		return true, "输入框已清空，消息已提交"
+	}
+	return false, ""
+}
+
 // isFilterPanelScreen 判断当前屏幕是否为搜索筛选面板，严禁筛选面板内的「确定」触发加购或写入账本。
 func isFilterPanelScreen(tree string) bool {
 	if strings.TrimSpace(tree) == "" {
@@ -1499,6 +1624,7 @@ type agentSession struct {
 	SkuPickerPending    bool
 	AddSubmitted        bool
 	AddToastSeen        bool
+	LastTypedText       string
 	StalledCount        int
 }
 
