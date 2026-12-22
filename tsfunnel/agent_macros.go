@@ -309,6 +309,7 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 
 	clicked := 0
 	curBtnID := btn.ID
+	beforeAddTree := screenTreeText(st.lastScreen)
 	for i := 0; i < clicksNeeded; i++ {
 		m, err := st.rpcCall("click", map[string]any{
 			"node_id":        curBtnID,
@@ -337,9 +338,26 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 		if sc := extractScreenFromRPC(m); sc != nil {
 			st.lastScreen = st.refetchFn(sc)
 		}
+		afterAddTree := screenTreeText(st.lastScreen)
+		// 若点击加购后弹出了 SKU 规格选择窗（或弹窗仍未关闭），绝不能假报「已加购」或提前写入账本！
+		if isSkuPickerOpened(beforeAddTree, afterAddTree) || isSkuPickerScreen(afterAddTree) {
+			if !hasAddToCartSuccessSignal(afterAddTree) {
+				return macroOutcome{
+					summary: fmt.Sprintf("add_to_cart「%s」已打开规格选择弹窗（尚未提交加购），请选定规格并点击「确定/确认加入购物车」", want.display()),
+					traceExtra: map[string]any{
+						"target":          want.display(),
+						"card":            clipRunes(cardText, 60),
+						"sku_picker_open": true,
+						"add_submitted":   false,
+						"verified":        false,
+					},
+				}
+			}
+		}
+		beforeAddTree = afterAddTree
 		// 若需连点多次，下一轮在最新树重新绑定同一卡片上的 + 按钮
 		if i+1 < clicksNeeded {
-			nextNodes := parseTreeNodes(screenTreeText(st.lastScreen))
+			nextNodes := parseTreeNodes(afterAddTree)
 			nextRegs := findMatchingCardRegions(nextNodes, want)
 			if len(nextRegs) != 1 {
 				break
@@ -373,9 +391,10 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 	return macroOutcome{
 		summary: fmt.Sprintf("add_to_cart「%s」x%d（已绑定卡片，待进购物车核验）", want.display(), already+clicked),
 		traceExtra: map[string]any{
-			"target":   want.display(),
-			"card":     clipRunes(cardText, 60),
-			"verified": false,
+			"target":        want.display(),
+			"card":          clipRunes(cardText, 60),
+			"add_submitted": true,
+			"verified":      false,
 		},
 	}
 }

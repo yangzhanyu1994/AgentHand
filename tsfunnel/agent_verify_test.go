@@ -1677,3 +1677,192 @@ func TestNoEffectClickAutoUpgradesToGestureAndBlacklistsCoveredNode(t *testing.T
 		t.Fatalf("expected retried_with_accessibility=true in trace, got %s", text)
 	}
 }
+
+// TestSkuPickerBlocksCartJumpUntilConfirmed 复现淘宝电子相册 IPS10寸 WiFi版 32G 场景：
+// 点加入购物车弹出规格窗 -> 直接点「购物车」和 verify_items 均被硬拦截 -> 选规格并点「确定」弹窗关闭后 -> 进 Weex 购物车带 add_to_cart_confirmed=true 和截图。
+func TestSkuPickerBlocksCartJumpUntilConfirmed(t *testing.T) {
+	detailTree := strings.Join([]string{
+		`[1] TextView "IPS10寸电子相册 WiFi版 32G ¥450" [40,300,1040,420]`,
+		`[2] TextView "加入购物车" click [500,2100,780,2240]`,
+		`[3] TextView "购物车" click [160,2100,320,2240]`,
+	}, "\n")
+	skuPopupTree := strings.Join([]string{
+		`[10] TextView "版本/容量" [40,900,800,960]`,
+		`[11] TextView "IPS10寸 WiFi版 32G" click [40,1100,900,1180]`,
+		`[12] TextView "确定" click [100,2100,980,2240]`,
+	}, "\n")
+	addedDetailTree := strings.Join([]string{
+		`[1] TextView "IPS10寸电子相册 WiFi版 32G ¥450" [40,300,1040,420]`,
+		`[5] TextView "已加入购物车" [300,1200,780,1280]`,
+		`[3] TextView "购物车" click [160,2100,320,2240]`,
+	}, "\n")
+	weexCartTree := strings.Join([]string{
+		`[1] FrameLayout #com.taobao.taobao:id/cart_activity_root [0,0,1080,2400]`,
+		`[2] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,120,1080,2240]`,
+	}, "\n")
+
+	var (
+		mu             sync.Mutex
+		llmStep        int
+		cartJumpClicks int
+		curTree        = detailTree
+	)
+	replies := []string{
+		// 1. 点加入购物车 -> 弹 SKU 规格弹窗（skuPickerPending=true）
+		`{"action":"click","node_id":2,"reason":"点加入购物车"}`,
+		// 2. 试图在弹窗未提交时直接点购物车（模拟原 bug 第 13 步）-> 必须被拦截！
+		`{"action":"click","node_id":3,"reason":"直接去购物车"}`,
+		// 3. 试图直接调 verify_items -> 同样必须被拦截！
+		`{"action":"verify_items"}`,
+		// 4. 听从纠偏选择目标规格
+		`{"action":"click","node_id":11,"reason":"选IPS10寸 WiFi版 32G"}`,
+		// 5. 点确定完成加购提交（弹窗关闭+出现已加入购物车）
+		`{"action":"click","node_id":12,"reason":"确认加入购物车"}`,
+		// 6. 此时才允许进入购物车页触发 Weex 自动截图
+		`{"action":"click","node_id":3,"reason":"去购物车核验"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			return map[string]any{"base64": "U0tVX09L", "mime_type": "image/jpeg", "screenshot_id": "s-sku"}
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		case "click":
+			nid := int(req.Params["node_id"].(float64))
+			switch nid {
+			case 2:
+				curTree = skuPopupTree
+			case 12:
+				curTree = addedDetailTree
+			case 3:
+				cartJumpClicks++
+				curTree = weexCartTree
+			}
+			return map[string]any{"outcome": outcomeSent, "method": "gesture_direct", "window_changed": true, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	resp := app.handleRPC(ctx, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "phone_agent",
+			"arguments": map[string]any{
+				"goal": "在淘宝加购450元IPS10寸电子相册WiFi版32G",
+				"tasks": []any{
+					map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+				},
+			},
+		},
+	})
+	result := resp["result"].(map[string]any)
+	contents := result["content"].([]map[string]any)
+	var hasImg bool
+	var jsonText string
+	for _, c := range contents {
+		if c["type"] == "image" && c["data"] == "U0tVX09L" {
+			hasImg = true
+		}
+		if c["type"] == "text" {
+			jsonText = c["text"].(string)
+		}
+	}
+	if !hasImg {
+		t.Fatalf("expected cart screenshot after confirmed SKU submit")
+	}
+	if cartJumpClicks != 1 {
+		t.Fatalf("expected only 1 cart jump click (after SKU confirmed), got %d", cartJumpClicks)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(jsonText), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "need_user" || out["add_to_cart_confirmed"] != true || out["unreadable_page"] != true {
+		t.Fatalf("expected need_user with add_to_cart_confirmed=true and unreadable_page=true, got %+v", out)
+	}
+	if evs, _ := out["blocked_events"].([]any); len(evs) != 2 {
+		t.Fatalf("expected 2 block events (premature cart click + verify_items while SKU picker open), got %+v", out["blocked_events"])
+	}
+}
+
+// TestAddToCartMacroSkuPopupNotMarkedActedAndFailsClearly 验证 add_to_cart 宏弹开规格窗后不误标 acted/写账本，
+// 若模型持续跳过提交去核验则明确返回 status=failed + error_code=add_to_cart_not_submitted。
+func TestAddToCartMacroSkuPopupNotMarkedActedAndFailsClearly(t *testing.T) {
+	detailTree := strings.Join([]string{
+		`[10] LinearLayout "相册卡片" [0,200,1080,500]`,
+		`[11] TextView "电子相册 32G" [40,220,900,300]`,
+		`[12] TextView "¥450" [40,340,240,400]`,
+		`[13] TextView "加入购物车" click [720,340,1020,440]`,
+	}, "\n")
+	skuPopupTree := strings.Join([]string{
+		`[20] TextView "颜色分类/容量" [40,900,800,960]`,
+		`[21] TextView "确定" click [100,2100,980,2240]`,
+	}, "\n")
+
+	var (
+		mu      sync.Mutex
+		llmStep int
+		curTree = detailTree
+	)
+	replies := []string{
+		// 1. add_to_cart 宏打开了规格弹窗（不应写 ledger 或 acted）
+		`{"action":"add_to_cart","target":"电子相册","spec":"32G","price":"450","quantity":1}`,
+		// 2..4. 连续忽略纠偏调 verify_items -> 第 3 次明确 fail 报 add_to_cart_not_submitted！
+		`{"action":"verify_items"}`,
+		`{"action":"verify_items"}`,
+		`{"action":"verify_items"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "click" {
+			curTree = skuPopupTree
+			return map[string]any{"outcome": outcomeSent, "method": "gesture_direct", "window_changed": true, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 5, "tree": skuPopupTree}}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 5, "tree": curTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, _ := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "加购电子相册32G",
+		"tasks": []any{
+			map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+		},
+	})
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "failed" || out["error_code"] != "add_to_cart_not_submitted" || out["add_to_cart_confirmed"] != false || out["sku_picker_open"] != true {
+		t.Fatalf("expected explicit failed/add_to_cart_not_submitted, got %+v", out)
+	}
+	if _, hasLedger := out["ledger"]; hasLedger {
+		t.Fatalf("ledger must stay empty when only SKU picker opened, got %+v", out["ledger"])
+	}
+}

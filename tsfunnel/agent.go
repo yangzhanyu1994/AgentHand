@@ -1258,6 +1258,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		priorBlockReason    string
 		priorScreenFP       string
 		sawUnreadableDetail string
+		skuPickerPending    bool
+		addSubmitted        bool
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1304,6 +1306,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		priorBlockReason = resumedSession.LastBlockReason
 		priorScreenFP = resumedSession.LastScreenFP
 		sawUnreadableDetail = resumedSession.SawUnreadableDetail
+		skuPickerPending = resumedSession.SkuPickerPending
+		addSubmitted = resumedSession.AddSubmitted
 		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
 		history = append(history, appendMsg)
 	}
@@ -1512,6 +1516,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					LastScreenFP:        screenFingerprint(lastScreen),
 					SawUnreadableDetail: sawUnreadableDetail,
 					OnMainScreen:        onMainScreen,
+					SkuPickerPending:    skuPickerPending,
+					AddSubmitted:        addSubmitted,
 					StalledCount:        nextStalledCount,
 				})
 				res["resume_id"] = savedID
@@ -1559,7 +1565,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			res["unreadable_page"] = true
 			res["unreadable_reason"] = effectiveUnreadable
 		}
-		needAttachShot := !shouldClose && errCode == "" && (status == "need_user" || (effectiveUnreadable != "" && status != "done"))
+		needAttachShot := !shouldClose && (errCode == "" || errCode == "add_to_cart_not_submitted") &&
+			(status == "need_user" || (effectiveUnreadable != "" && status != "done"))
 		if needAttachShot && !a.isPaused() && !a.callerRevoked(caller) {
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
 			sraw, serr := callScreenRPC(sctx, "screenshot", nil, 5000)
@@ -1811,8 +1818,26 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			if summary == "" {
 				summary = "当前页面需要机主手动确认或操作"
 			}
+			extraNeed := map[string]any{}
+			if len(tasks) > 0 {
+				if skuPickerPending {
+					extraNeed["sku_picker_open"] = true
+					extraNeed["add_to_cart_confirmed"] = false
+				} else if !addSubmitted {
+					hasActedOrVerified := false
+					for _, t := range tasks {
+						if t.Status == "acted" || t.Status == "verified" {
+							hasActedOrVerified = true
+							break
+						}
+					}
+					if !hasActedOrVerified {
+						extraNeed["add_to_cart_confirmed"] = false
+					}
+				}
+			}
 			a.pushAgentProgress(context.Background(), caller, "需机主确认", true)
-			return finish("need_user", summary, "", "", act.Items, nil)
+			return finish("need_user", summary, "", "", act.Items, extraNeed)
 		}
 
 		// 双层安全红线：在执行前拦截支付、删除账号/清空购物车、发送消息等高风险按钮
@@ -1833,6 +1858,22 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		// 通用运行时宏分发：search / add_to_cart / set_quantity / delete_item / verify_items
 		switch act.Action {
 		case "search", "add_to_cart", "set_quantity", "delete_item", "verify_items":
+			// 规格弹窗未点确定提交前，硬拦截 verify_items，禁止把「打开规格窗」误当「已加购」直接去核验
+			if act.Action == "verify_items" && skuPickerPending {
+				auxUsed++
+				consecutiveBlocked++
+				reason := "规格选择弹窗尚未确认提交加购！请先选择匹配规格，再点击弹窗内「确定/确认加入购物车」并等弹窗关闭后，再去购物车核验"
+				guardFeedback = reason
+				recordBlock("verify_items", reason)
+				appendHistory("守卫拦截: " + clipRunes(reason, 70))
+				if consecutiveBlocked >= 3 {
+					return finish("failed", buildPartialSummary("规格弹窗未确认提交，加购未执行（已阻止误报）"), "add_to_cart_not_submitted", reason, nil, map[string]any{
+						"add_to_cart_confirmed": false,
+						"sku_picker_open":       true,
+					})
+				}
+				continue
+			}
 			// 防止 verify_items 在全部核验通过后死循环到超时，或在同一屏无进展空转
 			if act.Action == "verify_items" {
 				if allVerifiedAfterVerify && len(tasks) > 0 && len(unverifiedTaskDescriptions()) == 0 {
@@ -1892,6 +1933,15 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			anySent = macroState.anySent
 			anyUnknown = macroState.anyUnknown
 
+			if act.Action == "add_to_cart" && !mo.blocked && mo.err == nil {
+				if opened, _ := mo.traceExtra["sku_picker_open"].(bool); opened {
+					skuPickerPending = true
+					extraFeedback = "已打开规格选择弹窗，加购尚未提交！请先选定目标规格，再点击弹窗内「确定/确认加入购物车」完成提交，弹窗关闭前禁止进购物车或调 verify_items。"
+				} else if sub, _ := mo.traceExtra["add_submitted"].(bool); sub {
+					skuPickerPending = false
+					addSubmitted = true
+				}
+			}
 			if act.Action == "verify_items" && !mo.blocked && mo.err == nil {
 				if curFP != "" && curFP == lastVerifyFP {
 					verifySameFPCount++
@@ -1965,7 +2015,24 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		var hasBeforeClickNode bool
 		var plainClickMatchedTask *agentTaskItem
 		var plainClickCardText string
-		if act.Action == "click" && act.HasNodeID {
+		if skuPickerPending && act.Action == "click" {
+			selCart := false
+			for _, raw := range []string{act.Text, act.Desc} {
+				t := stripButtonRoleSuffix(raw)
+				if t == "购物车" || t == "去购物车" || t == "查看购物车" || t == "cart" {
+					selCart = true
+					break
+				}
+			}
+			if selCart {
+				blockReason = "规格选择弹窗尚未确认提交加购！严禁直接点击「购物车」核验；请先在弹窗内选定规格并点击「确定/确认加入购物车」"
+			} else if act.HasNodeID {
+				if _, ok := findTreeNodeByID(parseTreeNodes(curTree), act.NodeID); !ok {
+					blockReason = fmt.Sprintf("规格选择弹窗尚未确认提交加购！node_id=%d 不在当前规格弹窗中（可能是上一页旧按钮），请仅操作弹窗内规格与「确定/确认加入购物车」按钮", act.NodeID)
+				}
+			}
+		}
+		if blockReason == "" && act.Action == "click" && act.HasNodeID {
 			curNodes := parseTreeNodes(curTree)
 			if bn, ok := findTreeNodeByID(curNodes, act.NodeID); ok {
 				beforeClickNode = bn
@@ -1973,7 +2040,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				cardReg := findCardRegionForNode(curNodes, bn)
 				cardText := collectCardText(curNodes, cardReg)
 				plainClickCardText = cardText
-				if !act.Expect.empty() {
+				if skuPickerPending && isCartNavButton(bn) {
+					blockReason = "规格选择弹窗尚未确认提交加购！严禁直接点击「购物车」核验；请先在弹窗内选定规格并点击「确定/确认加入购物车」"
+				}
+				if blockReason == "" && !act.Expect.empty() {
 					if okBind, reason := checkTargetBinding(cardText, act.Expect); !okBind {
 						blockReason = fmt.Sprintf("目标绑定失败（已阻止误点）：node %d 所在卡片校验未通过 — %s", act.NodeID, reason)
 					}
@@ -2276,10 +2346,18 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
-		// 普通 click 点击了任务对应的加购/SKU确认按钮且未只是弹出规格选择框时，自动写入幂等账本，彻底防止连点 3 次加入购物车
+		// 普通 click 点击了任务对应的加购/SKU确认按钮：严格区分「刚弹开规格弹窗」「确认后弹窗仍未关闭」「真正提交成功」
 		if act.Action == "click" && errCode == "" && plainClickMatchedTask != nil {
 			afterTree := screenTreeText(lastScreen)
-			if !isSkuPickerOpened(curTree, afterTree) {
+			if isSkuPickerOpened(curTree, afterTree) {
+				skuPickerPending = true
+				guardFeedback = "已打开规格选择弹窗（加购尚未提交）！请先选择匹配规格，再点击弹窗内「确定/确认加入购物车」完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
+			} else if isSkuPickerScreen(curTree) && isSkuPickerScreen(afterTree) && !hasAddToCartSuccessSignal(afterTree) {
+				skuPickerPending = true
+				guardFeedback = "已点击弹窗确认按钮，但规格弹窗仍未关闭（可能尚有必选规格未选中），加购未确认提交！请检查规格选择后重试，禁止直接去购物车核验。"
+			} else {
+				skuPickerPending = false
+				addSubmitted = true
 				key := plainClickMatchedTask.Constraint.key()
 				wantQty := plainClickMatchedTask.Constraint.Quantity
 				if wantQty <= 0 {
@@ -2305,7 +2383,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
-		// 进入无障碍不可读空容器页（如淘宝 Weex 购物车）时立即记录并在已完成加购场景下原地截图收尾，打破详情页/购物车死锁
+		// 进入无障碍不可读空容器页（如淘宝 Weex 购物车）时，严格区分「已提交加购待视觉核验」与「根本未提交加购直接报失败」
 		if !isAuxAction && errCode == "" {
 			if unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen); unreadableNow {
 				sawUnreadableDetail = unreadableDetail
@@ -2316,8 +2394,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						break
 					}
 				}
-				if hasActed {
-					// 已完成加购并进入不可读购物车页：短等一次确认不是慢加载，仍不可读则直接原地附截图返回供云端视觉核验
+				if hasActed && !skuPickerPending {
+					// 已完成加购并进入不可读购物车页：短等一次确认不是慢加载，仍不可读则原地附截图供云端视觉核验
 					if sleepBatchDelay(runCtx, 700) == nil {
 						if traw, terr := callScreenRPC(runCtx, "get_tree", map[string]any{
 							"only_interactive": false,
@@ -2340,11 +2418,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 							"outcome": stepOut,
 							"reason":  clipText(act.Reason, 60),
 						})
-						msg := fmt.Sprintf("已完成加购并进入目标页，但该页面为无障碍不可读容器（%s），已自动附带当前页高清截图供云端视觉核验", stillDetail)
+						msg := fmt.Sprintf("已提交加购并进入目标页，但该页面为无障碍不可读容器（%s），已自动附带当前页高清截图供云端视觉核验", stillDetail)
 						return finish("need_user", buildPartialSummary(msg), "", "", nil, map[string]any{
-							"needs_visual_verify": true,
+							"needs_visual_verify":   true,
+							"add_to_cart_confirmed": true,
 						})
 					}
+				} else if skuPickerPending {
+					// 规格窗未提交就强行进了不可读购物车页：绝不用 need_user 糊弄过去，明确报加购未提交失败！
+					stepsTaken++
+					trace = append(trace, map[string]any{
+						"step":    stepsTaken,
+						"action":  act.Action,
+						"outcome": stepOut,
+						"reason":  clipText(act.Reason, 60),
+					})
+					msg := fmt.Sprintf("加购未提交：此前打开了规格选择弹窗但未确认提交就进入了不可读购物车页（%s），请附截图确认是否空车并重新选规格加购", unreadableDetail)
+					return finish("failed", buildPartialSummary(msg), "add_to_cart_not_submitted", "规格选择弹窗未确认提交加购", nil, map[string]any{
+						"add_to_cart_confirmed": false,
+						"sku_picker_open":       true,
+						"needs_visual_verify":   true,
+					})
 				} else {
 					// 尚未加购即遇到不可读空容器页：首轮直接注入纠偏，省掉无意义 wait 轮次
 					guardFeedback = fmt.Sprintf(

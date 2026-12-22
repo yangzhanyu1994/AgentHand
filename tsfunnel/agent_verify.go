@@ -596,6 +596,75 @@ func isPromoOrUpsellCard(text string) bool {
 	return false
 }
 
+var skuContextKeywords = []string{
+	"款式", "颜色分类", "颜色", "规格", "尺码", "尺寸", "套餐", "版本", "内存", "容量", "型号", "已选", "请选择", "购买数量",
+}
+
+var skuConfirmLabels = []string{
+	"确定", "确认", "确定加入购物车", "确认加入购物车", "确认加购", "立即加购", "选好了",
+}
+
+// isSkuConfirmLabel 判断按钮文本是否属于 SKU 规格弹窗的确认提交按钮。
+func isSkuConfirmLabel(raw string) bool {
+	t := stripButtonRoleSuffix(raw)
+	for _, l := range skuConfirmLabels {
+		if t == l {
+			return true
+		}
+	}
+	return false
+}
+
+// hasSkuContext 判断屏幕文本是否包含商品规格选择语境关键词。
+func hasSkuContext(tree string) bool {
+	for _, kw := range skuContextKeywords {
+		if strings.Contains(tree, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSkuPickerScreen 判断当前屏幕是否正打开着 SKU 规格选择弹窗。
+func isSkuPickerScreen(tree string) bool {
+	if strings.TrimSpace(tree) == "" || !hasSkuContext(tree) {
+		return false
+	}
+	for _, n := range parseTreeNodes(tree) {
+		if !n.Clickable {
+			continue
+		}
+		if isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc)) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAddToCartSuccessSignal 检测界面是否出现明确的加购成功提示文案。
+func hasAddToCartSuccessSignal(tree string) bool {
+	for _, kw := range []string{"已加入购物车", "加入购物车成功", "已添加至购物车", "添加成功", "已加购", "成功加入"} {
+		if strings.Contains(tree, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCartNavButton 判断节点是否为进入「购物车」页面的导航按钮（排除「加入购物车」）。
+func isCartNavButton(n treeNode) bool {
+	if !n.Clickable {
+		return false
+	}
+	for _, raw := range []string{n.Text, n.Desc} {
+		t := stripButtonRoleSuffix(raw)
+		if t == "购物车" || t == "去购物车" || t == "查看购物车" || t == "cart" {
+			return true
+		}
+	}
+	return false
+}
+
 // isDetailAddOrSkuConfirmButton 判断按钮是否为商品详情页加购按钮或 SKU 弹窗内的确认加购按钮。
 func isDetailAddOrSkuConfirmButton(n treeNode, fullTree string) bool {
 	if isAddToCartButton(n) {
@@ -604,17 +673,11 @@ func isDetailAddOrSkuConfirmButton(n treeNode, fullTree string) bool {
 	if !n.Clickable || (n.width() > 900 && n.height() > 260) {
 		return false
 	}
-	t := stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc))
-	if t != "确定" && t != "确认" && t != "确认加入购物车" && t != "确定加入购物车" {
+	if !isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc)) {
 		return false
 	}
 	// 仅当屏幕处于商品规格/SKU 选择语境时，把「确定/确认」识别为最终加购提交
-	for _, kw := range []string{"款式", "颜色分类", "规格", "尺码", "套餐", "已选", "加入购物车"} {
-		if strings.Contains(fullTree, kw) {
-			return true
-		}
-	}
-	return false
+	return hasSkuContext(fullTree) || strings.Contains(fullTree, "加入购物车")
 }
 
 // isSkuPickerOpened 判断点击「加入购物车」后是否刚展开 SKU 规格选择弹窗（此时尚未真正入车，不应提前锁死幂等账本）。
@@ -622,27 +685,7 @@ func isSkuPickerOpened(beforeTree, afterTree string) bool {
 	if beforeTree == afterTree || strings.TrimSpace(afterTree) == "" {
 		return false
 	}
-	hasConfirm := func(tree string) bool {
-		for _, n := range parseTreeNodes(tree) {
-			if !n.Clickable {
-				continue
-			}
-			lbl := stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc))
-			if lbl == "确定" || lbl == "确认" || lbl == "确认加入购物车" {
-				return true
-			}
-		}
-		return false
-	}
-	if hasConfirm(beforeTree) || !hasConfirm(afterTree) {
-		return false
-	}
-	for _, kw := range []string{"款式", "颜色分类", "规格", "尺码", "套餐", "已选", "请选择"} {
-		if strings.Contains(afterTree, kw) {
-			return true
-		}
-	}
-	return false
+	return !isSkuPickerScreen(beforeTree) && isSkuPickerScreen(afterTree)
 }
 
 // matchSingleDetailPageTask 在商品详情页/SKU 弹窗中将底栏加购按钮绑定到唯一对应的未完成任务。
@@ -1347,6 +1390,8 @@ type agentSession struct {
 	LastScreenFP        string
 	SawUnreadableDetail string
 	OnMainScreen        bool
+	SkuPickerPending    bool
+	AddSubmitted        bool
 	StalledCount        int
 }
 
