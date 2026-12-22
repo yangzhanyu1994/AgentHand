@@ -1346,6 +1346,7 @@ type agentSession struct {
 	LastBlockReason     string
 	LastScreenFP        string
 	SawUnreadableDetail string
+	OnMainScreen        bool
 	StalledCount        int
 }
 

@@ -563,6 +563,10 @@
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
               "type": "boolean"
             },
+            "on_main_screen": {
+              "description": "Default false. When true, launch directly on the phone's main screen foreground for this call only (ideal for navigation/music/displaying to the user) without changing global virtual display mode.",
+              "type": "boolean"
+            },
             "priority": {
               "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
               "enum": [
@@ -636,6 +640,10 @@
             },
             "full": {
               "description": "Default false. true forces the full tree instead of an incremental screen_diff.",
+              "type": "boolean"
+            },
+            "on_main_screen": {
+              "description": "Default false. When true, open directly on the phone's main screen foreground for this call only (e.g. amap navigation deep links) without changing global virtual display mode.",
               "type": "boolean"
             },
             "priority": {
@@ -1063,6 +1071,10 @@
               "maximum": 40,
               "minimum": 1,
               "type": "integer"
+            },
+            "on_main_screen": {
+              "description": "Default false. When true, run this task directly on the phone's main screen foreground (e.g. starting Amap navigation or playing music for the user) without changing the global background virtual display mode; leave close_app=false so the app stays visible in foreground.",
+              "type": "boolean"
             },
             "priority": {
               "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",

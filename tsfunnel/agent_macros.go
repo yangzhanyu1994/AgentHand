@@ -18,6 +18,7 @@ type agentRunState struct {
 	collectedJSON  string
 	tasks          []*agentTaskItem
 	ledger         map[string]*ledgerEntry
+	onMainScreen   bool
 	anySent        bool
 	anyUnknown     bool
 	refetchFn      func(map[string]any) map[string]any
@@ -25,7 +26,15 @@ type agentRunState struct {
 }
 
 func (st *agentRunState) rpcCall(action string, params map[string]any) (map[string]any, error) {
-	raw, err := st.app.callPhoneRPCBudget(st.ctx, action, params, st.caller, st.ttl, phoneBudgetFor(action))
+	callParams := params
+	if st.onMainScreen {
+		callParams = make(map[string]any, len(params)+1)
+		for k, v := range params {
+			callParams[k] = v
+		}
+		callParams["on_main_screen"] = true
+	}
+	raw, err := st.app.callPhoneRPCBudget(st.ctx, action, callParams, st.caller, st.ttl, phoneBudgetFor(action))
 	if err != nil {
 		return nil, err
 	}

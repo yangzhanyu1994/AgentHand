@@ -978,7 +978,8 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 4. 查物流或预计送达时间（ETA）时，必须点进「查看物流」或物流轨迹行进入物流详情页，读取顶部预计送达时间。
 5. 多目标任务用 checklist 追踪进度、离开详情页前用 note 落盘事实，严禁重复点击「已查看条目」。
 6. 页面提示 reached_end 时禁止再向该方向滚动；遇登录、验证码、人脸、付款、提交订单、清空购物车、注销账号、发送消息时，必须返回 need_user，严禁自行点击。
-7. 一旦 verify_items 返回全部任务核验通过，下一步必须立刻返回 done（并将 checklist 已完成项标为 [已查]），严禁重复调用 verify_items。`
+7. 一旦 verify_items 返回全部任务核验通过，下一步必须立刻返回 done（并将 checklist 已完成项标为 [已查]），严禁重复调用 verify_items。
+8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1190,6 +1191,16 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		closeOnDone = b
 	}
+	onMainScreen := false
+	if v, has := args["on_main_screen"]; has {
+		b, ok := v.(bool)
+		if !ok {
+			return agentToolError(id, outcomeNotSent, "invalid_args", "on_main_screen must be a boolean")
+		}
+		onMainScreen = b
+	} else if resumedSession != nil && resumedSession.OnMainScreen {
+		onMainScreen = true
+	}
 
 	cfg := a.localAgent.config()
 	if !cfg.Enabled || !a.localAgent.isComplete(cfg) {
@@ -1333,6 +1344,19 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		return out
 	}
 
+	// callScreenRPC 统一透传单次主屏前台参数（on_main_screen=true），保证整轮任务都在手机主屏前台执行且不改全局模式
+	callScreenRPC := func(c context.Context, action string, params map[string]any, budgetMs int64) (json.RawMessage, error) {
+		if onMainScreen {
+			cloned := make(map[string]any, len(params)+1)
+			for k, v := range params {
+				cloned[k] = v
+			}
+			cloned["on_main_screen"] = true
+			params = cloned
+		}
+		return a.callPhoneRPCBudget(c, action, params, caller, ttl, budgetMs)
+	}
+
 	// 当 click/open_app 返回被截断（truncated=true）或极稀疏（WebView 仍在渲染）时，自动补抓全量树保留不可点纯文本。
 	refetchFullTreeIfNeeded := func(sc map[string]any) map[string]any {
 		truncated, sparse := screenNeedsFullRefetch(sc)
@@ -1344,10 +1368,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				return sc
 			}
 		}
-		traw, terr := a.callPhoneRPCBudget(runCtx, "get_tree", map[string]any{
+		traw, terr := callScreenRPC(runCtx, "get_tree", map[string]any{
 			"only_interactive": false,
 			"max_nodes":        agentFullTreeMaxNodes,
-		}, caller, ttl, phoneBudgetFor("get_tree"))
+		}, phoneBudgetFor("get_tree"))
 		if terr != nil {
 			return sc
 		}
@@ -1420,6 +1444,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if openedPkg != "" {
 			res["opened_app"] = openedPkg
 		}
+		if onMainScreen {
+			res["on_main_screen"] = true
+		}
 		if pkg := screenPackage(lastScreen); pkg != "" {
 			res["package"] = pkg
 		} else if openedPkg != "" {
@@ -1482,6 +1509,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					LastBlockReason:     lastBlockReason,
 					LastScreenFP:        screenFingerprint(lastScreen),
 					SawUnreadableDetail: sawUnreadableDetail,
+					OnMainScreen:        onMainScreen,
 					StalledCount:        nextStalledCount,
 				})
 				res["resume_id"] = savedID
@@ -1532,7 +1560,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		needAttachShot := !shouldClose && errCode == "" && (status == "need_user" || (effectiveUnreadable != "" && status != "done"))
 		if needAttachShot && !a.isPaused() && !a.callerRevoked(caller) {
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
-			sraw, serr := a.callPhoneRPCBudget(sctx, "screenshot", nil, caller, ttl, 5000)
+			sraw, serr := callScreenRPC(sctx, "screenshot", nil, 5000)
 			scancel()
 			if serr == nil {
 				if img, meta := screenshotContent(sraw); img != nil {
@@ -1546,12 +1574,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 	// 初始化屏幕：断点续跑时跳过重新打开应用直接读屏；首次运行且指定了 app 则先打开目标应用。
 	if targetApp != "" && resumedSession == nil {
-		raw, err := a.callPhoneRPCBudget(runCtx, "open_app", map[string]any{
+		raw, err := callScreenRPC(runCtx, "open_app", map[string]any{
 			"app":         targetApp,
 			"return_tree": true,
 			"max_nodes":   agentActionMaxNodes,
 			"_agent_step": fmt.Sprintf("1/%d 打开 %s", maxSteps, clipText(targetApp, 10)),
-		}, caller, ttl, phoneBudgetFor("open_app"))
+		}, phoneBudgetFor("open_app"))
 		if err != nil {
 			return errorResult(id, true, err)
 		}
@@ -1574,10 +1602,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		appendHistory("已打开应用 " + openedPkg)
 	} else {
-		raw, err := a.callPhoneRPCBudget(runCtx, "get_tree", map[string]any{
+		raw, err := callScreenRPC(runCtx, "get_tree", map[string]any{
 			"only_interactive": false,
 			"max_nodes":        agentFullTreeMaxNodes,
-		}, caller, ttl, phoneBudgetFor("get_tree"))
+		}, phoneBudgetFor("get_tree"))
 		if err != nil {
 			return errorResult(id, false, err)
 		}
@@ -1595,12 +1623,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				visitedSet = map[string]bool{}
 				guardFeedback = "已从断点续跑，且当前页面已发生变化；请直接基于当前最新屏幕树重新规划下一步，不要照搬旧页面步骤。"
 			} else if unreadableNow || (resumedStalled && priorStalledCount >= 2) {
-				braw, berr := a.callPhoneRPCBudget(runCtx, "global_action", map[string]any{
+				braw, berr := callScreenRPC(runCtx, "global_action", map[string]any{
 					"action":      "back",
 					"return_tree": true,
 					"max_nodes":   agentActionMaxNodes,
 					"_agent_step": fmt.Sprintf("1/%d 脱离受阻页", maxSteps),
-				}, caller, ttl, phoneBudgetFor("global_action"))
+				}, phoneBudgetFor("global_action"))
 				if berr == nil {
 					var bm map[string]any
 					if json.Unmarshal(braw, &bm) == nil && bm != nil {
@@ -1647,8 +1675,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		ttl:           ttl,
 		tasks:         tasks,
 		ledger:        ledger,
+		onMainScreen:  onMainScreen,
 		refetchFn:     refetchFullTreeIfNeeded,
 		recordFinding: recordFinding,
+	}
+	if onMainScreen {
+		appendHistory("本次运行在手机主屏前台（完成后请保留应用在前台）")
 	}
 	lastVerifyFP := ""
 	verifySameFPCount := 0
@@ -2148,7 +2180,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			params = map[string]any{"only_interactive": false, "max_nodes": agentFullTreeMaxNodes}
 		}
 
-		raw, err := a.callPhoneRPCBudget(runCtx, rpcAction, params, caller, ttl, phoneBudgetFor(rpcAction))
+		raw, err := callScreenRPC(runCtx, rpcAction, params, phoneBudgetFor(rpcAction))
 		if err != nil {
 			var pe *phoneError
 			if errors.As(err, &pe) && pe.Outcome == outcomeUnknown {
@@ -2209,10 +2241,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		} else if act.Action == "read_list" {
 			// 若 read_list 未附带 screen，紧跟一次 get_tree 刷新当前视图
-			traw, terr := a.callPhoneRPCBudget(runCtx, "get_tree", map[string]any{
+			traw, terr := callScreenRPC(runCtx, "get_tree", map[string]any{
 				"only_interactive": false,
 				"max_nodes":        agentFullTreeMaxNodes,
-			}, caller, ttl, phoneBudgetFor("get_tree"))
+			}, phoneBudgetFor("get_tree"))
 			if terr == nil {
 				var tm map[string]any
 				if json.Unmarshal(traw, &tm) == nil {
@@ -2266,10 +2298,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if hasActed {
 					// 已完成加购并进入不可读购物车页：短等一次确认不是慢加载，仍不可读则直接原地附截图返回供云端视觉核验
 					if sleepBatchDelay(runCtx, 700) == nil {
-						if traw, terr := a.callPhoneRPCBudget(runCtx, "get_tree", map[string]any{
+						if traw, terr := callScreenRPC(runCtx, "get_tree", map[string]any{
 							"only_interactive": false,
 							"max_nodes":        agentFullTreeMaxNodes,
-						}, caller, ttl, phoneBudgetFor("get_tree")); terr == nil {
+						}, phoneBudgetFor("get_tree")); terr == nil {
 							var tm map[string]any
 							if json.Unmarshal(traw, &tm) == nil {
 								if sc := extractScreenFromRPC(tm); sc != nil {

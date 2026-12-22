@@ -321,7 +321,32 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** 单次显式主屏前台调用（on_main_screen=true）的线程局部深度计数，仅对本次 RPC 生效，不影响平时虚拟屏强隔离。 */
+    private final ThreadLocal<Integer> mainScreenOverrideDepth = new ThreadLocal<>();
+
+    public void beginMainScreenOverride() {
+        Integer cur = mainScreenOverrideDepth.get();
+        mainScreenOverrideDepth.set(cur == null ? 1 : cur + 1);
+    }
+
+    public void endMainScreenOverride() {
+        Integer cur = mainScreenOverrideDepth.get();
+        if (cur == null || cur <= 1) {
+            mainScreenOverrideDepth.remove();
+        } else {
+            mainScreenOverrideDepth.set(cur - 1);
+        }
+    }
+
+    private boolean isMainScreenOverrideActive() {
+        Integer cur = mainScreenOverrideDepth.get();
+        return cur != null && cur > 0;
+    }
+
     private int targetDisplayId() {
+        if (isMainScreenOverrideActive()) {
+            return Display.DEFAULT_DISPLAY;
+        }
         VirtualDisplayController vd = VirtualDisplayController.get();
         return vd.isActive() ? vd.getDisplayId() : Display.DEFAULT_DISPLAY;
     }
@@ -330,8 +355,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return Build.VERSION.SDK_INT >= 30 && targetDisplayId() > Display.DEFAULT_DISPLAY;
     }
 
-    /** 是否已配置后台虚拟屏强隔离模式：启用后所有读写/截图/注入严禁回落到真主屏。 */
+    /** 是否已配置后台虚拟屏强隔离模式：启用后所有读写/截图/注入严禁回落到真主屏（显式 on_main_screen=true 除外）。 */
     private boolean isVirtualDisplayStrictlyEnforced() {
+        if (isMainScreenOverrideActive()) {
+            return false;
+        }
         return Build.VERSION.SDK_INT >= 30
                 && Prefs.virtualDisplayEnabled(this)
                 && ShellManager.get().hasEverBeenConfigured(this);

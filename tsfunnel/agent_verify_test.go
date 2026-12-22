@@ -1482,3 +1482,94 @@ func TestUnreadableDetailPreservedWhenBackOnDetailPage(t *testing.T) {
 		t.Fatalf("expected tight aux_steps <= 4 on repeated zero-hit verify_items, got %v", aux)
 	}
 }
+
+// TestOnMainScreenForwardsFlagToAllAgentRPCsAndTools 验证 on_main_screen=true 透传给 phone_open_app、phone_open_url 及 phone_agent 的全部屏幕 RPC（含续跑），不关前台应用。
+func TestOnMainScreenForwardsFlagToAllAgentRPCsAndTools(t *testing.T) {
+	amapHome := strings.Join([]string{
+		`[1] TextView "去公司" click [40,300,320,400]`,
+		`[2] TextView "开始导航" click [200,2000,880,2140]`,
+	}, "\n")
+	var (
+		mu             sync.Mutex
+		llmStep        int
+		seenScreenRPCs []bridgeRequest
+		closeAppCalled bool
+	)
+	replies := []string{
+		`{"action":"click","node_id":1,"reason":"点击去公司"}`,
+		`{"action":"click","node_id":2,"reason":"点击开始导航"}`,
+		`{"action":"done","summary":"已在手机主屏前台开启高德导航前往单位"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "close_app" {
+			closeAppCalled = true
+		}
+		if req.Action != "agent_progress" {
+			seenScreenRPCs = append(seenScreenRPCs, req)
+		}
+		return map[string]any{
+			"outcome": outcomeSent,
+			"package": "com.autonavi.minimap",
+			"display": "main_screen",
+			"screen":  map[string]any{"package": "com.autonavi.minimap", "node_count": 10, "tree": amapHome},
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+
+	// 1. 直接工具 phone_open_app / phone_open_url 校验参数与透传
+	if textBad, isErrBad := callTool(t, app, ctx, "phone_open_app", map[string]any{"app": "高德地图", "on_main_screen": "yes"}); !isErrBad || !strings.Contains(textBad, "on_main_screen") {
+		t.Fatalf("expected invalid_args for non-bool on_main_screen, got err=%v text=%s", isErrBad, textBad)
+	}
+	if _, isErr := callTool(t, app, ctx, "phone_open_url", map[string]any{
+		"url":             "androidamap://navi?sourceApplication=AgentHand",
+		"allow_deep_link": true,
+		"on_main_screen":  true,
+	}); isErr {
+		t.Fatalf("phone_open_url with on_main_screen=true failed")
+	}
+
+	// 2. phone_agent(on_main_screen=true) 全程在主屏前台执行且结束后保留高德在前台
+	mu.Lock()
+	seenScreenRPCs = nil
+	mu.Unlock()
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"app":            "高德地图",
+		"goal":           "打开高德地图导航到单位并开始导航",
+		"on_main_screen": true,
+	})
+	if isErr {
+		t.Fatalf("phone_agent on_main_screen error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" || out["on_main_screen"] != true {
+		t.Fatalf("expected status=done and on_main_screen=true, got %+v", out)
+	}
+	if closeAppCalled {
+		t.Fatalf("must keep foreground app open when close_app defaults to false")
+	}
+	if len(seenScreenRPCs) < 3 {
+		t.Fatalf("expected open_app + 2 click RPCs, got %d", len(seenScreenRPCs))
+	}
+	for _, r := range seenScreenRPCs {
+		if r.Params["on_main_screen"] != true {
+			t.Fatalf("screen RPC %s missing on_main_screen=true: %+v", r.Action, r.Params)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package me.hyunseob.droidpod;
 
 import android.Manifest;
+import android.app.ActivityOptions;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
@@ -11,9 +12,11 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Display;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -132,6 +135,7 @@ final class RpcDispatcher {
         // Capture before checking pause so a quick pause/resume also invalidates this request.
         long ticket = hold == null ? 0 : hold.generation();
         if (!mutating) {
+            boolean mainOverride = isMainScreenOverride(p);
             BridgeException guardErr = ensureVirtualSessionOrReject(action, p, ax, callerName);
             if (guardErr != null) {
                 return guardErr.toJson(false);
@@ -140,6 +144,7 @@ final class RpcDispatcher {
             boolean overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
             VirtualDisplayController vd = VirtualDisplayController.get();
             JSONObject result;
+            if (mainOverride && ax != null) ax.beginMainScreenOverride();
             try {
                 result = executeWithVirtualFreezeRecovery(
                         action, p, deadline, false, usingVirtual, vd, ax, callerName);
@@ -149,6 +154,7 @@ final class RpcDispatcher {
                 Log.e(TAG, "RPC " + action + " failed", t);
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
             } finally {
+                if (mainOverride && ax != null) ax.endMainScreenOverride();
                 if (usingVirtual) vd.endAction();
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
@@ -176,6 +182,7 @@ final class RpcDispatcher {
                 PhoneAccessibilityService service = PhoneAccessibilityService.instance;
                 if (service != null) service.noteInput();
                 VirtualDisplayController vd = VirtualDisplayController.get();
+                boolean mainOverride = isMainScreenOverride(p);
                 BridgeException guardErr = ensureVirtualSessionOrReject(action, p, ax, callerName);
                 if (guardErr != null) {
                     result = guardErr.toJson(true);
@@ -185,6 +192,7 @@ final class RpcDispatcher {
                     overlayStarted = !usingVirtual && startOverlay(ax, callerName, action);
                     if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
                     long beforeFrameTs = usingVirtual ? vd.lastFrameNanos() : 0L;
+                    if (mainOverride && ax != null) ax.beginMainScreenOverride();
                     try {
                         result = executeWithVirtualFreezeRecovery(
                                 action, p, deadline, true, usingVirtual, vd, ax, callerName);
@@ -194,6 +202,8 @@ final class RpcDispatcher {
                         // An unexpected failure mid-action says nothing about delivery.
                         Log.e(TAG, "RPC " + action + " failed", t);
                         result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
+                    } finally {
+                        if (mainOverride && ax != null) ax.endMainScreenOverride();
                     }
                     boolean allowFinish = !"open_app".equals(action) && !"open_url".equals(action);
                     if (usingVirtual && allowFinish && p.optBoolean("finish", false)
@@ -266,6 +276,7 @@ final class RpcDispatcher {
 
     private boolean prepareVirtualForAction(String action, boolean mutating, PhoneAccessibilityService ax,
                                             String callerName, JSONObject p) {
+        if (isMainScreenOverride(p)) return false;
         if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return false;
         if (!Prefs.virtualDisplayEnabled(ctx)) return false;
         if (!ShellManager.get().ensureReady(ctx, 2000L)) return false;
@@ -536,6 +547,35 @@ final class RpcDispatcher {
                         + (p.has("operation_id") ? " op=" + shorten(p.optString("operation_id")) : "");
             default:
                 return action;
+        }
+    }
+
+    /** 单次显式主屏前台覆盖：允许在全局启用后台虚拟屏时，将本次调用（如上车打开导航）直接运行在手机主屏前台。 */
+    private static boolean isMainScreenOverride(JSONObject p) {
+        return p != null && p.optBoolean("on_main_screen", false);
+    }
+
+    private void startActivityOnMainDisplay(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                Bundle opts = ActivityOptions.makeBasic()
+                        .setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+                        .toBundle();
+                ctx.startActivity(intent, opts);
+                return;
+            } catch (Throwable ignored) {
+                // 部分旧版/定制 ROM 若拒绝 launchDisplayId，回退普通主屏启动
+            }
+        }
+        ctx.startActivity(intent);
+    }
+
+    private void releaseVirtualIfConflictingWithMain(VirtualDisplayController vd, String targetPkg) {
+        if (vd == null || !vd.isActive()) return;
+        String activePkg = vd.getActivePackage();
+        // 目标应用（如 singleTask 的高德地图）正挂在虚拟屏里时，先释放虚拟屏防止 Android 把新 Intent 复用回后台虚拟屏
+        if (targetPkg == null || targetPkg.isEmpty() || targetPkg.equals(activePkg)) {
+            vd.finishAndRelease();
         }
     }
 
@@ -853,16 +893,25 @@ final class RpcDispatcher {
 
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         VirtualDisplayController vd = VirtualDisplayController.get();
-        if (vd.isActive()) {
+        boolean mainOverride = isMainScreenOverride(p);
+        if (!mainOverride && vd.isActive()) {
             return openAppOnVirtualDisplay(p, targetPkg, ax, vd);
         }
 
-        requireMainScreenFallbackAllowed();
+        if (mainOverride) {
+            releaseVirtualIfConflictingWithMain(vd, targetPkg);
+        } else {
+            requireMainScreenFallbackAllowed();
+        }
         requireUsableScreen();
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
-            ctx.startActivity(launch);
+            if (mainOverride) {
+                startActivityOnMainDisplay(launch);
+            } else {
+                ctx.startActivity(launch);
+            }
         } catch (RuntimeException e) {
             throw BridgeException.notSent("launch_failed", String.valueOf(e.getMessage()));
         }
@@ -870,6 +919,9 @@ final class RpcDispatcher {
         JSONObject out = new JSONObject();
         out.put("outcome", BridgeException.SENT);
         out.put("package", targetPkg);
+        if (mainOverride) {
+            out.put("display", "main_screen");
+        }
         if (ax != null) {
             // startActivity only queues the launch; say whether the app really came up.
             out.put("launched", ax.waitForForeground(targetPkg, 4000));
@@ -1004,9 +1056,9 @@ final class RpcDispatcher {
         Intent view = new Intent(Intent.ACTION_VIEW, uri);
         view.addCategory(Intent.CATEGORY_BROWSABLE);
         view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ResolveInfo handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
         if (Prefs.sensitiveGuardEnabled(ctx)) {
             // A link can be a side door into a protected app.
-            ResolveInfo handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
             if (handler != null && handler.activityInfo != null
                     && SensitiveApps.isSensitive(handler.activityInfo.packageName)) {
                 throw BridgeException.blockedApp(handler.activityInfo.packageName);
@@ -1014,7 +1066,8 @@ final class RpcDispatcher {
         }
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         VirtualDisplayController vd = VirtualDisplayController.get();
-        if (vd.isActive()) {
+        boolean mainOverride = isMainScreenOverride(p);
+        if (!mainOverride && vd.isActive()) {
             if (ShellManager.get().bridge() == null || vd.getDisplayId() <= 0) {
                 throw BridgeException.notSent("launch_failed", "Virtual display shell helper is unavailable.");
             }
@@ -1052,12 +1105,21 @@ final class RpcDispatcher {
             return out;
         }
 
-        requireMainScreenFallbackAllowed();
+        if (mainOverride) {
+            String handlerPkg = (handler != null && handler.activityInfo != null) ? handler.activityInfo.packageName : "";
+            releaseVirtualIfConflictingWithMain(vd, handlerPkg);
+        } else {
+            requireMainScreenFallbackAllowed();
+        }
         requireUsableScreen();
 
         PhoneAccessibilityService.Snapshot before = ax != null ? ax.snapshot() : null;
         try {
-            ctx.startActivity(view);
+            if (mainOverride) {
+                startActivityOnMainDisplay(view);
+            } else {
+                ctx.startActivity(view);
+            }
         } catch (ActivityNotFoundException e) {
             throw BridgeException.notSent("no_handler", "No app on the phone opens " + scheme + ": links.");
         } catch (RuntimeException e) {
@@ -1066,6 +1128,9 @@ final class RpcDispatcher {
 
         JSONObject out = new JSONObject();
         out.put("outcome", BridgeException.SENT);
+        if (mainOverride) {
+            out.put("display", "main_screen");
+        }
         if (ax != null) {
             ax.waitForChange(before, 2500);
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
@@ -1397,6 +1462,7 @@ final class RpcDispatcher {
      */
     private BridgeException ensureVirtualSessionOrReject(
             String action, JSONObject p, PhoneAccessibilityService ax, String callerName) {
+        if (isMainScreenOverride(p)) return null;
         if (Build.VERSION.SDK_INT < 30 || !OVERLAY_ACTIONS.contains(action)) return null;
         if ("open_app".equals(action) || "open_url".equals(action)) return null;
         if ("global_action".equals(action)) {

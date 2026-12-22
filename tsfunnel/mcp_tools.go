@@ -253,9 +253,10 @@ var mcpTools = []map[string]any{
 		"name":        "phone_open_app",
 		"description": "Launch an app by package or display name (e.g. \"com.android.chrome\" or \"Chrome\") and wait for it: launched tells whether it reached the foreground. Wakes the screen first; a locked phone gives not_sent / device_locked, several matching apps give ambiguous_app with candidates, and an app covered by Sensitive App Guard gives blocked_app.",
 		"inputSchema": schema([]string{"app"}, map[string]any{
-			"app":         prop("string", ""),
-			"return_tree": returnTreeProp,
-			"full":        fullTreeProp,
+			"app":            prop("string", ""),
+			"on_main_screen": prop("boolean", "Default false. When true, launch directly on the phone's main screen foreground for this call only (ideal for navigation/music/displaying to the user) without changing global virtual display mode."),
+			"return_tree":    returnTreeProp,
+			"full":           fullTreeProp,
 		}),
 	},
 	{
@@ -279,6 +280,7 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"url"}, map[string]any{
 			"url":             prop("string", ""),
 			"allow_deep_link": prop("boolean", "Allow a non-http(s) app scheme."),
+			"on_main_screen":  prop("boolean", "Default false. When true, open directly on the phone's main screen foreground for this call only (e.g. amap navigation deep links) without changing global virtual display mode."),
 			"return_tree":     returnTreeProp,
 			"full":            fullTreeProp,
 		}),
@@ -407,9 +409,10 @@ var mcpTools = []map[string]any{
 				},
 			},
 			"verify_write": prop("boolean", "Default true: enforce post-write verification (e.g. cart details) before allowing status=done."),
-			"max_steps":    map[string]any{"type": "integer", "minimum": 1, "maximum": 40, "description": "Max local decision steps (default 15, range 1-40)."},
-			"timeout_ms":   map[string]any{"type": "integer", "minimum": 10000, "maximum": 240000, "description": "Overall local loop timeout in ms (default 48000 to stay safely under 60s MCP client read timeouts, range 10000-240000)."},
-			"close_app":    prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user, blocked_high_risk, or resumable exits)."),
+			"max_steps":      map[string]any{"type": "integer", "minimum": 1, "maximum": 40, "description": "Max local decision steps (default 15, range 1-40)."},
+			"timeout_ms":     map[string]any{"type": "integer", "minimum": 10000, "maximum": 240000, "description": "Overall local loop timeout in ms (default 48000 to stay safely under 60s MCP client read timeouts, range 10000-240000)."},
+			"on_main_screen": prop("boolean", "Default false. When true, run this task directly on the phone's main screen foreground (e.g. starting Amap navigation or playing music for the user) without changing the global background virtual display mode; leave close_app=false so the app stays visible in foreground."),
+			"close_app":      prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user, blocked_high_risk, or resumable exits)."),
 		}),
 	},
 	{

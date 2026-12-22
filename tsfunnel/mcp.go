@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "1.7.5"
+const serverVersion = "1.7.6"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -250,6 +250,11 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		if name == "phone_click" && args["return_screenshot"] != nil {
 			if _, ok := args["return_screenshot"].(bool); !ok {
 				return errorResult(id, true, &phoneError{outcomeNotSent, "invalid_args", "return_screenshot must be a boolean."})
+			}
+		}
+		if args["on_main_screen"] != nil {
+			if _, ok := args["on_main_screen"].(bool); !ok {
+				return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", "on_main_screen must be a boolean."})
 			}
 		}
 		res, err := a.callPhoneRPCWithMeta(ctx, spec.action, args, caller, leaseTTLMs)
