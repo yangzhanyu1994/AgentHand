@@ -23,13 +23,14 @@ import (
 )
 
 const (
-	defaultAgentMaxSteps  = 15
-	maxAgentSteps         = 40
-	defaultAgentTimeoutMs = 90000
-	minAgentTimeoutMs     = 10000
-	maxAgentTimeoutMs     = 240000
-	maxAgentGoalRunes     = 2000
-	agentStepLLMTimeout   = 20 * time.Second
+	defaultAgentMaxSteps     = 15
+	maxAgentSteps            = 40
+	defaultAgentTimeoutMs    = 48000
+	minAgentTimeoutMs        = 10000
+	maxAgentTimeoutMs        = 240000
+	maxAgentGoalRunes        = 2000
+	agentStepLLMTimeout      = 18 * time.Second
+	agentMinRemainingForStep = 6 * time.Second
 	agentTestTimeout      = 15 * time.Second
 	agentMaxTreeChars     = 16000
 	agentMaxItemsChars    = 4000
@@ -1227,7 +1228,20 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		reachedEndDirs     = map[string]map[string]bool{}
 		screenActionCounts = map[string]int{}
 		trace              []map[string]any
+		blockedEvents      []map[string]any
+		lastBlockReason    string
 	)
+
+	recordBlock := func(actionName, reason string) {
+		lastBlockReason = reason
+		blockedEvents = append(blockedEvents, map[string]any{
+			"action": actionName,
+			"reason": clipRunes(reason, 160),
+		})
+		if len(blockedEvents) > 10 {
+			blockedEvents = blockedEvents[len(blockedEvents)-10:]
+		}
+	}
 
 	// 断点续跑：从已保存会话恢复任务清单、幂等账本、工作记忆与已访问指纹，不重做已完成项
 	if resumedSession != nil {
@@ -1415,6 +1429,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if len(visitedTargets) > 0 {
 			res["visited"] = visitedTargets
 		}
+		if len(blockedEvents) > 0 {
+			res["blocked_events"] = blockedEvents
+		}
 		if resumable || status == "need_user" || status == "blocked_high_risk" {
 			if a.localAgent.sessions != nil {
 				sid := resumeID
@@ -1538,6 +1555,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 			return finish("timeout", buildPartialSummary(fmt.Sprintf("执行超时（已完成 %d 步）", stepsTaken)), "", "", nil, nil)
 		}
+		// 剩余时间不足以完成新一轮 LLM + RPC 时提前优雅收尾返回 resume_id，避免超过云端 60s 读超时导致结果丢失
+		if dl, hasDL := runCtx.Deadline(); hasDL && time.Until(dl) < agentMinRemainingForStep {
+			return finish("timeout", buildPartialSummary(fmt.Sprintf("剩余时间不足，已提前保存断点（已完成 %d 步）", stepsTaken)), "", "", nil, nil)
+		}
 
 		displayStep := stepsTaken + 1
 		if displayStep > maxSteps {
@@ -1575,7 +1596,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			{Role: "user", Content: userPrompt},
 		}
 		for attempt := 0; attempt < 2; attempt++ {
-			llmCtx, llmCancel := context.WithTimeout(runCtx, agentStepLLMTimeout)
+			stepTO := agentStepLLMTimeout
+			if dl, hasDL := runCtx.Deadline(); hasDL {
+				if rem := time.Until(dl) - 2*time.Second; rem > 2*time.Second && rem < stepTO {
+					stepTO = rem
+				}
+			}
+			llmCtx, llmCancel := context.WithTimeout(runCtx, stepTO)
 			reply, _, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, 512)
 			llmCancel()
 			if err != nil {
@@ -1714,9 +1741,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				auxUsed++
 				consecutiveBlocked++
 				guardFeedback = mo.blockReason
+				recordBlock(act.Action, mo.blockReason)
 				appendHistory("宏校验拦截: " + clipRunes(mo.blockReason, 70))
 				if consecutiveBlocked >= 3 {
-					return finish("stalled", buildPartialSummary(fmt.Sprintf("连续校验受阻提前结束（已执行 %d 步）", stepsTaken)), "", "", nil, nil)
+					return finish("stalled", buildPartialSummary(fmt.Sprintf("连续校验受阻提前结束（原因：%s）", clipRunes(lastBlockReason, 80))), "", "", nil, nil)
 				}
 				continue
 			}
@@ -1737,19 +1765,51 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			continue
 		}
 
-		// 本地硬循环守卫 + 普通 click 目标绑定检查
+		// 本地硬循环守卫 + 普通 click 目标绑定与加购幂等账本强制拦截（防止普通 click 绕过 add_to_cart 重复加购）
 		blockReason := ""
 		var beforeClickNode treeNode
 		var hasBeforeClickNode bool
+		var plainClickMatchedTask *agentTaskItem
+		var plainClickCardText string
 		if act.Action == "click" && act.HasNodeID {
 			curNodes := parseTreeNodes(curTree)
 			if bn, ok := findTreeNodeByID(curNodes, act.NodeID); ok {
 				beforeClickNode = bn
 				hasBeforeClickNode = true
+				cardText := collectCardText(curNodes, findCardRegionForNode(curNodes, bn))
+				plainClickCardText = cardText
 				if !act.Expect.empty() {
-					cardText := collectCardText(curNodes, findCardRegionForNode(curNodes, bn))
 					if okBind, reason := checkTargetBinding(cardText, act.Expect); !okBind {
 						blockReason = fmt.Sprintf("目标绑定失败（已阻止误点）：node %d 所在卡片校验未通过 — %s", act.NodeID, reason)
+					}
+				}
+				if blockReason == "" && len(tasks) > 0 && isAddToCartButton(bn) && cardText != "" {
+					normCard := normalizeMatchText(cardText)
+					for _, t := range tasks {
+						if t.Constraint.Name == "" || !nameMatchesText(normCard, t.Constraint.Name) {
+							continue
+						}
+						if okBind, reason := checkTargetBinding(cardText, t.Constraint); !okBind {
+							blockReason = fmt.Sprintf("目标绑定失败（已阻止普通 click 误加）：node %d 所在卡片与任务不符 — %s", act.NodeID, reason)
+							break
+						}
+						key := t.Constraint.key()
+						wantQty := t.Constraint.Quantity
+						if wantQty <= 0 {
+							wantQty = 1
+						}
+						if le := ledger[key]; le != nil {
+							if le.Status == "uncertain" {
+								blockReason = fmt.Sprintf("「%s」上次加购结果不确定，禁止普通 click 重试；请先到购物车 verify_items", t.Constraint.display())
+								break
+							}
+							if (le.Status == "acted" || le.Status == "verified") && le.ExecutedCount >= wantQty {
+								blockReason = fmt.Sprintf("幂等拦截：「%s」已加购 %d 次（已达目标 %d 份），禁止普通 click 重复加购", t.Constraint.display(), le.ExecutedCount, wantQty)
+								break
+							}
+						}
+						plainClickMatchedTask = t
+						break
 					}
 				}
 			}
@@ -1779,9 +1839,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			auxUsed++
 			consecutiveBlocked++
 			guardFeedback = blockReason
+			recordBlock(act.Action, blockReason)
 			appendHistory("守卫拦截: " + clipRunes(blockReason, 70))
 			if consecutiveBlocked >= 3 {
-				return finish("stalled", buildPartialSummary(fmt.Sprintf("连续重复受阻提前结束（已执行 %d 步）", stepsTaken)), "", "", nil, nil)
+				return finish("stalled", buildPartialSummary(fmt.Sprintf("连续重复受阻提前结束（原因：%s）", clipRunes(lastBlockReason, 80))), "", "", nil, nil)
 			}
 			continue
 		}
@@ -1918,6 +1979,31 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		if act.Action == "click" && errCode == "" && winChanged && clickedNodeFP != "" {
 			recordVisited(clickedNodeFP)
+		}
+		// 普通 click 点击了任务对应的加购按钮时，自动同步写入幂等账本，防止后续再次加购变成 2 份
+		if act.Action == "click" && errCode == "" && plainClickMatchedTask != nil {
+			key := plainClickMatchedTask.Constraint.key()
+			wantQty := plainClickMatchedTask.Constraint.Quantity
+			if wantQty <= 0 {
+				wantQty = 1
+			}
+			prev := 0
+			if le := ledger[key]; le != nil && (le.Status == "acted" || le.Status == "verified") {
+				prev = le.ExecutedCount
+			}
+			plainClickMatchedTask.Status = "acted"
+			ev := fmt.Sprintf("普通点击加购 %d 次（待核验）；卡片：%s", prev+1, clipRunes(plainClickCardText, 60))
+			plainClickMatchedTask.Evidence = ev
+			ledger[key] = &ledgerEntry{
+				Key:           key,
+				Target:        plainClickMatchedTask.Constraint.display(),
+				Action:        "click_add",
+				TargetQty:     wantQty,
+				ExecutedCount: prev + 1,
+				Status:        "acted",
+				LastCardText:  clipRunes(plainClickCardText, 80),
+				LastEvidence:  ev,
+			}
 		}
 
 		if sc := extractScreenFromRPC(m); sc != nil {

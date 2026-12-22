@@ -502,3 +502,217 @@ func TestSearchMacroAndResumeContinuation(t *testing.T) {
 		t.Fatalf("expected close_app once on final done, got %d", closeAppCnt)
 	}
 }
+
+// TestCartSubtotalPriceAndMergedQuantityVerification 复现盒马 3 款水饺购物车（插字标题 + 小计 ¥39.8 + 合并行 "- | 2 | +"），核验检出 2!=1 后自动 set_quantity 减回 1。
+func TestCartSubtotalPriceAndMergedQuantityVerification(t *testing.T) {
+	cart2 := strings.Join([]string{
+		`[10] LinearLayout "盒马工坊 白菜鲜猪肉水饺 1kg | ¥39.8 | - | 2 | +" [0,200,1080,460]`,
+		`[11] TextView "-" click [800,360,860,420]`,
+		`[12] TextView "+" click [930,360,990,420]`,
+		`[20] LinearLayout "盒马 荠菜鲜肉水饺 1kg | ¥39.8 | - | 2 | +" [0,500,1080,760]`,
+		`[21] TextView "-" click [800,660,860,720]`,
+		`[22] TextView "+" click [930,660,990,720]`,
+	}, "\n")
+	cart1AfterFirst := strings.Join([]string{
+		`[10] LinearLayout "盒马工坊 白菜鲜猪肉水饺 1kg | ¥19.9 | - | 1 | +" [0,200,1080,460]`,
+		`[11] TextView "-" click [800,360,860,420]`,
+		`[20] LinearLayout "盒马 荠菜鲜肉水饺 1kg | ¥39.8 | - | 2 | +" [0,500,1080,760]`,
+		`[21] TextView "-" click [800,660,860,720]`,
+	}, "\n")
+	cartAll1 := strings.Join([]string{
+		`[10] LinearLayout "盒马工坊 白菜鲜猪肉水饺 1kg | ¥19.9 | - | 1 | +" [0,200,1080,460]`,
+		`[20] LinearLayout "盒马 荠菜鲜肉水饺 1kg | ¥19.9 | - | 1 | +" [0,500,1080,760]`,
+	}, "\n")
+
+	var (
+		mu      sync.Mutex
+		llmStep int
+		curTree = cart2
+		clicks  []int
+	)
+	replies := []string{
+		`{"action":"verify_items"}`,
+		`{"action":"set_quantity","target":"白菜猪肉水饺","spec":"1kg","price":"19.9","quantity":1}`,
+		`{"action":"set_quantity","target":"荠菜猪肉水饺","spec":"1kg","price":"19.9","quantity":1}`,
+		`{"action":"verify_items"}`,
+		`{"action":"done","summary":"两款水饺均已调整为1袋并核验"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.wudaokou.hippo", "node_count": 10, "tree": curTree}}
+		case "click":
+			nid, _ := req.Params["node_id"].(float64)
+			clicks = append(clicks, int(nid))
+			if int(nid) == 11 {
+				curTree = cart1AfterFirst
+			} else if int(nid) == 21 {
+				curTree = cartAll1
+			}
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.wudaokou.hippo", "node_count": 10, "tree": curTree}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "核对购物车并将两款水饺调整为各1袋",
+		"tasks": []any{
+			map[string]any{"name": "白菜猪肉水饺", "spec": "1kg", "price": "19.9", "quantity": 1},
+			map[string]any{"name": "荠菜猪肉水饺", "spec": "1kg", "price": "19.9", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" {
+		t.Fatalf("expected status=done, got %+v", out)
+	}
+	if len(clicks) != 2 || clicks[0] != 11 || clicks[1] != 21 {
+		t.Fatalf("expected minus clicks [11, 21], got %v", clicks)
+	}
+	if nameMatchesText(normalizeMatchText("盒马工坊 白菜鲜猪肉水饺 1kg ¥39.8"), "荠菜猪肉水饺") {
+		t.Fatalf("荠菜猪肉水饺 must not match 白菜鲜猪肉水饺")
+	}
+}
+
+// TestPlainClickAddToCartEnforcesIdempotencyLedger 复现模型绕过 add_to_cart 宏直接用普通 click 点加购按钮 2 次 -> 第 2 次必须被幂等账本拦住。
+func TestPlainClickAddToCartEnforcesIdempotencyLedger(t *testing.T) {
+	searchTree := strings.Join([]string{
+		`[10] LinearLayout "水饺卡片" [0,200,1080,480]`,
+		`[11] TextView "白菜猪肉水饺 1kg" [200,230,800,300]`,
+		`[12] TextView "¥19.9" [200,360,360,420]`,
+		`[13] ImageView "+" click [940,360,1020,440]`,
+		`[19] TextView "购物车" click [900,2100,1060,2240]`,
+	}, "\n")
+	cartTree := strings.Join([]string{
+		`[30] LinearLayout "购物车水饺" [0,200,1080,460]`,
+		`[31] TextView "白菜猪肉水饺 1kg" [200,230,800,300]`,
+		`[32] TextView "¥19.9" [200,360,360,420]`,
+		`[33] TextView "1" [880,360,940,420]`,
+	}, "\n")
+
+	var (
+		mu            sync.Mutex
+		llmStep       int
+		addClickCount int
+		inCart        bool
+	)
+	replies := []string{
+		`{"action":"click","node_id":13,"reason":"加购水饺"}`,
+		// 仍在搜索页，试图用普通 click 再次点加购 -> 必须被幂等账本硬拦截！
+		`{"action":"click","node_id":13,"reason":"再点一次加购"}`,
+		`{"action":"click","node_id":19,"reason":"去购物车核对"}`,
+		`{"action":"verify_items"}`,
+		`{"action":"done","summary":"白菜猪肉水饺1袋已核验"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		cur := searchTree
+		if inCart {
+			cur = cartTree
+		}
+		switch req.Action {
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.wudaokou.hippo", "node_count": 10, "tree": cur}}
+		case "click":
+			nid, _ := req.Params["node_id"].(float64)
+			if int(nid) == 13 {
+				addClickCount++
+			} else if int(nid) == 19 {
+				inCart = true
+				cur = cartTree
+			}
+			return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.wudaokou.hippo", "node_count": 10, "tree": cur}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "加购白菜猪肉水饺1袋",
+		"tasks": []any{
+			map[string]any{"name": "白菜猪肉水饺", "spec": "1kg", "price": "19.9", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" {
+		t.Fatalf("expected status=done, got %+v", out)
+	}
+	if addClickCount != 1 {
+		t.Fatalf("plain click add-to-cart must be blocked on 2nd attempt, got %d clicks", addClickCount)
+	}
+}
+
+// TestStalledReportsBlockedEventsReason 验证连续校验受阻时返回 blocked_events 与可读原因（绝不黑盒）。
+func TestStalledReportsBlockedEventsReason(t *testing.T) {
+	emptyTree := `[1] TextView "空白首页" [0,100,1080,300]`
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": `{"action":"set_quantity","target":"不存在的水饺","quantity":1}`}}},
+		})
+	}, func(req bridgeRequest) any {
+		return map[string]any{"screen": map[string]any{"package": "com.shop.app", "node_count": 10, "tree": emptyTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{"goal": "改数量"})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "stalled" {
+		t.Fatalf("expected status=stalled, got %+v", out)
+	}
+	if evs, _ := out["blocked_events"].([]any); len(evs) != 3 {
+		t.Fatalf("expected 3 blocked_events for diagnostics, got %+v", out["blocked_events"])
+	}
+	if sum, _ := out["summary"].(string); !strings.Contains(sum, "不存在的水饺") {
+		t.Fatalf("expected concrete block reason in summary, got %q", sum)
+	}
+	if defaultAgentTimeoutMs >= 60000 {
+		t.Fatalf("defaultAgentTimeoutMs=%d must stay below 60s MCP client timeout", defaultAgentTimeoutMs)
+	}
+}

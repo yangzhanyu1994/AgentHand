@@ -408,7 +408,7 @@ var mcpTools = []map[string]any{
 			},
 			"verify_write": prop("boolean", "Default true: enforce post-write verification (e.g. cart details) before allowing status=done."),
 			"max_steps":    map[string]any{"type": "integer", "minimum": 1, "maximum": 40, "description": "Max local decision steps (default 15, range 1-40)."},
-			"timeout_ms":   map[string]any{"type": "integer", "minimum": 10000, "maximum": 240000, "description": "Overall local loop timeout in ms (default 90000, range 10000-240000)."},
+			"timeout_ms":   map[string]any{"type": "integer", "minimum": 10000, "maximum": 240000, "description": "Overall local loop timeout in ms (default 48000 to stay safely under 60s MCP client read timeouts, range 10000-240000)."},
 			"close_app":    prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user, blocked_high_risk, or resumable exits)."),
 		}),
 	},

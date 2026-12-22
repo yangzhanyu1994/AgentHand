@@ -27,6 +27,7 @@ var (
 	priceNumberRe    = regexp.MustCompile(`(?:¥|￥|\b)(\d+(?:\.\d{1,2})?)(?:\s*元)?`)
 	specUnitRe       = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(kg|g|克|千克|斤|两|ml|l|升|毫升|个|只|份|盒|袋|瓶|罐|条|块|片|支|颗|寸|英寸)`)
 	quantityTokenRe  = regexp.MustCompile(`^(?:x|×)?\s*(\d{1,2})\s*(?:份|件|个|袋|盒|瓶)?$`)
+	quantityInlineRe = regexp.MustCompile(`(?i)(?:[x×]\s*(\d{1,2})|(?:共|数量[:：]?)\s*(\d{1,2})\s*(?:份|件|袋|盒|个|瓶)?|[-－−]\s*\|\s*(\d{1,2})\s*\|\s*[+＋])`)
 )
 
 // treeNode 是对紧凑屏幕树单行文本的结构化解析，用于通用目标绑定与最小面积按钮定位。
@@ -383,8 +384,84 @@ func extractAllPrices(text string) []float64 {
 	return out
 }
 
-// checkTargetBinding 校验卡片文本是否满足目标的名称、规格、价格约束。
+// nameMatchesText 判断卡片文本是否匹配目标名称：支持完整子串、多词分词以及中文插字容错（汉字覆盖率 >= 75%）。
+func nameMatchesText(normCard, name string) bool {
+	normName := normalizeMatchText(name)
+	if normName == "" {
+		return true
+	}
+	if strings.Contains(normCard, normName) {
+		return true
+	}
+	tokens := splitNameTokens(name)
+	if len(tokens) > 1 {
+		hit := 0
+		for _, tok := range tokens {
+			if strings.Contains(normCard, tok) {
+				hit++
+			}
+		}
+		if float64(hit)/float64(len(tokens)) >= 0.75 {
+			return true
+		}
+	}
+	// 中文商品标题常在词间插入「鲜/大/手工/盒马」等修饰字（如「白菜猪肉水饺」vs「白菜鲜猪肉大水饺」），
+	// 但同类商品的口味/品种区分词多位于头部（如「荠菜猪肉水饺」vs「白菜鲜猪肉水饺」），必须锁定前缀核心字防串品。
+	var cjk []rune
+	seen := map[rune]bool{}
+	for _, r := range []rune(normName) {
+		if r >= 0x4e00 && r <= 0x9fff && !seen[r] {
+			seen[r] = true
+			cjk = append(cjk, r)
+		}
+	}
+	if len(cjk) >= 3 {
+		prefixOK := strings.ContainsRune(normCard, cjk[0])
+		if len(cjk) >= 4 {
+			prefixOK = prefixOK && strings.ContainsRune(normCard, cjk[1])
+		}
+		if prefixOK {
+			hit := 0
+			for _, r := range cjk {
+				if strings.ContainsRune(normCard, r) {
+					hit++
+				}
+			}
+			if float64(hit)/float64(len(cjk)) >= 0.75 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isAddToCartButton 判断节点是否属于加购/加号按钮，用于普通 click 路径强制走幂等账本与目标绑定。
+func isAddToCartButton(n treeNode) bool {
+	if !n.Clickable {
+		return false
+	}
+	if n.width() > 420 && n.height() > 140 {
+		return false
+	}
+	for _, s := range []string{n.Text, n.Desc} {
+		t := strings.ToLower(strings.TrimSpace(s))
+		switch t {
+		case "+", "＋", "加入购物车", "加购", "加入", "买", "增加", "加1", "add", "add to cart":
+			return true
+		}
+	}
+	rid := strings.ToLower(n.ResID)
+	return strings.Contains(rid, "add_cart") || strings.Contains(rid, "add_to_cart") ||
+		strings.Contains(rid, "btn_add") || strings.Contains(rid, "cart_plus")
+}
+
+// checkTargetBinding 校验卡片文本是否满足目标的名称、规格、价格约束（严格单价模式，供加购使用）。
 func checkTargetBinding(cardText string, want targetConstraint) (ok bool, reason string) {
+	return checkTargetBindingOpts(cardText, want, false)
+}
+
+// checkTargetBindingOpts 校验卡片文本是否满足目标约束；allowSubtotal=true 时兼容购物车小计价（单价×数量）与满减价。
+func checkTargetBindingOpts(cardText string, want targetConstraint, allowSubtotal bool) (ok bool, reason string) {
 	if want.empty() {
 		return true, ""
 	}
@@ -393,21 +470,10 @@ func checkTargetBinding(cardText string, want targetConstraint) (ok bool, reason
 		return false, "目标按钮附近未读取到商品卡片文案"
 	}
 
-	// 1. 名称匹配：要求完整子串命中，或核心词全部命中（避免“鲜切羊排块”错配“西鲜记羊排”）
+	// 1. 名称匹配：支持完整子串、多词分词与中文插字容错（仍拦住「鲜切羊排块」错配「西鲜记羊排」）
 	if name := strings.TrimSpace(want.Name); name != "" {
-		normName := normalizeMatchText(name)
-		if !strings.Contains(normCard, normName) {
-			tokens := splitNameTokens(name)
-			hit := 0
-			for _, tok := range tokens {
-				if strings.Contains(normCard, tok) {
-					hit++
-				}
-			}
-			// 至少需要全部核心词命中（多词时允许 >=80%，2词须全命中）
-			if len(tokens) == 0 || float64(hit)/float64(len(tokens)) < 0.75 {
-				return false, fmt.Sprintf("名称不匹配（期望「%s」，卡片实际为「%s」）", name, clipRunes(cardText, 60))
-			}
+		if !nameMatchesText(normCard, name) {
+			return false, fmt.Sprintf("名称不匹配（期望「%s」，卡片实际为「%s」）", name, clipRunes(cardText, 60))
 		}
 	}
 
@@ -433,15 +499,16 @@ func checkTargetBinding(cardText string, want targetConstraint) (ok bool, reason
 			if sawSameDim && !matchedSameDim {
 				return false, fmt.Sprintf("规格冲突（期望「%s」，卡片实际为「%s」）", spec, clipRunes(cardText, 60))
 			}
-			if !sawSameDim && !strings.Contains(normCard, normalizeMatchText(spec)) {
+			// 购物车折叠行有时省略规格字样（仅显示标题+价格+数量），allowSubtotal 模式下仅在卡片带冲突规格时拒绝
+			if !sawSameDim && !allowSubtotal && !strings.Contains(normCard, normalizeMatchText(spec)) {
 				return false, fmt.Sprintf("未在卡片中确认规格「%s」（实际为「%s」）", spec, clipRunes(cardText, 60))
 			}
-		} else if !strings.Contains(normCard, normalizeMatchText(spec)) {
+		} else if !allowSubtotal && !strings.Contains(normCard, normalizeMatchText(spec)) {
 			return false, fmt.Sprintf("规格不匹配（期望「%s」，卡片实际为「%s」）", spec, clipRunes(cardText, 60))
 		}
 	}
 
-	// 3. 价格校验：若期望指定了价格（如 39.9），卡片中所有标价均偏差 >20% 且绝对差 >3 元则判冲突
+	// 3. 价格校验：严格模式仅认单价；购物车模式额外兼容单价×数量（1..5）的小计价与满减折后价
 	if wantPrice, hasPrice := parsePriceValue(want.Price); hasPrice {
 		prices := extractAllPrices(cardText)
 		if len(prices) > 0 {
@@ -451,6 +518,19 @@ func checkTargetBinding(cardText string, want targetConstraint) (ok bool, reason
 				if diff <= 3.0 || diff/wantPrice <= 0.20 {
 					matched = true
 					break
+				}
+				if allowSubtotal {
+					for mult := 2; mult <= 5; mult++ {
+						sub := wantPrice * float64(mult)
+						sdiff := math.Abs(p - sub)
+						if sdiff <= 5.0 || sdiff/sub <= 0.25 {
+							matched = true
+							break
+						}
+					}
+					if matched {
+						break
+					}
 				}
 			}
 			if !matched {
@@ -484,8 +564,12 @@ func splitNameTokens(name string) []string {
 	return out
 }
 
-// findMatchingCardRegions 在屏幕树中找到所有满足目标约束的商品卡片区域，按从上到下排序。
+// findMatchingCardRegions 在屏幕树中找到所有满足目标约束的商品卡片区域，按从上到下排序（严格单价）。
 func findMatchingCardRegions(nodes []treeNode, want targetConstraint) [][4]int {
+	return findMatchingCardRegionsOpts(nodes, want, false)
+}
+
+func findMatchingCardRegionsOpts(nodes []treeNode, want targetConstraint, allowSubtotal bool) [][4]int {
 	if want.empty() {
 		return nil
 	}
@@ -502,25 +586,13 @@ func findMatchingCardRegions(nodes []treeNode, want targetConstraint) [][4]int {
 		if lbl == "" {
 			continue
 		}
-		// 优先从包含目标名称的文本节点向外找所属卡片
-		if want.Name != "" {
-			if !strings.Contains(normalizeMatchText(lbl), normalizeMatchText(want.Name)) {
-				tokens := splitNameTokens(want.Name)
-				matchedTok := false
-				for _, tok := range tokens {
-					if strings.Contains(normalizeMatchText(lbl), tok) {
-						matchedTok = true
-						break
-					}
-				}
-				if !matchedTok {
-					continue
-				}
-			}
+		// 优先从包含目标名称的文本节点向外找所属卡片（兼容中文插字）
+		if want.Name != "" && !nameMatchesText(normalizeMatchText(lbl), want.Name) {
+			continue
 		}
 		reg := findCardRegionForNode(nodes, n)
 		cardText := collectCardText(nodes, reg)
-		if ok, _ := checkTargetBinding(cardText, want); !ok {
+		if ok, _ := checkTargetBindingOpts(cardText, want, allowSubtotal); !ok {
 			continue
 		}
 		// 合并纵向高度重叠 >=50% 的同一卡片区域，优先保留更紧凑的真实卡片边界
@@ -630,8 +702,9 @@ func findSmallestExactButton(nodes []treeNode, region [4]int, exactLabels []stri
 	return best, hasBest
 }
 
-// extractCardQuantity 读取卡片区域内的商品数量数字（如 "1" / "2" / "x2"）。
+// extractCardQuantity 读取卡片区域内的商品数量数字（支持独立节点 "2" 及合并行 "- | 2 | +" / "×2" / "共2件"）。
 func extractCardQuantity(nodes []treeNode, region [4]int) (int, bool) {
+	// 第一遍：优先读独立数量节点（最准确）
 	for _, n := range nodes {
 		if !n.HasBounds {
 			continue
@@ -649,6 +722,28 @@ func extractCardQuantity(nodes []treeNode, region [4]int) (int, bool) {
 				if q, err := strconv.Atoi(m[1]); err == nil && q >= 0 && q <= 99 {
 					return q, true
 				}
+			}
+		}
+	}
+	// 第二遍：兼容 ScreenTree.mergeLabels 折叠到同一行的 "- | 2 | +" / "×2" / "共2件"
+	cardText := collectCardText(nodes, region)
+	if m := quantityInlineRe.FindStringSubmatch(cardText); len(m) >= 4 {
+		for _, g := range m[1:] {
+			if g != "" {
+				if q, err := strconv.Atoi(g); err == nil && q >= 0 && q <= 99 {
+					return q, true
+				}
+			}
+		}
+	}
+	for _, seg := range strings.Split(cardText, "|") {
+		s := strings.TrimSpace(seg)
+		if s == "" || strings.ContainsAny(s, "¥￥.") {
+			continue
+		}
+		if m := quantityTokenRe.FindStringSubmatch(s); len(m) == 2 {
+			if q, err := strconv.Atoi(m[1]); err == nil && q >= 0 && q <= 99 {
+				return q, true
 			}
 		}
 	}
@@ -728,7 +823,7 @@ func verifyItemsAgainstScreen(
 		if t.Constraint.empty() {
 			continue
 		}
-		regions := findMatchingCardRegions(nodes, t.Constraint)
+		regions := findMatchingCardRegionsOpts(nodes, t.Constraint, true)
 		if len(regions) > 0 {
 			cardText := collectCardText(nodes, regions[0])
 			qty, hasQty := extractCardQuantity(nodes, regions[0])
@@ -756,10 +851,31 @@ func verifyItemsAgainstScreen(
 			verified = append(verified, fmt.Sprintf("%s => %s", t.Constraint.display(), t.Evidence))
 			continue
 		}
-		// 退而检查 read_list 采集到的条目（支持跨屏长购物车）
+		// 退而检查 read_list 采集到的条目（支持跨屏长购物车，同样兼容小计价与数量解析）
 		foundInCollected := false
 		for _, line := range collectedLines {
-			if ok, _ := checkTargetBinding(line, t.Constraint); ok {
+			if ok, _ := checkTargetBindingOpts(line, t.Constraint, true); ok {
+				wantQty := t.Constraint.Quantity
+				if wantQty <= 0 {
+					wantQty = 1
+				}
+				if m := quantityInlineRe.FindStringSubmatch(line); len(m) >= 4 {
+					for _, g := range m[1:] {
+						if g != "" {
+							if q, err := strconv.Atoi(g); err == nil && q != wantQty {
+								msg := fmt.Sprintf("%s 数量不符（期望 %d，实际 %d；条目：%s）", t.Constraint.display(), wantQty, q, clipRunes(line, 50))
+								mismatches = append(mismatches, msg)
+								t.Status = "acted"
+								t.Evidence = msg
+								foundInCollected = true
+								break
+							}
+						}
+					}
+					if foundInCollected {
+						break
+					}
+				}
 				t.Status = "verified"
 				t.Evidence = clipRunes(line, 80)
 				if le := ledger[t.Constraint.key()]; le != nil {

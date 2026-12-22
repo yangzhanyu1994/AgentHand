@@ -363,7 +363,7 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 		return macroOutcome{blocked: true, blockReason: "set_quantity 需要 >= 0 的 quantity"}
 	}
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
-	regions := findMatchingCardRegions(nodes, want)
+	regions := findMatchingCardRegionsOpts(nodes, want, true)
 	if len(regions) == 0 {
 		return macroOutcome{blocked: true, blockReason: fmt.Sprintf("当前页未找到「%s」，无法调整数量", want.display())}
 	}
@@ -385,7 +385,25 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 		return macroOutcome{summary: fmt.Sprintf("set_quantity「%s」已为 %d（无需操作）", want.display(), curQty)}
 	}
 	if !hasQty {
-		return macroOutcome{blocked: true, blockReason: fmt.Sprintf("未在「%s」卡片中读取到当前数量，请先进入购物车明细页再调整", want.display())}
+		// 兜底：若模型显式传了卡片内 +/- 按钮的 node_id，允许点击一次再重新读数，避免因折叠树读不到数字而卡死
+		if act.HasNodeID {
+			if b, ok := findTreeNodeByID(nodes, act.NodeID); ok {
+				m, err := st.rpcCall("click", map[string]any{
+					"node_id":     b.ID,
+					"return_tree": true,
+					"max_nodes":   agentActionMaxNodes,
+					"_agent_step": islandStep,
+				})
+				if err != nil {
+					return macroOutcome{err: err}
+				}
+				if sc := extractScreenFromRPC(m); sc != nil {
+					st.lastScreen = st.refetchFn(sc)
+				}
+				return macroOutcome{summary: fmt.Sprintf("set_quantity「%s」已点 node %d 调整数量，请 verify_items 复核", want.display(), b.ID)}
+			}
+		}
+		return macroOutcome{blocked: true, blockReason: fmt.Sprintf("未在「%s」卡片中读取到当前数量，请先进入购物车明细页或指定卡片内 -/+ 按钮的 node_id", want.display())}
 	}
 
 	diff := want.Quantity - curQty
@@ -422,7 +440,7 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 			st.lastScreen = st.refetchFn(sc)
 		}
 		nodes = parseTreeNodes(screenTreeText(st.lastScreen))
-		regions = findMatchingCardRegions(nodes, want)
+		regions = findMatchingCardRegionsOpts(nodes, want, true)
 		if len(regions) == 0 {
 			break
 		}
@@ -465,7 +483,7 @@ func (st *agentRunState) execDeleteItemMacro(act agentAction, islandStep string)
 		return macroOutcome{blocked: true, blockReason: "delete_item 必须指定要删除的目标名称（target/spec/price）"}
 	}
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
-	regions := findMatchingCardRegions(nodes, want)
+	regions := findMatchingCardRegionsOpts(nodes, want, true)
 	if len(regions) == 0 {
 		return macroOutcome{
 			blocked:     true,
@@ -510,7 +528,7 @@ func (st *agentRunState) execDeleteItemMacro(act agentAction, islandStep string)
 
 	// 操作后快照验证：目标是否已从列表真正消失（而不是误点进了详情页）
 	afterNodes := parseTreeNodes(screenTreeText(st.lastScreen))
-	stillThere := len(findMatchingCardRegions(afterNodes, want)) > 0
+	stillThere := len(findMatchingCardRegionsOpts(afterNodes, want, true)) > 0
 	if stillThere {
 		// 若弹出了确认框中的单个“删除/确定”按钮（非“确认删除/清空购物车”等高风险词），提示模型处理
 		return macroOutcome{
