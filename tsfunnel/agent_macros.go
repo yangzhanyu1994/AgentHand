@@ -201,8 +201,9 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
 	var (
-		btn      treeNode
-		cardText string
+		btn        treeNode
+		cardRegion [4]int
+		cardText   string
 	)
 
 	// 2. 目标绑定校验：无论是否传 node_id，都必须校验按钮所属卡片文案与名称/规格/价格一致
@@ -211,8 +212,8 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 		if !ok {
 			return macroOutcome{blocked: true, blockReason: fmt.Sprintf("当前屏幕未找到 node_id=%d，请重新检查屏幕树", act.NodeID)}
 		}
-		reg := findCardRegionForNode(nodes, found)
-		cardText = collectCardText(nodes, reg)
+		cardRegion = findCardRegionForNode(nodes, found)
+		cardText = collectCardText(nodes, cardRegion)
 		if !want.empty() {
 			if okBind, reason := checkTargetBinding(cardText, want); !okBind {
 				return macroOutcome{
@@ -243,9 +244,10 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 				blockReason: fmt.Sprintf("匹配到 %d 个候选卡片（%s），请指定更精确的 spec/price 或明确 node_id，绝不猜测点击", len(regions), strings.Join(cands, " / ")),
 			}
 		}
-		cardText = collectCardText(nodes, regions[0])
+		cardRegion = regions[0]
+		cardText = collectCardText(nodes, cardRegion)
 		foundBtn, ok := findSmallestExactButton(
-			nodes, regions[0],
+			nodes, cardRegion,
 			[]string{"+", "＋", "加入购物车", "加购", "加入", "买", "选规格"},
 			[]string{"add", "cart", "plus"},
 		)
@@ -256,6 +258,24 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 			}
 		}
 		btn = foundBtn
+	}
+
+	// 跨轮防重：若目标商品卡片本身已显示在购数量（如搜索页已显示 "- 1 +" 或数量角标）且已达目标，跳过重复点击
+	if curQty, hasQty := extractCardQuantity(nodes, cardRegion); hasQty && curQty >= want.Quantity {
+		task := st.ensureTask(want, "cart")
+		task.Status = "acted"
+		task.Evidence = fmt.Sprintf("卡片已显示在购数量=%d（已达目标 %d，跳过重复加购，待购物车核验）", curQty, want.Quantity)
+		if key != "" {
+			st.ledger[key] = &ledgerEntry{
+				Key: key, Target: want.display(), Action: "add_to_cart",
+				TargetQty: want.Quantity, ExecutedCount: curQty,
+				Status: "acted", LastCardText: clipRunes(cardText, 80), LastEvidence: task.Evidence,
+			}
+		}
+		return macroOutcome{
+			summary:    fmt.Sprintf("add_to_cart「%s」卡片已有 %d 份（已达目标 %d，跳过重复加购），请进购物车 verify_items 核验", want.display(), curQty, want.Quantity),
+			traceExtra: map[string]any{"target": want.display(), "skipped_duplicate": true, "existing_qty": curQty},
+		}
 	}
 
 	// 高风险安全红线校验（防止误点立即购买/去结算/付款）
@@ -363,14 +383,14 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 		return macroOutcome{blocked: true, blockReason: "set_quantity 需要 >= 0 的 quantity"}
 	}
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
-	regions := findMatchingCardRegionsOpts(nodes, want, true)
+	regions := filterCartCandidateRegions(nodes, findMatchingCardRegionsOpts(nodes, want, true))
 	if len(regions) == 0 {
 		return macroOutcome{blocked: true, blockReason: fmt.Sprintf("当前页未找到「%s」，无法调整数量", want.display())}
 	}
 	if len(regions) > 1 {
 		return macroOutcome{blocked: true, blockReason: fmt.Sprintf("当前页匹配到 %d 个「%s」候选，请提供更精确 spec/price", len(regions), want.display())}
 	}
-	curQty, hasQty := extractCardQuantity(nodes, regions[0])
+	curQty, qtyNode, hasQty := extractCardQuantityNode(nodes, regions[0])
 	if hasQty && curQty == want.Quantity {
 		task := st.ensureTask(want, "cart")
 		task.Status = "verified"
@@ -416,14 +436,19 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 			break
 		}
 		var labels, hints []string
-		if want.Quantity > curQty {
-			labels = []string{"+", "＋", "增加", "加", "加1"}
+		wantPlus := want.Quantity > curQty
+		if wantPlus {
+			labels = []string{"+", "＋", "增加", "增加数量", "数量加", "加", "加1", "加一", "增加1件"}
 			hints = []string{"plus", "add", "inc"}
 		} else {
-			labels = []string{"-", "－", "−", "减少", "减", "减1"}
+			labels = []string{"-", "－", "−", "减少", "减少数量", "数量减", "减", "减1", "减一", "减少1件"}
 			hints = []string{"minus", "sub", "dec"}
 		}
 		btn, ok := findSmallestExactButton(nodes, regions[0], labels, hints)
+		if !ok {
+			// 兜底：无文字纯图标步进器（与数量数字同一水平行、紧邻左侧减号/右侧加号）
+			btn, ok = findStepperButtonNearQuantity(nodes, regions[0], qtyNode, wantPlus)
+		}
 		if !ok {
 			return macroOutcome{blocked: true, blockReason: fmt.Sprintf("未在「%s」卡片内找到明确的数量加/减按钮", want.display())}
 		}
@@ -440,12 +465,13 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 			st.lastScreen = st.refetchFn(sc)
 		}
 		nodes = parseTreeNodes(screenTreeText(st.lastScreen))
-		regions = findMatchingCardRegionsOpts(nodes, want, true)
+		regions = filterCartCandidateRegions(nodes, findMatchingCardRegionsOpts(nodes, want, true))
 		if len(regions) == 0 {
 			break
 		}
-		if nextQty, okQty := extractCardQuantity(nodes, regions[0]); okQty {
+		if nextQty, nextNode, okQty := extractCardQuantityNode(nodes, regions[0]); okQty {
 			curQty = nextQty
+			qtyNode = nextNode
 		}
 	}
 
@@ -562,34 +588,50 @@ func (st *agentRunState) execDeleteItemMacro(act agentAction, islandStep string)
 	}
 }
 
-// execVerifyItemsMacro 通用结果核验宏：读取当前购物车/列表全部可见项并逐一核对名称/规格/价格/数量。
+// execVerifyItemsMacro 通用结果核验宏：优先在当前屏幕直接核验（避免盲目 read_list 把购物车滚飞到底部换购区），仅存在缺失项时才滚动补查。
 func (st *agentRunState) execVerifyItemsMacro(islandStep string) (macroOutcome, string) {
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
-	// 若当前页存在可滚动容器，先用 read_list 采集最多 2 屏覆盖跨屏长购物车
-	hasScroll := false
-	for _, n := range nodes {
-		if n.Scrollable {
-			hasScroll = true
-			break
+	verified, missing, mismatches := verifyItemsAgainstScreen(nodes, nil, st.tasks, st.ledger)
+
+	// 只有当前屏仍有未找到的目标、且页面可滚动时，才用 read_list 向下覆盖跨屏长购物车
+	if len(missing) > 0 {
+		hasScroll := false
+		for _, n := range nodes {
+			if n.Scrollable {
+				hasScroll = true
+				break
+			}
 		}
-	}
-	if hasScroll {
-		if m, err := st.rpcCall("read_list", map[string]any{"max_scrolls": 2, "_agent_step": islandStep}); err == nil {
-			if rawItems, ok := m["items"].([]any); ok {
-				if len(rawItems) > agentMaxCollected {
-					rawItems = rawItems[:agentMaxCollected]
+		if hasScroll {
+			if m, err := st.rpcCall("read_list", map[string]any{"max_scrolls": 2, "_agent_step": islandStep}); err == nil {
+				if rawItems, ok := m["items"].([]any); ok {
+					if len(rawItems) > agentMaxCollected {
+						rawItems = rawItems[:agentMaxCollected]
+					}
+					st.collectedItems = rawItems
+					st.collectedJSON = clipRunes(string(compactJSON(rawItems)), agentMaxItemsChars)
 				}
-				st.collectedItems = rawItems
-				st.collectedJSON = clipRunes(string(compactJSON(rawItems)), agentMaxItemsChars)
+				if sc := extractScreenFromRPC(m); sc != nil {
+					st.lastScreen = st.refetchFn(sc)
+					nodes = parseTreeNodes(screenTreeText(st.lastScreen))
+				}
 			}
-			if sc := extractScreenFromRPC(m); sc != nil {
-				st.lastScreen = st.refetchFn(sc)
-				nodes = parseTreeNodes(screenTreeText(st.lastScreen))
+			verified2, missing2, mismatches2 := verifyItemsAgainstScreen(nodes, st.collectedItems, st.tasks, st.ledger)
+			seenV := map[string]bool{}
+			for _, v := range verified {
+				seenV[v] = true
 			}
+			for _, v := range verified2 {
+				if !seenV[v] {
+					seenV[v] = true
+					verified = append(verified, v)
+				}
+			}
+			missing = missing2
+			mismatches = mismatches2
 		}
 	}
 
-	verified, missing, mismatches := verifyItemsAgainstScreen(nodes, st.collectedItems, st.tasks, st.ledger)
 	for _, v := range verified {
 		st.recordFinding("核验通过：" + v)
 	}
@@ -597,7 +639,9 @@ func (st *agentRunState) execVerifyItemsMacro(islandStep string) (macroOutcome, 
 	if len(mismatches) > 0 {
 		feedback = "核验发现异常项（必须回滚修正）：" + strings.Join(mismatches, "；") + "。请用 delete_item 删除误加项或用 set_quantity 改回目标数量，然后再 verify_items。"
 	} else if len(missing) > 0 {
-		feedback = "核验尚未在当前页看到以下目标：" + strings.Join(missing, "、") + "。请确认是否在购物车明细页，或继续补齐缺失项。"
+		feedback = "核验尚未在当前页看到以下目标：" + strings.Join(missing, "、") + "。请确认是否在购物车明细页（可向上滚动回到商品区），或继续补齐缺失项。"
+	} else if len(st.tasks) > 0 {
+		feedback = "全部结构化任务已通过真实名称、价格与数量核验！请立即在下一步输出 {\"action\":\"done\",\"summary\":\"...\"} 结束任务，严禁再次调用 verify_items。"
 	}
 	return macroOutcome{
 		summary: fmt.Sprintf("verify_items：通过 %d，缺失 %d，异常 %d", len(verified), len(missing), len(mismatches)),

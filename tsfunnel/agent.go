@@ -966,12 +966,12 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 
 规则：
 1. 遇广告、促销、更新、权限弹窗优先点关闭或跳过。
-2. 购物/多件写操作优先使用 search、add_to_cart、set_quantity、delete_item、verify_items 宏，严禁猜测相似商品规格或价格；重复加购会被幂等账本拦截。
+2. 购物/多件写操作优先使用 search、add_to_cart、set_quantity、delete_item、verify_items 宏，严禁猜测相似商品规格或价格；若任务要求确保购物车已有 N 份或防重复加购，优先先看购物车或用 verify_items 检查已有数量，已有则跳过加购或用 set_quantity 调整，严禁盲目再次加购。
 3. 写操作（加购/改数量/删除）绝不可仅凭 click sent 自报 done！必须在购物车/结果页调用 verify_items 核验全部目标的名称、规格、价格、数量；若核验发现误加项或数量不对，立即用 delete_item 或 set_quantity 回滚修正后再 verify_items。
 4. 查物流或预计送达时间（ETA）时，必须点进「查看物流」或物流轨迹行进入物流详情页，读取顶部预计送达时间。
 5. 多目标任务用 checklist 追踪进度、离开详情页前用 note 落盘事实，严禁重复点击「已查看条目」。
 6. 页面提示 reached_end 时禁止再向该方向滚动；遇登录、验证码、人脸、付款、提交订单、清空购物车、注销账号、发送消息时，必须返回 need_user，严禁自行点击。
-7. 拿到全部验证结果后立即返回 done，并将 checklist 已完成项标为 [已查]。`
+7. 一旦 verify_items 返回全部任务核验通过，下一步必须立刻返回 done（并将 checklist 已完成项标为 [已查]），严禁重复调用 verify_items。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1541,6 +1541,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		refetchFn:     refetchFullTreeIfNeeded,
 		recordFinding: recordFinding,
 	}
+	lastVerifyFP := ""
+	verifySameFPCount := 0
+	allVerifiedAfterVerify := false
 
 	for stepsTaken < maxSteps && auxUsed < agentMaxAuxBudget {
 		if a.isPaused() {
@@ -1682,6 +1685,29 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		// 通用运行时宏分发：search / add_to_cart / set_quantity / delete_item / verify_items
 		switch act.Action {
 		case "search", "add_to_cart", "set_quantity", "delete_item", "verify_items":
+			// 防止 verify_items 在全部核验通过后死循环到超时，或在同一屏无进展空转
+			if act.Action == "verify_items" {
+				if allVerifiedAfterVerify && len(tasks) > 0 && len(unverifiedTaskDescriptions()) == 0 {
+					checklist = finalizeChecklistOnDone(checklist)
+					return finish("done", buildPartialSummary(fmt.Sprintf("全部 %d 项任务已通过明细核验（共 %d 步）", len(tasks), stepsTaken)), "", "", nil, nil)
+				}
+				if curFP != "" && curFP == lastVerifyFP && verifySameFPCount >= 2 {
+					auxUsed++
+					consecutiveBlocked++
+					reason := "当前屏幕已连续多次 verify_items 且无新进展，已拦截重复核验；请滚动页面、切换至购物车或修正异常项"
+					guardFeedback = reason
+					recordBlock("verify_items", reason)
+					appendHistory("守卫拦截: " + clipRunes(reason, 70))
+					if consecutiveBlocked >= 3 {
+						return finish("stalled", buildPartialSummary(fmt.Sprintf("连续重复核验受阻提前结束（原因：%s）", clipRunes(lastBlockReason, 80))), "", "", nil, nil)
+					}
+					continue
+				}
+			} else {
+				allVerifiedAfterVerify = false
+				verifySameFPCount = 0
+			}
+
 			macroState.lastScreen = lastScreen
 			macroState.collectedItems = collectedItems
 			macroState.collectedJSON = collectedJSON
@@ -1714,6 +1740,18 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			ledger = macroState.ledger
 			anySent = macroState.anySent
 			anyUnknown = macroState.anyUnknown
+
+			if act.Action == "verify_items" && !mo.blocked && mo.err == nil {
+				if curFP != "" && curFP == lastVerifyFP {
+					verifySameFPCount++
+				} else {
+					lastVerifyFP = curFP
+					verifySameFPCount = 1
+				}
+				missCnt, _ := mo.traceExtra["missing_count"].(int)
+				misCnt, _ := mo.traceExtra["mismatch_count"].(int)
+				allVerifiedAfterVerify = len(tasks) > 0 && len(unverifiedTaskDescriptions()) == 0 && missCnt == 0 && misCnt == 0
+			}
 
 			if mo.highRisk {
 				a.pushAgentProgress(context.Background(), caller, "已拦截高风险操作", true)
@@ -1776,7 +1814,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			if bn, ok := findTreeNodeByID(curNodes, act.NodeID); ok {
 				beforeClickNode = bn
 				hasBeforeClickNode = true
-				cardText := collectCardText(curNodes, findCardRegionForNode(curNodes, bn))
+				cardReg := findCardRegionForNode(curNodes, bn)
+				cardText := collectCardText(curNodes, cardReg)
 				plainClickCardText = cardText
 				if !act.Expect.empty() {
 					if okBind, reason := checkTargetBinding(cardText, act.Expect); !okBind {
@@ -1797,6 +1836,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						wantQty := t.Constraint.Quantity
 						if wantQty <= 0 {
 							wantQty = 1
+						}
+						// 跨轮防重：商品卡片本身已显示数量 >= 目标时，直接拦住普通 click 点 +
+						if curQty, hasQty := extractCardQuantity(curNodes, cardReg); hasQty && curQty >= wantQty {
+							blockReason = fmt.Sprintf("幂等拦截：「%s」卡片已显示在购数量=%d（已达目标 %d），禁止普通 click 重复加购；请进购物车 verify_items 核验", t.Constraint.display(), curQty, wantQty)
+							break
 						}
 						if le := ledger[key]; le != nil {
 							if le.Status == "uncertain" {
