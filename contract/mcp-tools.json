@@ -1148,6 +1148,74 @@
         "name": "phone_agent"
       },
       {
+        "description": "Navigate with Amap (高德地图) using its official URI deep link fast path (0 LLM calls when direct route/POI/Start Navigation matches) and automatic fallback to local phone_agent if needed. Defaults to on_main_screen:true so the navigation stays visible in the phone foreground without changing global virtual display mode.",
+        "inputSchema": {
+          "properties": {
+            "approval_id": {
+              "description": "One-time confirmation token from approval_url when an action requires owner confirmation.",
+              "type": "string"
+            },
+            "destination": {
+              "description": "Destination name or address (e.g. '丰德中路9号', '海淀大悦城').",
+              "type": "string"
+            },
+            "fallback_to_agent": {
+              "description": "Default true: automatically fall back to local phone_agent if the deep link fast path does not reach navigation.",
+              "type": "boolean"
+            },
+            "lat": {
+              "description": "Optional GCJ-02 destination latitude (must be paired with lon for direct route/navi).",
+              "type": "number"
+            },
+            "lon": {
+              "description": "Optional GCJ-02 destination longitude (must be paired with lat for direct route/navi).",
+              "type": "number"
+            },
+            "mode": {
+              "description": "Travel mode (default driving).",
+              "enum": [
+                "driving",
+                "transit",
+                "walking",
+                "riding"
+              ],
+              "type": "string"
+            },
+            "on_main_screen": {
+              "description": "Default true: launch and keep navigation on the phone's main screen foreground without changing global virtual display mode.",
+              "type": "boolean"
+            },
+            "priority": {
+              "description": "Queue priority when operations contend: normal (default) or high (jumps ahead of normal).",
+              "enum": [
+                "normal",
+                "high"
+              ],
+              "type": "string"
+            },
+            "require_confirmation": {
+              "description": "Force phone-owner confirmation before executing this action.",
+              "type": "boolean"
+            },
+            "start_now": {
+              "description": "Default true: tap Start Navigation automatically; set false to stop at route preview.",
+              "type": "boolean"
+            },
+            "wait_ms": {
+              "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "destination"
+          ],
+          "type": "object"
+        },
+        "name": "phone_navigate"
+      },
+      {
         "description": "Cellular call companion status: answer mode, default_sim_slot, available sim_cards, audio probe, detail (always present: empty string when ready, or missing prerequisites), active call_id, incoming_tasks, scheduled_tasks, and recent call history with transcripts.",
         "inputSchema": {
           "properties": {},

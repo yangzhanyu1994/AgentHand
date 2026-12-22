@@ -111,10 +111,11 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 	// 非 EditText（例如首页伪搜索栏）：先点击展开真实搜索输入页
 	if !isEdit {
 		m, err := st.rpcCall("click", map[string]any{
-			"node_id":     target.ID,
-			"return_tree": true,
-			"max_nodes":   agentActionMaxNodes,
-			"_agent_step": islandStep,
+			"node_id":        target.ID,
+			"prefer_gesture": true,
+			"return_tree":    true,
+			"max_nodes":      agentActionMaxNodes,
+			"_agent_step":    islandStep,
 		})
 		if err != nil {
 			return macroOutcome{err: err}
@@ -155,10 +156,11 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 		fullRegion := [4]int{0, 0, 10000, 10000}
 		if btn, found := findSmallestExactButton(afterNodes, fullRegion, []string{"搜索", "search", "找一找"}, []string{"search_btn", "btn_search"}); found {
 			cm, cerr := st.rpcCall("click", map[string]any{
-				"node_id":     btn.ID,
-				"return_tree": true,
-				"max_nodes":   agentActionMaxNodes,
-				"_agent_step": islandStep,
+				"node_id":        btn.ID,
+				"prefer_gesture": true,
+				"return_tree":    true,
+				"max_nodes":      agentActionMaxNodes,
+				"_agent_step":    islandStep,
 			})
 			if cerr != nil {
 				return macroOutcome{err: cerr}
@@ -309,10 +311,11 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 	curBtnID := btn.ID
 	for i := 0; i < clicksNeeded; i++ {
 		m, err := st.rpcCall("click", map[string]any{
-			"node_id":     curBtnID,
-			"return_tree": true,
-			"max_nodes":   agentActionMaxNodes,
-			"_agent_step": islandStep,
+			"node_id":        curBtnID,
+			"prefer_gesture": true,
+			"return_tree":    true,
+			"max_nodes":      agentActionMaxNodes,
+			"_agent_step":    islandStep,
 		})
 		if err != nil {
 			if st.anyUnknown && key != "" {
@@ -418,10 +421,11 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 		if act.HasNodeID {
 			if b, ok := findTreeNodeByID(nodes, act.NodeID); ok {
 				m, err := st.rpcCall("click", map[string]any{
-					"node_id":     b.ID,
-					"return_tree": true,
-					"max_nodes":   agentActionMaxNodes,
-					"_agent_step": islandStep,
+					"node_id":        b.ID,
+					"prefer_gesture": true,
+					"return_tree":    true,
+					"max_nodes":      agentActionMaxNodes,
+					"_agent_step":    islandStep,
 				})
 				if err != nil {
 					return macroOutcome{err: err}
@@ -462,10 +466,11 @@ func (st *agentRunState) execSetQuantityMacro(act agentAction, islandStep string
 			return macroOutcome{blocked: true, blockReason: fmt.Sprintf("未在「%s」卡片内找到明确的数量加/减按钮", want.display())}
 		}
 		m, err := st.rpcCall("click", map[string]any{
-			"node_id":     btn.ID,
-			"return_tree": true,
-			"max_nodes":   agentActionMaxNodes,
-			"_agent_step": islandStep,
+			"node_id":        btn.ID,
+			"prefer_gesture": true,
+			"return_tree":    true,
+			"max_nodes":      agentActionMaxNodes,
+			"_agent_step":    islandStep,
 		})
 		if err != nil {
 			return macroOutcome{err: err}
@@ -549,10 +554,11 @@ func (st *agentRunState) execDeleteItemMacro(act agentAction, islandStep string)
 	}
 
 	m, err := st.rpcCall("click", map[string]any{
-		"node_id":     btn.ID,
-		"return_tree": true,
-		"max_nodes":   agentActionMaxNodes,
-		"_agent_step": islandStep,
+		"node_id":        btn.ID,
+		"prefer_gesture": true,
+		"return_tree":    true,
+		"max_nodes":      agentActionMaxNodes,
+		"_agent_step":    islandStep,
 	})
 	if err != nil {
 		return macroOutcome{err: err}

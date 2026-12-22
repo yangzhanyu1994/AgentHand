@@ -1057,6 +1057,11 @@ final class RpcDispatcher {
         view.addCategory(Intent.CATEGORY_BROWSABLE);
         view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ResolveInfo handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
+        // 部分地图等 App 深链（如 androidamap://keywordNavi）未声明 CATEGORY_BROWSABLE，仅对 allow_deep_link=true 非 http(s) 回退匹配 DEFAULT
+        if (!web && handler == null) {
+            view.removeCategory(Intent.CATEGORY_BROWSABLE);
+            handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
+        }
         if (Prefs.sensitiveGuardEnabled(ctx)) {
             // A link can be a side door into a protected app.
             if (handler != null && handler.activityInfo != null

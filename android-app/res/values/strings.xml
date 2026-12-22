@@ -795,6 +795,7 @@
     <string name="toast_local_agent_save_failed">Failed to save settings</string>
     <string name="toast_local_agent_fill_first">Enter Base URL and model name first</string>
     <string name="activity_tool_agent">Run local agent</string>
+    <string name="activity_tool_navigate">Started navigation</string>
     <string name="activity_err_local_agent_not_configured">Local agent not configured</string>
     <string name="activity_err_local_agent_llm_error">Model request failed</string>
     <string name="activity_err_local_agent_bad_response">Invalid model response</string>

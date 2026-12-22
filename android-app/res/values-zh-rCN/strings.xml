@@ -786,6 +786,7 @@
     <string name="toast_local_agent_save_failed">保存配置失败</string>
     <string name="toast_local_agent_fill_first">请先填写 Base URL 和模型名称</string>
     <string name="activity_tool_agent">本地极速代理</string>
+    <string name="activity_tool_navigate">发起地图导航</string>
     <string name="activity_err_local_agent_not_configured">本地代理未配置</string>
     <string name="activity_err_local_agent_llm_error">模型请求失败</string>
     <string name="activity_err_local_agent_bad_response">模型输出无效</string>

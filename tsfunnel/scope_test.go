@@ -76,6 +76,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"phone_open_url":           {"url": "https://example.com"},
 		"phone_reply_notification": {"key": "k", "text": "ok"},
 		"phone_read_list":          {"direction": "down"},
+		"phone_navigate":           {"destination": "海淀大悦城"},
 		"phone_set_execution_mode": {"mode": "main_screen"},
 		"call_dial":                {"number": "10086"},
 		"call_answer":              {"call_id": "c1"},

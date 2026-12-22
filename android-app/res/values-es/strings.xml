@@ -792,6 +792,7 @@
     <string name="toast_local_agent_save_failed">No se pudieron guardar los ajustes</string>
     <string name="toast_local_agent_fill_first">Introduce Base URL y nombre del modelo primero</string>
     <string name="activity_tool_agent">Agente local</string>
+    <string name="activity_tool_navigate">Inició navegación</string>
     <string name="activity_err_local_agent_not_configured">Agente local sin configurar</string>
     <string name="activity_err_local_agent_llm_error">Error al consultar modelo</string>
     <string name="activity_err_local_agent_bad_response">Respuesta inválida del modelo</string>

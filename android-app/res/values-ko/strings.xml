@@ -785,6 +785,7 @@
     <string name="toast_local_agent_save_failed">설정을 저장하지 못했습니다</string>
     <string name="toast_local_agent_fill_first">Base URL과 모델 이름을 먼저 입력하세요</string>
     <string name="activity_tool_agent">로컬 에이전트 실행</string>
+    <string name="activity_tool_navigate">내비게이션 시작</string>
     <string name="activity_err_local_agent_not_configured">로컬 에이전트 미설정</string>
     <string name="activity_err_local_agent_llm_error">모델 요청 실패</string>
     <string name="activity_err_local_agent_bad_response">잘못된 모델 응답</string>

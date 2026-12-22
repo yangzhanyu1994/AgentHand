@@ -5,9 +5,9 @@ const mcpInstructions = "AgentHand drives a real Android phone. " +
 	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
 	"Screens come as a compact tree, `[node_id] Class \"text\" #res_id flags [l,t,r,b]`, or an incremental `screen_diff` where unchanged nodes keep their `node_id` (pass `full:true` or call `phone_get_tree` for the full tree; stale IDs fail with `stale_node`). " +
 	"Input tools return the settled screen (`return_tree:false` skips it). " +
-	"Use `phone_agent` for dynamic multi-step tasks (shopping, searching, browsing), `phone_batch` for known steps, `phone_script` for loops, `phone_wait` over polling, and `phone_read_list` to collect lists. " +
+	"Use `phone_navigate` for Amap main-screen navigation, `phone_agent` for multi-step tasks, `phone_batch` for known steps, `phone_script` for loops, `phone_wait` over polling, and `phone_read_list` for lists. " +
 	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
-	"When done with background tasks, call `phone_close_app` to force-stop the opened app(s) and close the virtual display (or `phone_global_action` home to leave apps running)."
+	"Finish background tasks with `phone_close_app` to close apps and the virtual display (or `phone_global_action` home to keep them running)."
 
 type toolSpec struct {
 	action   string
@@ -40,6 +40,7 @@ var toolActions = map[string]toolSpec{
 	"phone_scripts":            {"", false, screenNone, true},
 	"phone_batch":              {"", false, screenControl, true},
 	"phone_agent":              {"", false, screenControl, true},
+	"phone_navigate":           {"", true, screenControl, true},
 	"phone_set_execution_mode": {"", true, screenNone, true},
 	"call_status":              {"call_status", false, screenNone, false},
 	"call_summaries":           {"call_summaries", false, screenNone, false},
@@ -413,6 +414,19 @@ var mcpTools = []map[string]any{
 			"timeout_ms":     map[string]any{"type": "integer", "minimum": 10000, "maximum": 240000, "description": "Overall local loop timeout in ms (default 48000 to stay safely under 60s MCP client read timeouts, range 10000-240000)."},
 			"on_main_screen": prop("boolean", "Default false. When true, run this task directly on the phone's main screen foreground (e.g. starting Amap navigation or playing music for the user) without changing the global background virtual display mode; leave close_app=false so the app stays visible in foreground."),
 			"close_app":      prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user, blocked_high_risk, or resumable exits)."),
+		}),
+	},
+	{
+		"name":        "phone_navigate",
+		"description": "Navigate with Amap (高德地图) using its official URI deep link fast path (0 LLM calls when direct route/POI/Start Navigation matches) and automatic fallback to local phone_agent if needed. Defaults to on_main_screen:true so the navigation stays visible in the phone foreground without changing global virtual display mode.",
+		"inputSchema": schema([]string{"destination"}, map[string]any{
+			"destination":       prop("string", "Destination name or address (e.g. '丰德中路9号', '海淀大悦城')."),
+			"lat":               map[string]any{"type": "number", "description": "Optional GCJ-02 destination latitude (must be paired with lon for direct route/navi)."},
+			"lon":               map[string]any{"type": "number", "description": "Optional GCJ-02 destination longitude (must be paired with lat for direct route/navi)."},
+			"mode":              enumProp("Travel mode (default driving).", "driving", "transit", "walking", "riding"),
+			"start_now":         prop("boolean", "Default true: tap Start Navigation automatically; set false to stop at route preview."),
+			"on_main_screen":    prop("boolean", "Default true: launch and keep navigation on the phone's main screen foreground without changing global virtual display mode."),
+			"fallback_to_agent": prop("boolean", "Default true: automatically fall back to local phone_agent if the deep link fast path does not reach navigation."),
 		}),
 	},
 	{

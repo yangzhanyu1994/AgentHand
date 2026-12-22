@@ -30,6 +30,7 @@ phone_run_script | - | no | control
 phone_scripts | - | no | none
 phone_batch | - | no | control
 phone_agent | - | no | control
+phone_navigate | - | yes | control
 phone_set_execution_mode | - | yes | none
 call_status | call_status | no | none
 call_summaries | call_summaries | no | none

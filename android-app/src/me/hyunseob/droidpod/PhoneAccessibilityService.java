@@ -2836,7 +2836,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // touch/pointer handlers on SPA tabs and custom controls. Deliver a
         // single real touch gesture up front so the click is never sent twice.
         // prefer_gesture=true 时跳过可能空转的 ACTION_CLICK，直接按可视交集中心坐标下发真实手势触摸（适配高德/AJX 等自定义控件）
-        boolean preferGesture = p.optBoolean("prefer_gesture", false) || isWebContentNode(target);
+        boolean explicitGesture = p.optBoolean("prefer_gesture", false);
+        boolean isWeb = isWebContentNode(target);
+        boolean preferGesture = explicitGesture || isWeb;
         AccessibilityNodeInfo actionable = actionableAncestor(target, longClick);
         // Either way the input lands on the target's centre; bring the cursor there first.
         aimCursorAt(target, false);
@@ -2876,7 +2878,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             at = now();
             requireCompleted(tap(cx, cy, longClick));
             out.put("outcome", BridgeException.SENT);
-            out.put("method", preferGesture ? "gesture_web" : "gesture_bounds_fallback");
+            out.put("method", isWeb ? "gesture_web" : (explicitGesture ? "gesture_direct" : "gesture_bounds_fallback"));
             out.put("x", cx);
             out.put("y", cy);
             finishAction(out, before, at, p);

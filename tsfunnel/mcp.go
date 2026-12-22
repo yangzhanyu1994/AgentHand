@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "1.7.7"
+const serverVersion = "1.7.8"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -205,6 +205,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			}
 			if name == "phone_agent" {
 				return a.handleAgentTool(ctx, id, args, caller, hasCaller)
+			}
+			if name == "phone_navigate" {
+				return a.handleNavigateTool(ctx, id, args, caller, hasCaller)
 			}
 			if name == "phone_set_execution_mode" {
 				return a.handleSetExecutionMode(ctx, id, args, caller, hasCaller)

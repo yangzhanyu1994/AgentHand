@@ -107,15 +107,15 @@ func TestToolsListCoversAllSeventeenTools(t *testing.T) {
 			t.Errorf("tool %q has no object input schema", name)
 		}
 	}
-	if len(tools) != 27 || len(listed) != 27 {
-		t.Fatalf("got %d tools (%d distinct), want 27", len(tools), len(listed))
+	if len(tools) != 28 || len(listed) != 28 {
+		t.Fatalf("got %d tools (%d distinct), want 28", len(tools), len(listed))
 	}
 	for name := range toolActions {
 		if !listed[name] {
 			t.Errorf("tool %q can be called but is not listed", name)
 		}
 	}
-	for _, name := range []string{"phone_wait", "phone_open_url", "phone_close_app", "phone_read_list", "phone_script", "phone_run_script", "phone_scripts", "phone_batch", "phone_agent", "phone_set_execution_mode", "call_summaries", "call_tasks"} {
+	for _, name := range []string{"phone_wait", "phone_open_url", "phone_close_app", "phone_read_list", "phone_script", "phone_run_script", "phone_scripts", "phone_batch", "phone_agent", "phone_navigate", "phone_set_execution_mode", "call_summaries", "call_tasks"} {
 		if !listed[name] {
 			t.Errorf("new tool %q is missing", name)
 		}

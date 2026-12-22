@@ -192,6 +192,8 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_batch);
             case "phone_agent":
                 return ctx.getString(R.string.activity_tool_agent);
+            case "phone_navigate":
+                return ctx.getString(R.string.activity_tool_navigate);
             case "phone_set_execution_mode":
                 return ctx.getString(R.string.activity_tool_set_execution_mode);
             case "call_status":

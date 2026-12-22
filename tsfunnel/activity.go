@@ -748,6 +748,9 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 		if e.App == "" && (name == "phone_open_app" || name == "phone_close_app" || name == "phone_agent") {
 			e.App = activityApp(optString(args, "app"))
 		}
+		if e.App == "" && name == "phone_navigate" {
+			e.App = "com.autonavi.minimap"
+		}
 		if note.code != "" {
 			e.ErrorCode = note.code
 			if e.Result == activityOK {
