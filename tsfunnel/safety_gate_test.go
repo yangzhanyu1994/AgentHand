@@ -35,6 +35,45 @@ func TestHighRiskKeywordDetection(t *testing.T) {
 	}
 }
 
+func TestSalesPaymentCopyDoesNotTriggerHighRiskGate(t *testing.T) {
+	// 淘宝商品卡销量信息（400+人付款）与模型 reason 里复述「不要结算付款」绝不可误拦
+	taobaoCardTree := `[12] LinearLayout "Aqara C200隐藏款电动窗帘电机 3米内直轨含安装 680.00元 400+人付款" click [0,200,1080,520]`
+	act := agentAction{
+		Action: "click",
+		NodeID: 12,
+		HasNodeID: true,
+		Reason: "点进官旗商品详情页加购，不要结算付款",
+	}
+	if cat, kw, risky := checkAgentActionRisk(act, taobaoCardTree); risky {
+		t.Fatalf("taobao product card with 400+人付款 must NOT be blocked, got cat=%q kw=%q", cat, kw)
+	}
+	for _, benign := range []string{
+		"1万+人付款",
+		"200人已付款",
+		"付款人数排序",
+		"先用后付 0元下单",
+	} {
+		if cat, kw, hit := matchRiskKeywords(benign); hit {
+			t.Fatalf("benign copy %q triggered risk gate: cat=%q kw=%q", benign, cat, kw)
+		}
+	}
+	// 真正的支付动作按钮必须稳稳拦截
+	for _, riskyBtn := range []string{
+		"付款",
+		"付款，按钮",
+		"立即付款",
+		"去付款",
+		"确认付款",
+		"去支付",
+		"立即购买",
+		"去结算",
+	} {
+		if cat, _, hit := matchRiskKeywords(riskyBtn); !hit || cat != "payment" {
+			t.Fatalf("payment button %q must be blocked, got hit=%v cat=%q", riskyBtn, hit, cat)
+		}
+	}
+}
+
 func TestHighRiskConfirmationGateAndReplayProtection(t *testing.T) {
 	bridgeCalls := 0
 	app := newBridgeApp(t, func(req bridgeRequest) any {

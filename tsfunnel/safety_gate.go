@@ -5,21 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var salesPaymentNoiseRe = regexp.MustCompile(`(?i)\d+(?:\.\d+)?\+?\s*万?\s*人(?:已)?(?:付款|支付)|付款人数|支付人数|已付款\s*\d+|月销|预付款|先用后付`)
 
 type riskRule struct {
 	category string
 	keywords []string
 }
 
-// highRiskRules 覆盖支付/转账、不可逆删除、公开/群发类高风险按钮文案（均要求明确意图词，避免误伤普通导航按钮）。
+// highRiskRules 覆盖支付/转账、不可逆删除、公开/群发类高风险按钮文案（均要求明确意图词，避免误伤商品销量“400+人付款”等普通文案）。
 var highRiskRules = []riskRule{
 	{
 		category: "payment",
 		keywords: []string{
-			"付款", "立即支付", "确认支付", "确认付款", "转账", "立即转账", "确认转账",
+			"立即付款", "去付款", "确认付款", "马上付款", "付款购买", "立即支付", "去支付", "确认支付",
+			"转账", "立即转账", "确认转账",
 			"免密支付", "确认扣款", "去结算", "提交订单", "立即购买", "支付订单",
 			"pay now", "confirm payment", "transfer money", "place order", "checkout",
 		},
@@ -49,9 +53,21 @@ func matchRiskKeywords(s string) (category, matched string, ok bool) {
 	if lower == "" {
 		return "", "", false
 	}
+	// 先剥离电商销量类无害文案（如“400+人付款”“1万+人付款”“付款人数”），避免点进商品详情被误拦
+	cleaned := strings.TrimSpace(salesPaymentNoiseRe.ReplaceAllString(lower, " "))
+	if cleaned == "" {
+		return "", "", false
+	}
+	// 独立按钮文字恰好为“付款/支付”时拦截（兼容“付款，按钮”无障碍后缀）
+	for _, seg := range strings.Split(cleaned, "|") {
+		tok := stripButtonRoleSuffix(seg)
+		if tok == "付款" || tok == "支付" {
+			return "payment", tok, true
+		}
+	}
 	for _, rule := range highRiskRules {
 		for _, kw := range rule.keywords {
-			if strings.Contains(lower, kw) {
+			if strings.Contains(cleaned, kw) {
 				return rule.category, kw, true
 			}
 		}

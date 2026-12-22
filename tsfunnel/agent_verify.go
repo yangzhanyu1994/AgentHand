@@ -183,13 +183,30 @@ func findTreeNodeByID(nodes []treeNode, id int) (treeNode, bool) {
 
 // findCardRegionForNode 基于坐标找到包裹 target 的最小合理卡片容器；若 target 自身即为卡片容器则直接返回自身边界。
 func findCardRegionForNode(nodes []treeNode, target treeNode) [4]int {
+	return findCardRegionWithAnchor(nodes, target, false)
+}
+
+// findCardRegionForTitle 以商品标题节点为顶部锚点查找所属单张商品卡片：
+// 无显式单卡容器时只略向上留 32px 并向下延伸 220px，防止把上一行其他商品的文字/价格/数量吞进来。
+func findCardRegionForTitle(nodes []treeNode, titleNode treeNode) [4]int {
+	return findCardRegionWithAnchor(nodes, titleNode, true)
+}
+
+func findCardRegionWithAnchor(nodes []treeNode, target treeNode, isTitleAnchor bool) [4]int {
 	if !target.HasBounds {
 		return [4]int{0, 0, 10000, 10000}
 	}
-	if target.width() >= 400 && target.height() >= 120 && target.height() <= 720 {
+	maxCardH := 620
+	if isTitleAnchor {
+		maxCardH = 540
+	}
+	if target.width() >= 400 && target.height() >= 120 && target.height() <= maxCardH {
 		for _, n := range nodes {
 			if n.ID != target.ID && n.HasBounds && target.contains(n) && n.area() < target.area() {
-				return target.Bounds
+				if len(extractAllPrices(collectCardText(nodes, target.Bounds))) < 3 {
+					return target.Bounds
+				}
+				break
 			}
 		}
 	}
@@ -201,16 +218,20 @@ func findCardRegionForNode(nodes []treeNode, target treeNode) [4]int {
 		if n.ID == target.ID || !n.HasBounds {
 			continue
 		}
-		// 卡片容器高度通常在 [60, 720] 像素之间，宽度应大于目标按钮自身
+		// 单张卡片容器高度通常在 [60, maxCardH] 像素之间，跳过覆盖多个商品的大分组容器
 		h := n.height()
 		w := n.width()
-		if h < 60 || h > 720 || w < target.width()+40 {
+		if h < 60 || h > maxCardH || w < target.width()+40 {
 			continue
 		}
 		if !n.contains(target) {
 			continue
 		}
 		if !hasBest || n.area() < best.area() {
+			// 多商品大分组容器通常包含 >=3 组独立价格，跳过以免把相邻商品混成同一张卡片
+			if len(extractAllPrices(collectCardText(nodes, n.Bounds))) >= 3 {
+				continue
+			}
 			best = n
 			hasBest = true
 		}
@@ -218,7 +239,16 @@ func findCardRegionForNode(nodes []treeNode, target treeNode) [4]int {
 	if hasBest {
 		return best.Bounds
 	}
-	// 无显式包裹容器时，回退到以 target 纵向中心为基准的常规商品卡片高度带（上 180px、下 100px）
+	if isTitleAnchor {
+		// 商品标题位于卡片顶部：向上仅留 32px 容错（避免吞掉上一行商品），向下覆盖价格与数量控件
+		top := target.Bounds[1] - 32
+		if top < 0 {
+			top = 0
+		}
+		bottom := target.Bounds[3] + 220
+		return [4]int{0, top, 10000, bottom}
+	}
+	// 按钮锚点（常位于卡片右下角）：向上 180px 找标题、向下 100px
 	top := target.Bounds[1] - 180
 	if top < 0 {
 		top = 0
@@ -681,11 +711,11 @@ func findMatchingCardRegionsOpts(nodes []treeNode, want targetConstraint, allowS
 		if lbl == "" {
 			continue
 		}
-		// 优先从包含目标名称的文本节点向外找所属卡片（兼容中文插字）
+		// 优先从包含目标名称的文本节点向外找所属单张商品卡片（以标题为顶部锚点，不向上吞掉上一行商品）
 		if want.Name != "" && !nameMatchesText(normalizeMatchText(lbl), want.Name) {
 			continue
 		}
-		reg := findCardRegionForNode(nodes, n)
+		reg := findCardRegionForTitle(nodes, n)
 		cardText := collectCardText(nodes, reg)
 		if ok, _ := checkTargetBindingOpts(cardText, want, allowSubtotal); !ok {
 			continue
@@ -977,21 +1007,31 @@ func extractQuantityFromLine(line string) (int, bool) {
 	return 0, false
 }
 
-// buildFocusedEvidence 从卡片文本中提取包含商品名称的核心片段及实测数量，确保 evidence 真实可追溯。
+// buildFocusedEvidence 从卡片文本中优先锁定匹配目标商品名称的片段，再补充价格/规格与实测数量，确保多 task 时各自 evidence 绝不串行。
 func buildFocusedEvidence(cardText string, want targetConstraint, qty int, hasQty bool) string {
-	var kept []string
+	var titleSegs, detailSegs []string
+	seen := map[string]bool{}
 	for _, seg := range strings.Split(cardText, "|") {
 		s := strings.TrimSpace(seg)
-		if s == "" {
+		if s == "" || seen[s] {
 			continue
 		}
-		if (want.Name != "" && matchNameInSingleSegment(normalizeMatchText(s), want.Name)) ||
-			strings.ContainsAny(s, "¥￥") || specUnitRe.MatchString(s) {
-			kept = append(kept, s)
-			if len(kept) >= 3 {
-				break
+		seen[s] = true
+		if want.Name != "" && matchNameInSingleSegment(normalizeMatchText(s), want.Name) {
+			if len(titleSegs) < 2 {
+				titleSegs = append(titleSegs, s)
+			}
+			continue
+		}
+		if strings.ContainsAny(s, "¥￥") || specUnitRe.MatchString(s) {
+			if len(detailSegs) < 2 {
+				detailSegs = append(detailSegs, s)
 			}
 		}
+	}
+	kept := append(titleSegs, detailSegs...)
+	if len(kept) > 3 {
+		kept = kept[:3]
 	}
 	base := cardText
 	if len(kept) > 0 {
@@ -1177,19 +1217,24 @@ func verifyItemsAgainstScreen(
 	return verified, missing, mismatches
 }
 
-// agentSession 保存可断点续跑的本地代理任务状态。
+// agentSession 保存可断点续跑的本地代理任务状态（含上次受阻原因与页面指纹，避免 stalled 后原地打转）。
 type agentSession struct {
-	ID             string
-	ClientID       string
-	Goal           string
-	OpenedPkg      string
-	UpdatedAt      time.Time
-	Findings       []string
-	Checklist      []string
-	Tasks          []*agentTaskItem
-	Ledger         map[string]*ledgerEntry
-	VisitedTargets []string
-	CollectedItems []any
+	ID              string
+	ClientID        string
+	Goal            string
+	OpenedPkg       string
+	UpdatedAt       time.Time
+	Findings        []string
+	Checklist       []string
+	Tasks           []*agentTaskItem
+	Ledger          map[string]*ledgerEntry
+	VisitedTargets  []string
+	CollectedItems  []any
+	LastStatus      string
+	LastBlockAction string
+	LastBlockReason string
+	LastScreenFP    string
+	StalledCount    int
 }
 
 type agentSessionStore struct {

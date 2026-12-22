@@ -986,3 +986,123 @@ func TestCrossRunAddToCartSkipsExistingQuantityOnCard(t *testing.T) {
 		t.Fatalf("must NOT click + when card already shows quantity=1, got %d clicks", addClick)
 	}
 }
+
+// TestResumeAfterStalledReplansAndHandlesScreenChange 复现 stalled 后 resume_id 续跑：注入换策略纠偏提示，并在页面已变时按新屏重规划。
+func TestResumeAfterStalledReplansAndHandlesScreenChange(t *testing.T) {
+	shopStuckTree := `[1] TextView "Aqara官方旗舰店" [0,100,1080,220]` + "\n" + `[2] ImageView "店内放大镜" click [940,120,1040,200]`
+	searchResultTree := `[10] TextView "Aqara C200隐藏款 680元 400+人付款" click [0,260,1080,520]`
+
+	var (
+		mu          sync.Mutex
+		phase       = 1
+		llmStep     int
+		seenPrompts []string
+		curTree     = shopStuckTree
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []agentMessage `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		if len(body.Messages) > 1 {
+			seenPrompts = append(seenPrompts, body.Messages[1].Content)
+		}
+		p := phase
+		step := llmStep
+		llmStep++
+		mu.Unlock()
+
+		var reply string
+		if p == 1 {
+			// 第 1 轮在无搜索框的店内页连调 3 次 search -> stalled 并保存 lastBlockAction=search
+			reply = `{"action":"search","query":"C200"}`
+		} else if step == 0 {
+			// 第 2 轮（同页 resume）：看到换策略纠偏后改用 click 点放大镜进入结果页
+			reply = `{"action":"click","node_id":2,"reason":"换策略直接点店内搜索图标"}`
+		} else {
+			reply = `{"action":"done","summary":"已进入结果页找到商品"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "click" {
+			curTree = searchResultTree
+		}
+		return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text1, isErr1 := callTool(t, app, ctx, "phone_agent", map[string]any{"goal": "在官旗搜C200"})
+	if isErr1 {
+		t.Fatalf("round 1 error: %s", text1)
+	}
+	var out1 map[string]any
+	_ = json.Unmarshal([]byte(text1), &out1)
+	if out1["status"] != "stalled" {
+		t.Fatalf("expected round 1 stalled, got %+v", out1)
+	}
+	resumeID, _ := out1["resume_id"].(string)
+	if resumeID == "" {
+		t.Fatalf("expected resume_id after stalled, got %+v", out1)
+	}
+
+	mu.Lock()
+	phase = 2
+	llmStep = 0
+	promptStart := len(seenPrompts)
+	mu.Unlock()
+
+	text2, isErr2 := callTool(t, app, ctx, "phone_agent", map[string]any{"resume_id": resumeID})
+	if isErr2 {
+		t.Fatalf("round 2 error: %s", text2)
+	}
+	var out2 map[string]any
+	_ = json.Unmarshal([]byte(text2), &out2)
+	if out2["status"] != "done" {
+		t.Fatalf("expected round 2 done after replanning, got %+v", out2)
+	}
+	if lc, _ := out2["llm_calls"].(float64); lc < 2 {
+		t.Fatalf("expected llm_calls >= 2 in resumed run, got %v", out2["llm_calls"])
+	}
+	if len(seenPrompts) <= promptStart || !strings.Contains(seenPrompts[promptStart], "严禁再重复失败动作 search") {
+		t.Fatalf("expected stalled replanning feedback in first resumed prompt, got: %s", seenPrompts[promptStart])
+	}
+}
+
+// TestMultiTaskEvidenceIsolatedPerCard 复现扁平无外层容器的 3 款水饺购物车：验证荠菜/玉米的 evidence 绝不混入上一行白菜的文字。
+func TestMultiTaskEvidenceIsolatedPerCard(t *testing.T) {
+	// 模拟读屏瘦身后无外层 LinearLayout 壳的扁平节点树
+	flatCart := strings.Join([]string{
+		`[11] TextView "白菜鲜猪肉水饺 1kg" [200,200,800,260]`,
+		`[12] TextView "¥19.9" [200,340,360,400]`,
+		`[13] TextView "1" [880,340,940,400]`,
+		`[21] TextView "荠菜鲜猪肉水饺 1kg" [200,440,800,500]`,
+		`[22] TextView "¥19.9" [200,580,360,640]`,
+		`[23] TextView "1" [880,580,940,640]`,
+		`[31] TextView "玉米鲜猪肉水饺 1kg" [200,680,800,740]`,
+		`[32] TextView "¥19.9" [200,820,360,880]`,
+		`[33] TextView "1" [880,820,940,880]`,
+	}, "\n")
+	tasks := []*agentTaskItem{
+		{ID: "t1", VerifyMode: "cart", Status: "acted", Constraint: targetConstraint{Name: "白菜猪肉水饺", Spec: "1kg", Price: "19.9", Quantity: 1}},
+		{ID: "t2", VerifyMode: "cart", Status: "acted", Constraint: targetConstraint{Name: "荠菜猪肉水饺", Spec: "1kg", Price: "19.9", Quantity: 1}},
+		{ID: "t3", VerifyMode: "cart", Status: "acted", Constraint: targetConstraint{Name: "玉米猪肉水饺", Spec: "1kg", Price: "19.9", Quantity: 1}},
+	}
+	v, miss, mis := verifyItemsAgainstScreen(parseTreeNodes(flatCart), nil, tasks, map[string]*ledgerEntry{})
+	if len(v) != 3 || len(miss) != 0 || len(mis) != 0 {
+		t.Fatalf("expected 3 verified, got v=%v miss=%v mis=%v", v, miss, mis)
+	}
+	if !strings.Contains(tasks[0].Evidence, "白菜") {
+		t.Fatalf("task 0 evidence missing 白菜: %q", tasks[0].Evidence)
+	}
+	if !strings.Contains(tasks[1].Evidence, "荠菜") || strings.Contains(tasks[1].Evidence, "白菜") {
+		t.Fatalf("task 1 evidence leaked 白菜 or missed 荠菜: %q", tasks[1].Evidence)
+	}
+	if !strings.Contains(tasks[2].Evidence, "玉米") || strings.Contains(tasks[2].Evidence, "白菜") || strings.Contains(tasks[2].Evidence, "荠菜") {
+		t.Fatalf("task 2 evidence leaked sibling card text: %q", tasks[2].Evidence)
+	}
+}

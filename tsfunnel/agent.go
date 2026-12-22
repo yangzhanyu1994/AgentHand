@@ -725,12 +725,12 @@ func lookupNodeLine(treeText string, nodeID int) string {
 	return ""
 }
 
-// checkAgentActionRisk 双层校验本地代理动作是否命中支付/删除/发送等高风险词。
+// checkAgentActionRisk 双层校验本地代理动作是否命中支付/删除/发送等高风险词（仅检查目标控件本身文案，不扫描 model reason 或销量文案）。
 func checkAgentActionRisk(act agentAction, treeText string) (category, matched string, risky bool) {
 	if act.Action != "click" && !(act.Action == "type" && act.Submit) {
 		return "", "", false
 	}
-	fields := []string{act.Desc, act.Hint, act.Reason}
+	fields := []string{act.Desc, act.Hint}
 	if act.Action == "click" {
 		fields = append([]string{act.Text}, fields...)
 	}
@@ -744,7 +744,14 @@ func checkAgentActionRisk(act agentAction, treeText string) (category, matched s
 	}
 	if act.HasNodeID {
 		if line := lookupNodeLine(treeText, act.NodeID); line != "" {
-			if c, kw, hit := matchRiskKeywords(line); hit {
+			if parsed := parseTreeNodes(line); len(parsed) == 1 {
+				n := parsed[0]
+				for _, f := range []string{n.Text, n.Desc, n.Hint} {
+					if c, kw, hit := matchRiskKeywords(f); hit {
+						return c, kw, true
+					}
+				}
+			} else if c, kw, hit := matchRiskKeywords(line); hit {
 				return c, kw, true
 			}
 		}
@@ -1213,6 +1220,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		anySent            bool
 		anyUnknown         bool
 		stepsTaken         int
+		llmCalls           int
 		auxUsed            int
 		consecutiveBlocked int
 		doneGateBlocks     int
@@ -1230,10 +1238,17 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		trace              []map[string]any
 		blockedEvents      []map[string]any
 		lastBlockReason    string
+		lastBlockAction    string
+		resumedStalled     bool
+		priorStalledCount  int
+		priorBlockAction   string
+		priorBlockReason   string
+		priorScreenFP      string
 	)
 
 	recordBlock := func(actionName, reason string) {
 		lastBlockReason = reason
+		lastBlockAction = actionName
 		blockedEvents = append(blockedEvents, map[string]any{
 			"action": actionName,
 			"reason": clipRunes(reason, 160),
@@ -1243,7 +1258,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 	}
 
-	// 断点续跑：从已保存会话恢复任务清单、幂等账本、工作记忆与已访问指纹，不重做已完成项
+	// 断点续跑：从已保存会话恢复任务清单、幂等账本、工作记忆与上轮受阻诊断，不重做已完成项
 	if resumedSession != nil {
 		openedPkg = resumedSession.OpenedPkg
 		for _, f := range resumedSession.Findings {
@@ -1269,6 +1284,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			collectedItems = append([]any(nil), resumedSession.CollectedItems...)
 			collectedJSON = clipRunes(string(compactJSON(collectedItems)), agentMaxItemsChars)
 		}
+		resumedStalled = resumedSession.LastStatus == "stalled"
+		priorStalledCount = resumedSession.StalledCount
+		priorBlockAction = resumedSession.LastBlockAction
+		priorBlockReason = resumedSession.LastBlockReason
+		priorScreenFP = resumedSession.LastScreenFP
 		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
 		history = append(history, appendMsg)
 	}
@@ -1387,6 +1407,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			"summary":     summary,
 			"steps_taken": stepsTaken,
 			"calls":       stepsTaken,
+			"llm_calls":   llmCalls,
 			"duration_ms": a.now().Sub(started).Milliseconds(),
 			"model":       cfg.Model,
 			"trace":       trace,
@@ -1435,17 +1456,30 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if resumable || status == "need_user" || status == "blocked_high_risk" {
 			if a.localAgent.sessions != nil {
 				sid := resumeID
+				nextStalledCount := 0
+				if status == "stalled" {
+					if stepsTaken == 0 && resumedStalled {
+						nextStalledCount = priorStalledCount + 1
+					} else {
+						nextStalledCount = 1
+					}
+				}
 				savedID := a.localAgent.sessions.save(&agentSession{
-					ID:             sid,
-					ClientID:       caller.ClientID,
-					Goal:           goal,
-					OpenedPkg:      openedPkg,
-					Findings:       append([]string(nil), findings...),
-					Checklist:      append([]string(nil), checklist...),
-					Tasks:          tasks,
-					Ledger:         ledger,
-					VisitedTargets: append([]string(nil), visitedTargets...),
-					CollectedItems: collectedItems,
+					ID:              sid,
+					ClientID:        caller.ClientID,
+					Goal:            goal,
+					OpenedPkg:       openedPkg,
+					Findings:        append([]string(nil), findings...),
+					Checklist:       append([]string(nil), checklist...),
+					Tasks:           tasks,
+					Ledger:          ledger,
+					VisitedTargets:  append([]string(nil), visitedTargets...),
+					CollectedItems:  collectedItems,
+					LastStatus:      status,
+					LastBlockAction: lastBlockAction,
+					LastBlockReason: lastBlockReason,
+					LastScreenFP:    screenFingerprint(lastScreen),
+					StalledCount:    nextStalledCount,
 				})
 				res["resume_id"] = savedID
 			}
@@ -1529,6 +1563,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if json.Unmarshal(raw, &m) == nil && m != nil {
 			lastScreen = extractScreenFromRPC(m)
 		}
+		// 断点续跑时对比当前屏与上次受阻屏：页面已变按新状态重规划，未变且上次 stalled 则强制换策略
+		if resumedSession != nil {
+			newFP := screenFingerprint(lastScreen)
+			if priorScreenFP != "" && newFP != "" && newFP != priorScreenFP {
+				visitedTargets = nil
+				visitedSet = map[string]bool{}
+				guardFeedback = "已从断点续跑，且当前页面已发生变化；请直接基于当前最新屏幕树重新规划下一步，不要照搬旧页面步骤。"
+			} else if resumedStalled {
+				if priorStalledCount >= 2 {
+					guardFeedback = fmt.Sprintf(
+						"已连续 %d 次在同一页面受阻（上次动作 %s 失败：%s）。严禁再重复 %s！请立即换完全不同的路径：先用 back 退回上一页搜索结果，或用 read_list 采集列表定位，或改用普通 click 点击搜索图标/商品。",
+						priorStalledCount, priorBlockAction, clipRunes(priorBlockReason, 60), priorBlockAction,
+					)
+				} else {
+					guardFeedback = fmt.Sprintf(
+						"上一轮在当前页面因「%s」受阻（stalled），本轮严禁再重复失败动作 %s！请立即换策略：改用普通 click 点击页面内搜索图标/具体商品、用 read_list 采集列表，或用 back 退回上一页重新定位。",
+						clipRunes(priorBlockReason, 70), priorBlockAction,
+					)
+				}
+			}
+		}
 	}
 
 	macroState := &agentRunState{
@@ -1606,6 +1661,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				}
 			}
 			llmCtx, llmCancel := context.WithTimeout(runCtx, stepTO)
+			llmCalls++
 			reply, _, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, 512)
 			llmCancel()
 			if err != nil {
