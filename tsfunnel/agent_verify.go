@@ -2,7 +2,9 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -127,13 +129,79 @@ func detectUnreadableEmptyScreen(sc map[string]any) (unreadable bool, detail str
 			}
 		}
 	}
-	if len(nodes) <= 8 && textNodes == 0 {
+	if textNodes == 0 {
 		if len(ids) > 0 {
 			return true, fmt.Sprintf("无障碍树仅含 %d 个无文字空壳节点（%s），疑似 Weex/WebView/Canvas 自绘页", len(nodes), strings.Join(ids, ", "))
 		}
 		return true, fmt.Sprintf("无障碍树仅含 %d 个无文字空壳节点，疑似 Weex/WebView/Canvas 自绘页", len(nodes))
 	}
 	return false, ""
+}
+
+// visionShot 缓存单张带网格的屏幕截图及其像素映射信息，供视觉兜底循环与 MCP 响应复用。
+type visionShot struct {
+	Base64   string
+	MIME     string
+	ID       string
+	Width    int
+	Height   int
+	GridStep int
+	Hash     string
+	ScreenFP string
+	Image    map[string]any
+	Meta     map[string]any
+}
+
+// parseVisionShot 解析 phone_screenshot 返回的原始 JSON，生成带内容哈希的 visionShot。
+func parseVisionShot(raw json.RawMessage, screenFP string) *visionShot {
+	img, meta := screenshotContent(raw)
+	if img == nil {
+		return nil
+	}
+	data, _ := img["data"].(string)
+	if data == "" {
+		return nil
+	}
+	mime, _ := img["mimeType"].(string)
+	if mime == "" {
+		mime = "image/jpeg"
+	}
+	id, _ := meta["screenshot_id"].(string)
+	w, _ := asInt64(meta["image_width"])
+	h, _ := asInt64(meta["image_height"])
+	gs, _ := asInt64(meta["grid_step"])
+	sum := sha256.Sum256([]byte(data))
+	return &visionShot{
+		Base64:   data,
+		MIME:     mime,
+		ID:       id,
+		Width:    int(w),
+		Height:   int(h),
+		GridStep: int(gs),
+		Hash:     hex.EncodeToString(sum[:])[:16],
+		ScreenFP: screenFP,
+		Image:    img,
+		Meta:     meta,
+	}
+}
+
+// isVisionUnsupportedError 判断模型返回的 HTTP 错误是否明确表明不支持多模态图片输入。
+func isVisionUnsupportedError(statusCode int, err error) bool {
+	if err == nil || (statusCode != 400 && statusCode != 415 && statusCode != 422) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, kw := range []string{
+		"image_url", "multimodal", "vision", "unknown variant",
+		"does not support image", "not support image", "unsupported content",
+		"invalid content", "expected a string", "must be a string",
+		"image input", "not a multimodal", "does not support vision",
+	} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseTreeNodes 将紧凑屏幕树解析为节点列表。

@@ -427,7 +427,9 @@ func TestPhoneAgentMultiOrderChecklistAndVisitedDedup(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		if len(body.Messages) > 1 {
-			prompts = append(prompts, body.Messages[1].Content)
+			if s, ok := body.Messages[1].Content.(string); ok {
+				prompts = append(prompts, s)
+			}
 		}
 		idx := llmStep
 		llmStep++
@@ -586,7 +588,9 @@ func TestPhoneAgentTruncatedScreenAutoRefetchesFullTree(t *testing.T) {
 		turn := llmTurn
 		llmTurn++
 		if turn == 1 && len(body.Messages) > 1 {
-			secondPrompt = body.Messages[1].Content
+			if s, ok := body.Messages[1].Content.(string); ok {
+				secondPrompt = s
+			}
 		}
 		mu.Unlock()
 		reply := `{"action":"click","node_id":10,"reason":"进物流页"}`

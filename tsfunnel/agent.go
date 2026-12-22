@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -432,7 +433,7 @@ func (a *App) handleControlAgentTest(w http.ResponseWriter, r *http.Request) {
 
 type agentMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
 }
 
 func (s *localAgentStore) chatCompletion(ctx context.Context, cfg localAgentConfig, messages []agentMessage, maxTokens int) (string, int, error) {
@@ -529,6 +530,17 @@ type agentAction struct {
 	Price      string           `json:"price,omitempty"`
 	Quantity   int              `json:"quantity,omitempty"`
 	Expect     targetConstraint `json:"expect,omitempty"`
+}
+
+// parseRoundedCoord 兼容视觉模型输出的整型或浮点像素坐标（非负值四舍五入取整）。
+func parseRoundedCoord(raw any) (int, bool) {
+	if n, ok := asInt64(raw); ok && n >= 0 {
+		return int(n), true
+	}
+	if f, ok := raw.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 {
+		return int(math.Round(f)), true
+	}
+	return 0, false
 }
 
 // parseFlexNodeID 兼容模型输出的整型 12 或字符串 "12" / "n12" / "[12]"。
@@ -695,11 +707,11 @@ func parseAgentAction(raw string) (agentAction, error) {
 	if n, ok := asInt64(m["max_scrolls"]); ok {
 		act.MaxScrolls = int(n)
 	}
-	x, okX := asInt64(m["x"])
-	y, okY := asInt64(m["y"])
+	x, okX := parseRoundedCoord(m["x"])
+	y, okY := parseRoundedCoord(m["y"])
 	if okX && okY {
-		act.X = int(x)
-		act.Y = int(y)
+		act.X = x
+		act.Y = y
 		act.HasCoords = true
 	}
 	return act, nil
@@ -960,6 +972,7 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 - {"action":"verify_items","reason":"在购物车/结果页核验全部目标的名称/规格/价格/数量"}
 【基础原子动作】
 - {"action":"click","node_id":12,"expect":{"name":"可选:校验所属卡片"},"reason":"点击","note":"可选:记录本页事实","checklist":["可选:更新进度"]}
+- {"action":"click","x":270,"y":610,"reason":"视觉坐标点击"} （仅在无可读节点/截图视觉模式下使用，按截图网格像素坐标填写）
 - {"action":"type","node_id":12,"text":"关键词","submit":true,"reason":"输入"}
 - {"action":"scroll","direction":"down","reason":"向下翻看"} （up/down/left/right）
 - {"action":"read_list","max_scrolls":2,"reason":"采集列表"} （别名 scroll_collect）
@@ -980,7 +993,8 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 7. 一旦 verify_items 返回全部任务核验通过，下一步必须立刻返回 done（并将 checklist 已完成项标为 [已查]），严禁重复调用 verify_items。
 8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。
 9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。
-10. 发送消息/私信属于不可逆写操作：点击发送或 type(submit=true) 后，若输入框已清空或会话中出现该消息即视为发送成功，严禁再次输入或重发；如未立即看到气泡，先 wait 或滚动确认，绝不重复发送。`
+10. 发送消息/私信属于不可逆写操作：点击发送或 type(submit=true) 后，若输入框已清空或会话中出现该消息即视为发送成功，严禁再次输入或重发；如未立即看到气泡，先 wait 或滚动确认，绝不重复发送。
+11. 若当前附带了带网格的屏幕截图（自绘/空树页面），请直接看图按网格像素坐标使用 {"action":"click","x":...,"y":...} 点击（如弹窗关闭 × 按钮或目标条目）、或用 scroll 滚动、或直接输出 done 总结画面内容；仍严禁点击支付/删除/发送等高风险按钮。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1258,11 +1272,17 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		priorBlockAction    string
 		priorBlockReason    string
 		priorScreenFP       string
-		sawUnreadableDetail string
-		skuPickerPending    bool
-		addSubmitted        bool
-		addToastSeen        bool
-		lastTypedText       string
+		sawUnreadableDetail  string
+		skuPickerPending     bool
+		addSubmitted         bool
+		addToastSeen         bool
+		lastTypedText        string
+		visionMode           bool
+		visionUnsupported    bool
+		visionFallbackStatus string
+		visionSteps          int
+		activeVisionShot     *visionShot
+		sameVisionHashCount  int
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1366,6 +1386,25 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			params = cloned
 		}
 		return a.callPhoneRPCBudget(c, action, params, caller, ttl, budgetMs)
+	}
+
+	// captureVisionShot 拍摄带网格坐标的屏幕截图并按无障碍树指纹复用缓存，避免重复拍图。
+	captureVisionShot := func(force bool) *visionShot {
+		curTreeFP := screenFingerprint(lastScreen)
+		if !force && activeVisionShot != nil && activeVisionShot.ScreenFP == curTreeFP {
+			return activeVisionShot
+		}
+		sctx, scancel := context.WithTimeout(runCtx, 6*time.Second)
+		sraw, serr := callScreenRPC(sctx, "screenshot", map[string]any{"grid": true, "max_width": 540}, 6000)
+		scancel()
+		if serr != nil {
+			return nil
+		}
+		shot := parseVisionShot(sraw, curTreeFP)
+		if shot != nil {
+			activeVisionShot = shot
+		}
+		return shot
 	}
 
 	// 当 click/open_app 返回被截断（truncated=true）或极稀疏（WebView 仍在渲染）时，自动补抓全量树保留不可点纯文本。
@@ -1565,6 +1604,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if !shouldClose && lastScreen != nil {
 			res["screen"] = lastScreen
 		}
+		if visionFallbackStatus != "" {
+			res["vision_fallback"] = visionFallbackStatus
+		}
+		if visionSteps > 0 {
+			res["vision_steps"] = visionSteps
+		}
 		// 当因不可读空容器页（Weex/Canvas）或需机主/云端视觉确认而停下时，顶层明确返回 unreadable 字段并自动附带截图
 		_, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
 		effectiveUnreadable := firstNonEmpty(unreadableDetail, sawUnreadableDetail)
@@ -1575,8 +1620,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		needAttachShot := !shouldClose && (errCode == "" || errCode == "add_to_cart_not_submitted") &&
 			(status == "need_user" || (effectiveUnreadable != "" && status != "done"))
 		if needAttachShot && !a.isPaused() && !a.callerRevoked(caller) {
+			if activeVisionShot != nil && activeVisionShot.ScreenFP == screenFingerprint(lastScreen) && activeVisionShot.Image != nil {
+				res["screenshot"] = activeVisionShot.Meta
+				return imageResult(id, activeVisionShot.Image, marshalResult(res))
+			}
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
-			sraw, serr := callScreenRPC(sctx, "screenshot", nil, 5000)
+			sraw, serr := callScreenRPC(sctx, "screenshot", map[string]any{"grid": true, "max_width": 540}, 5000)
 			scancel()
 			if serr == nil {
 				if img, meta := screenshotContent(sraw); img != nil {
@@ -1751,13 +1800,39 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		)
 		guardFeedback = ""
 
+		unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
+		if unreadableNow {
+			sawUnreadableDetail = unreadableDetail
+		}
+		usedVisionInThisCall := false
+		prevShotHash := ""
+		var userMessage agentMessage = agentMessage{Role: "user", Content: userPrompt}
+		if !visionUnsupported && (unreadableNow || (sameFPAuxCount >= 1 && (lastAuxAction == "wait" || lastAuxAction == "get_tree"))) {
+			visionMode = true
+			if shot := captureVisionShot(false); shot != nil {
+				usedVisionInThisCall = true
+				prevShotHash = shot.Hash
+				visionHint := fmt.Sprintf("\n\n【视觉兜底模式】当前页面无障碍树不可读或无推进（%s）。已附带带坐标网格的屏幕截图（分辨率 %dx%d，网格间距 %dpx）。请直接看图操作：点击请输出截图内像素坐标 {\"action\":\"click\",\"x\":0..%d,\"y\":0..%d,\"reason\":\"...\"}（例如弹窗关闭 × 按钮或目标条目），滚动用 scroll，已看清结果可直接输出 done 总结。",
+					firstNonEmpty(unreadableDetail, "连续等待/刷新无变化"),
+					shot.Width, shot.Height, shot.GridStep,
+					max(0, shot.Width-1), max(0, shot.Height-1))
+				userMessage = agentMessage{
+					Role: "user",
+					Content: []map[string]any{
+						{"type": "text", "text": userPrompt + visionHint},
+						{"type": "image_url", "image_url": map[string]any{"url": "data:" + shot.MIME + ";base64," + shot.Base64}},
+					},
+				}
+			}
+		}
+
 		var (
 			act      agentAction
 			parseErr error
 		)
 		messages := []agentMessage{
 			{Role: "system", Content: agentSystemPrompt},
-			{Role: "user", Content: userPrompt},
+			userMessage,
 		}
 		for attempt := 0; attempt < 2; attempt++ {
 			stepTO := agentStepLLMTimeout
@@ -1768,13 +1843,34 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 			llmCtx, llmCancel := context.WithTimeout(runCtx, stepTO)
 			llmCalls++
-			reply, _, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, 512)
+			reply, statusCode, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, 512)
 			llmCancel()
+			if err != nil && usedVisionInThisCall && isVisionUnsupportedError(statusCode, err) {
+				visionUnsupported = true
+				visionMode = false
+				usedVisionInThisCall = false
+				visionFallbackStatus = "model_no_vision"
+				if unreadableNow && activeVisionShot != nil {
+					msg := fmt.Sprintf("当前页面为不可读自绘页（%s），且本地模型 %s 不支持图片输入；已自动附带坐标网格截图供云端直接看图操作（切换为支持视觉的模型可开启端侧自动视觉处理）", unreadableDetail, cfg.Model)
+					return finish("need_user", buildPartialSummary(msg), "", "", nil, map[string]any{
+						"needs_visual_verify": true,
+					})
+				}
+				// 非完全空壳页：回退纯文本静默重试一次，无缝继续执行
+				messages[1] = agentMessage{Role: "user", Content: userPrompt}
+				llmCtx2, llmCancel2 := context.WithTimeout(runCtx, stepTO)
+				llmCalls++
+				reply, _, err = a.localAgent.chatCompletion(llmCtx2, cfg, messages, 512)
+				llmCancel2()
+			}
 			if err != nil {
 				if runCtx.Err() != nil {
 					return finish("timeout", buildPartialSummary(fmt.Sprintf("执行超时（已完成 %d 步）", stepsTaken)), "", "", nil, nil)
 				}
 				return finish("error", buildPartialSummary("本地代理调用模型失败"), "local_agent_llm_error", err.Error(), nil, nil)
+			}
+			if usedVisionInThisCall {
+				visionFallbackStatus = "used"
 			}
 			act, parseErr = parseAgentAction(reply)
 			if parseErr == nil {
@@ -2183,7 +2279,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 		semSig := semanticActionSignature(act, curTree)
-		saKey := curFP + "|" + semSig
+		effectiveFP := curFP
+		if visionMode && activeVisionShot != nil && activeVisionShot.Hash != "" {
+			effectiveFP = curFP + "|img:" + activeVisionShot.Hash
+		}
+		saKey := effectiveFP + "|" + semSig
 		clickNodeKey := ""
 		useGesture := true
 		retriedWithAccessibility := false
@@ -2263,8 +2363,23 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					params["prefer_gesture"] = true
 				}
 			} else if act.HasCoords {
-				params["x"] = act.X
-				params["y"] = act.Y
+				cx, cy := act.X, act.Y
+				if activeVisionShot != nil && activeVisionShot.ID != "" && activeVisionShot.Width > 0 && activeVisionShot.Height > 0 {
+					if cx < 0 {
+						cx = 0
+					} else if cx >= activeVisionShot.Width {
+						cx = activeVisionShot.Width - 1
+					}
+					if cy < 0 {
+						cy = 0
+					} else if cy >= activeVisionShot.Height {
+						cy = activeVisionShot.Height - 1
+					}
+					params["coord_space"] = "screenshot"
+					params["screenshot_id"] = activeVisionShot.ID
+				}
+				params["x"] = cx
+				params["y"] = cy
 			} else {
 				if act.Text != "" {
 					params["text"] = act.Text
@@ -2538,6 +2653,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
+		// 视觉模式下动作执行后核验：若恢复可读树则自动退出视觉模式；否则重拍新截图按哈希核验推进
+		stepVisualChanged := false
+		if usedVisionInThisCall && !isAuxAction && errCode == "" {
+			visionSteps++
+			stillUnreadable, _ := detectUnreadableEmptyScreen(lastScreen)
+			if !stillUnreadable && screenFingerprint(lastScreen) != curFP {
+				visionMode = false
+				activeVisionShot = nil
+				sameVisionHashCount = 0
+				stepVisualChanged = true
+			} else if nextShot := captureVisionShot(true); nextShot != nil && prevShotHash != "" {
+				if nextShot.Hash != prevShotHash {
+					sameVisionHashCount = 0
+					stepVisualChanged = true
+				} else {
+					sameVisionHashCount++
+					guardFeedback = fmt.Sprintf("刚才视觉操作(%s)后屏幕截图与之前完全一致（无画面推进），请核对最新网格坐标、尝试关闭弹窗或返回，严禁重复点击同一无效位置。", act.Action)
+				}
+			}
+		}
+
 		// 进入无障碍不可读空容器页（如淘宝 Weex 购物车）时，严格区分「已提交加购待视觉核验」与「根本未提交加购直接报失败」
 		if !isAuxAction && errCode == "" {
 			if unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen); unreadableNow {
@@ -2668,6 +2804,14 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		if plainSendVerified {
 			stepTrace["send_verified"] = true
+		}
+		if usedVisionInThisCall {
+			stepTrace["vision_mode"] = true
+			stepTrace["visual_changed"] = stepVisualChanged
+			if act.Action == "click" && act.HasCoords {
+				stepTrace["x"] = act.X
+				stepTrace["y"] = act.Y
+			}
 		}
 		if act.Reason != "" {
 			stepTrace["reason"] = clipText(act.Reason, 60)

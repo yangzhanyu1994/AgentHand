@@ -46,7 +46,9 @@ func TestTargetBindingBlocksSimilarWrongItem(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		if len(body.Messages) > 1 {
-			prompts = append(prompts, body.Messages[1].Content)
+			if s, ok := body.Messages[1].Content.(string); ok {
+				prompts = append(prompts, s)
+			}
 		}
 		idx := llmStep
 		llmStep++
@@ -292,7 +294,9 @@ func TestDoneGateBlocksUnverifiedWriteAndSupportsRollback(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		if len(body.Messages) > 1 {
-			prompts = append(prompts, body.Messages[1].Content)
+			if s, ok := body.Messages[1].Content.(string); ok {
+				prompts = append(prompts, s)
+			}
 		}
 		i := llmStep
 		llmStep++
@@ -1007,7 +1011,9 @@ func TestResumeAfterStalledReplansAndHandlesScreenChange(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		if len(body.Messages) > 1 {
-			seenPrompts = append(seenPrompts, body.Messages[1].Content)
+			if s, ok := body.Messages[1].Content.(string); ok {
+				seenPrompts = append(seenPrompts, s)
+			}
 		}
 		p := phase
 		step := llmStep
@@ -1610,7 +1616,9 @@ func TestNoEffectClickAutoUpgradesToGestureAndBlacklistsCoveredNode(t *testing.T
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		if len(body.Messages) > 1 {
-			seenPrompts = append(seenPrompts, body.Messages[1].Content)
+			if s, ok := body.Messages[1].Content.(string); ok {
+				seenPrompts = append(seenPrompts, s)
+			}
 		}
 		i := llmStep
 		llmStep++
@@ -2383,5 +2391,269 @@ func TestSendMessageLedgerPersistsAcrossResumeAndAllowsDifferentText(t *testing.
 	}
 	if len(sentMsgs) != 2 || sentMsgs[0] != "你在干嘛呢。" || sentMsgs[1] != "晚点聊" {
 		t.Fatalf("expected exactly [你在干嘛呢。, 晚点聊], got %v; out2=%s", sentMsgs, text2)
+	}
+}
+
+// TestVisionFallbackDismissesPopupAndResumesTreeMode 复现小象超市 6 空壳调查弹窗：
+// 自动拍带网格截图并发送多模态消息 -> 模型看图坐标点击关闭 ×（透传 coord_space/screenshot_id）->
+// 恢复可读「我的」页面后自动退出视觉模式，下一步恢复纯文本请求完成 done。
+func TestVisionFallbackDismissesPopupAndResumesTreeMode(t *testing.T) {
+	popupTree := strings.Join([]string{
+		`[1] FrameLayout [0,0,1080,2400]`,
+		`[2] ViewGroup [40,300,1040,2100]`,
+		`[3] FrameLayout [40,300,1040,2100]`,
+		`[4] View [80,400,1000,1900]`,
+		`[5] ImageView [480,1950,600,2070]`,
+		`[6] ViewGroup [0,2200,1080,2400]`,
+	}, "\n")
+	mineTree := strings.Join([]string{
+		`[10] TextView "我的" [40,120,200,200]`,
+		`[11] TextView "待收货 1" [40,400,320,480]`,
+		`[12] TextView "会员中心" [40,560,360,640]`,
+	}, "\n")
+
+	var (
+		mu              sync.Mutex
+		llmCall         int
+		seenContentKind []string
+		clickParams     map[string]any
+		shotCalled      int
+		curTree         = popupTree
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		kind := "other"
+		if len(body.Messages) >= 2 {
+			switch body.Messages[1].Content.(type) {
+			case string:
+				kind = "string"
+			case []any:
+				kind = "multimodal"
+			}
+		}
+		mu.Lock()
+		seenContentKind = append(seenContentKind, kind)
+		i := llmCall
+		llmCall++
+		mu.Unlock()
+		reply := `{"action":"done","summary":"已关闭弹窗并进入我的页面"}`
+		if i == 0 {
+			reply = `{"action":"click","x":480.2,"y":280.6,"reason":"关闭调查弹窗"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			shotCalled++
+			return map[string]any{
+				"base64":        "UE9QVVBfSU1H",
+				"mime_type":     "image/jpeg",
+				"screenshot_id": "s-popup",
+				"image_width":   540,
+				"image_height":  1200,
+				"grid_step":     90,
+			}
+		case "click":
+			clickParams = req.Params
+			curTree = mineTree
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 3, "tree": curTree}}
+		default:
+			return map[string]any{"screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 6, "tree": curTree}}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "进小象超市我的页面",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" || out["vision_fallback"] != "used" {
+		t.Fatalf("expected status=done and vision_fallback=used, got %+v", out)
+	}
+	if vs, _ := out["vision_steps"].(float64); vs != 1 {
+		t.Fatalf("expected vision_steps=1, got %v", out["vision_steps"])
+	}
+	if shotCalled != 1 {
+		t.Fatalf("expected 1 screenshot captured, got %d", shotCalled)
+	}
+	if clickParams["coord_space"] != "screenshot" || clickParams["screenshot_id"] != "s-popup" {
+		t.Fatalf("expected screenshot coord_space and screenshot_id forwarded, got %+v", clickParams)
+	}
+	if clickParams["x"] != float64(480) || clickParams["y"] != float64(281) {
+		t.Fatalf("expected rounded coords (480,281), got (%v,%v)", clickParams["x"], clickParams["y"])
+	}
+	if len(seenContentKind) != 2 || seenContentKind[0] != "multimodal" || seenContentKind[1] != "string" {
+		t.Fatalf("expected [multimodal, string] messages after popup dismissed, got %v", seenContentKind)
+	}
+}
+
+// TestVisionFallbackReadsOutlookSelfDrawnListAndVerifiesScroll 复现 Outlook >8 个无文字空壳自绘邮件列表：
+// 放宽 >8 节点空壳识别 -> 第 1 步看图滚屏 -> 动作后重拍第 2 张不同哈希截图验证 visual_changed=true -> 第 2 步看图汇总 done。
+func TestVisionFallbackReadsOutlookSelfDrawnListAndVerifiesScroll(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 12; i++ {
+		lines = append(lines, fmt.Sprintf(`[%d] ViewGroup [0,%d,1080,%d]`, i, (i-1)*180, i*180))
+	}
+	outlookTree := strings.Join(lines, "\n")
+
+	var (
+		mu      sync.Mutex
+		llmCall int
+		shotSeq int
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		mu.Unlock()
+		reply := `{"action":"done","summary":"已读取两屏 Outlook 邮件列表"}`
+		if i == 0 {
+			reply = `{"action":"scroll","direction":"down","reason":"向下翻看更多邮件"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			shotSeq++
+			b64 := "T1VUTE9PS19QMQ=="
+			if shotSeq >= 2 {
+				b64 = "T1VUTE9PS19QMg=="
+			}
+			return map[string]any{
+				"base64":        b64,
+				"mime_type":     "image/jpeg",
+				"screenshot_id": fmt.Sprintf("s-ol-%d", shotSeq),
+				"image_width":   540,
+				"image_height":  1200,
+				"grid_step":     90,
+			}
+		case "scroll":
+			return map[string]any{"outcome": outcomeSent, "window_changed": false, "screen": map[string]any{"package": "com.microsoft.office.outlook", "node_count": 12, "tree": outlookTree}}
+		default:
+			return map[string]any{"screen": map[string]any{"package": "com.microsoft.office.outlook", "node_count": 12, "tree": outlookTree}}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "查看 Outlook 邮件列表",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" || out["vision_fallback"] != "used" {
+		t.Fatalf("expected status=done and vision_fallback=used, got %+v", out)
+	}
+	if vs, _ := out["vision_steps"].(float64); vs != 1 {
+		t.Fatalf("expected vision_steps=1, got %v", out["vision_steps"])
+	}
+	if !strings.Contains(text, `"vision_mode":true`) || !strings.Contains(text, `"visual_changed":true`) {
+		t.Fatalf("expected vision_mode=true and visual_changed=true in trace, got %s", text)
+	}
+	if shotSeq != 2 {
+		t.Fatalf("expected 2 screenshots (before + after scroll), got %d", shotSeq)
+	}
+}
+
+// TestVisionFallbackGracefullyDegradesOnTextOnlyModel 复现纯文本模型（如 deepseek-chat）遇自绘页：
+// 收到 HTTP 400 image_url 不支持时零崩溃、不空转 8 步，直接秒出带网格截图并标记 vision_fallback=model_no_vision。
+func TestVisionFallbackGracefullyDegradesOnTextOnlyModel(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 10; i++ {
+		lines = append(lines, fmt.Sprintf(`[%d] ViewGroup [0,%d,1080,%d]`, i, (i-1)*200, i*200))
+	}
+	outlookTree := strings.Join(lines, "\n")
+
+	var (
+		mu         sync.Mutex
+		shotCalled int
+		llmCalled  int
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		llmCalled++
+		mu.Unlock()
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]any{"message": "unknown variant image_url, expected text"},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "screenshot" {
+			shotCalled++
+			return map[string]any{
+				"base64":        "REVFUFNFRUtfRkFMTEJBQ0s=",
+				"mime_type":     "image/jpeg",
+				"screenshot_id": "s-ds",
+				"image_width":   540,
+				"image_height":  1200,
+				"grid_step":     90,
+			}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.microsoft.office.outlook", "node_count": 10, "tree": outlookTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	resp := app.handleRPC(ctx, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "phone_agent",
+			"arguments": map[string]any{
+				"goal":         "读取 Outlook 收件箱",
+				"verify_write": false,
+			},
+		},
+	})
+	result := resp["result"].(map[string]any)
+	contents := result["content"].([]map[string]any)
+	var hasImg bool
+	var jsonText string
+	for _, c := range contents {
+		if c["type"] == "image" && c["data"] == "REVFUFNFRUtfRkFMTEJBQ0s=" {
+			hasImg = true
+		}
+		if c["type"] == "text" {
+			jsonText = c["text"].(string)
+		}
+	}
+	if !hasImg || shotCalled != 1 {
+		t.Fatalf("expected cached grid screenshot attached without re-capturing, hasImg=%v shotCalled=%d", hasImg, shotCalled)
+	}
+	if llmCalled != 1 {
+		t.Fatalf("expected immediate graceful degrade in 1 llm call, got %d", llmCalled)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(jsonText), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "need_user" || out["unreadable_page"] != true || out["vision_fallback"] != "model_no_vision" || out["needs_visual_verify"] != true {
+		t.Fatalf("expected graceful need_user/model_no_vision response, got %+v", out)
 	}
 }
