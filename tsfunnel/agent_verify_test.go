@@ -2657,3 +2657,264 @@ func TestVisionFallbackGracefullyDegradesOnTextOnlyModel(t *testing.T) {
 		t.Fatalf("expected graceful need_user/model_no_vision response, got %+v", out)
 	}
 }
+
+// TestVisionModeBlocksABABTabPingPongLoop 复现小象超市自绘页「全部 ↔ 进行中」来回切换 15 步：
+// 即使坐标存在 ±5px 抖动且两张图哈希交替变化，第 4 次形成 A->B->A->B 时必须被硬拦截并提前 stalled。
+func TestVisionModeBlocksABABTabPingPongLoop(t *testing.T) {
+	emptyTree := strings.Join([]string{
+		`[1] FrameLayout [0,0,1080,2400]`,
+		`[2] ViewGroup [0,120,1080,2240]`,
+	}, "\n")
+	replies := []string{
+		`{"action":"click","x":120,"y":260,"reason":"点全部标签"}`,
+		`{"action":"click","x":280,"y":260,"reason":"点进行中标签"}`,
+		`{"action":"click","x":124,"y":262,"reason":"再点全部标签"}`,
+		`{"action":"click","x":276,"y":258,"reason":"再点进行中标签"}`,
+		`{"action":"click","x":282,"y":261,"reason":"继续点进行中"}`,
+		`{"action":"click","x":279,"y":259,"reason":"死磕进行中"}`,
+	}
+	var (
+		mu         sync.Mutex
+		llmCall    int
+		shotSeq    int
+		clickCount int
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			shotSeq++
+			b64 := "VEFCX0Ex"
+			if shotSeq%2 == 0 {
+				b64 = "VEFCX0Iy"
+			}
+			return map[string]any{
+				"base64":        b64,
+				"mime_type":     "image/jpeg",
+				"screenshot_id": fmt.Sprintf("s-tab-%d", shotSeq),
+				"image_width":   540,
+				"image_height":  1200,
+				"grid_step":     90,
+			}
+		case "click":
+			clickCount++
+			return map[string]any{"outcome": outcomeSent, "window_changed": false, "screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 2, "tree": emptyTree}}
+		default:
+			return map[string]any{"screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 2, "tree": emptyTree}}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "查询小象超市订单状态和送达时间",
+		"max_steps":    15,
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "stalled" {
+		t.Fatalf("expected stalled on ABAB tab ping-pong loop, got %+v", out)
+	}
+	if clickCount != 3 {
+		t.Fatalf("expected 4th ABAB click blocked (only 3 real clicks), got %d", clickCount)
+	}
+	if vs, _ := out["vision_steps"].(float64); vs != 3 {
+		t.Fatalf("expected vision_steps=3, got %v", out["vision_steps"])
+	}
+	if rid, _ := out["resume_id"].(string); rid == "" {
+		t.Fatalf("expected resume_id on stalled loop, got %+v", out)
+	}
+	if !strings.Contains(text, "来回切换") {
+		t.Fatalf("expected clear ping-pong block reason in blocked_events, got %s", text)
+	}
+}
+
+// TestVisionModeBlocksDeadSameCoordAreaAfterNoChange 验证视觉点击后截图哈希零变化时，
+// 下一步点击相邻像素（同 48px 桶）会被 deadVisionClicks 立即拦截，改点有效区域正常推进。
+func TestVisionModeBlocksDeadSameCoordAreaAfterNoChange(t *testing.T) {
+	emptyTree := `[1] FrameLayout [0,0,1080,2400]`
+	replies := []string{
+		`{"action":"click","x":300,"y":500,"reason":"点无效区域"}`,
+		`{"action":"click","x":306,"y":504,"reason":"微调再点同区域"}`,
+		`{"action":"click","x":300,"y":820,"reason":"改点下方订单卡片"}`,
+		`{"action":"done","summary":"订单已送达，15:20签收"}`,
+	}
+	var (
+		mu         sync.Mutex
+		llmCall    int
+		realClicks [][2]int
+		shotVal    = "U0FNRV9G UkFNRQ=="
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			return map[string]any{
+				"base64":        shotVal,
+				"mime_type":     "image/jpeg",
+				"screenshot_id": "s-dead",
+				"image_width":   540,
+				"image_height":  1200,
+				"grid_step":     90,
+			}
+		case "click":
+			x := int(req.Params["x"].(float64))
+			y := int(req.Params["y"].(float64))
+			realClicks = append(realClicks, [2]int{x, y})
+			if y > 700 {
+				shotVal = "TUVOVV9DSEFOR0VE"
+			}
+			return map[string]any{"outcome": outcomeSent, "window_changed": false, "screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 1, "tree": emptyTree}}
+		default:
+			return map[string]any{"screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 1, "tree": emptyTree}}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "进小象订单详情",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	_ = json.Unmarshal([]byte(text), &out)
+	if out["status"] != "done" {
+		t.Fatalf("expected done after switching away from dead coord area, got %+v", out)
+	}
+	if len(realClicks) != 2 || realClicks[0] != [2]int{300, 500} || realClicks[1] != [2]int{300, 820} {
+		t.Fatalf("expected 2nd nearby dead click blocked, got realClicks=%v", realClicks)
+	}
+	if !strings.Contains(text, "刚才点击后截图完全无变化") {
+		t.Fatalf("expected dead vision area block reason, got %s", text)
+	}
+}
+
+// TestIncompleteDoneDowngradedToPartialWithResumeAndScreenshot 验证主循环和步数耗尽汇总回合遇到「未获取到」类结果时绝不误报 done，自动降级为 partial。
+func TestIncompleteDoneDowngradedToPartialWithResumeAndScreenshot(t *testing.T) {
+	t.Run("MainLoopIncompleteDone", func(t *testing.T) {
+		var closeCalled bool
+		app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{
+					"content": `{"action":"done","summary":"未获取到订单状态和送达时间","items":[{"title":"小象订单","status":"未获取到"}]}`,
+				}}},
+			})
+		}, func(req bridgeRequest) any {
+			if req.Action == "close_app" {
+				closeCalled = true
+				return map[string]any{"ok": true}
+			}
+			if req.Action == "screenshot" {
+				return map[string]any{"base64": "UEFSVElBTA==", "mime_type": "image/jpeg", "screenshot_id": "s-part", "image_width": 540, "image_height": 1200}
+			}
+			return map[string]any{"screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 2, "tree": "[1] ViewGroup [0,0,1080,2400]"}}
+		})
+
+		ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+		resp := app.handleRPC(ctx, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{
+				"name": "phone_agent",
+				"arguments": map[string]any{
+					"app":          "小象超市",
+					"goal":         "查询订单状态和送达时间",
+					"close_app":    true,
+					"verify_write": false,
+				},
+			},
+		})
+		result := resp["result"].(map[string]any)
+		contents := result["content"].([]map[string]any)
+		var jsonText string
+		for _, c := range contents {
+			if c["type"] == "text" {
+				jsonText = c["text"].(string)
+			}
+		}
+		var out map[string]any
+		_ = json.Unmarshal([]byte(jsonText), &out)
+		if out["status"] != "partial" {
+			t.Fatalf("expected status=partial instead of misleading done, got %+v", out)
+		}
+		if reason, _ := out["incomplete_reason"].(string); reason == "" {
+			t.Fatalf("expected non-empty incomplete_reason, got %+v", out)
+		}
+		if rid, _ := out["resume_id"].(string); rid == "" {
+			t.Fatalf("expected resume_id on partial result, got %+v", out)
+		}
+		if closeCalled {
+			t.Fatalf("must NOT close app on partial result so caller can resume")
+		}
+	})
+
+	t.Run("MaxStepsFinalSummaryIncompleteDone", func(t *testing.T) {
+		var (
+			mu      sync.Mutex
+			llmCall int
+		)
+		app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			i := llmCall
+			llmCall++
+			mu.Unlock()
+			reply := `{"action":"scroll","direction":"down","reason":"向下查看"}`
+			if i >= 1 {
+				reply = `{"action":"done","summary":"步数用尽，未能读取到送达时间","items":[{"title":"订单","status":"未获取到"}]}`
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+			})
+		}, func(req bridgeRequest) any {
+			if req.Action == "scroll" {
+				return map[string]any{"outcome": outcomeSent, "screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 2, "tree": `[1] TextView "订单列表" [40,120,400,200]`}}
+			}
+			return map[string]any{"screen": map[string]any{"package": "com.sankuai.grocery", "node_count": 2, "tree": `[1] TextView "订单列表" [40,120,400,200]`}}
+		})
+
+		ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+		text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+			"goal":         "查询订单送达时间",
+			"max_steps":    1,
+			"verify_write": false,
+		})
+		if isErr {
+			t.Fatalf("unexpected error: %s", text)
+		}
+		var out map[string]any
+		_ = json.Unmarshal([]byte(text), &out)
+		if out["status"] != "partial" {
+			t.Fatalf("expected status=partial when final summary after max_steps is incomplete, got %+v", out)
+		}
+	})
+}

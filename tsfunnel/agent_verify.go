@@ -204,6 +204,84 @@ func isVisionUnsupportedError(statusCode int, err error) bool {
 	return false
 }
 
+// visionCoordBucket 将视觉点击坐标按 48px 网格分桶，合并同一按钮/标签附近的微小像素抖动。
+func visionCoordBucket(x, y int) string {
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	return fmt.Sprintf("%d,%d", x/48, y/48)
+}
+
+// detectVisionCoordLoop 检测视觉坐标点击是否陷入同区域连点或 ABAB 标签乒乓死循环。
+func detectVisionCoordLoop(recentBuckets []string, nextBucket string) (bool, string) {
+	if nextBucket == "" {
+		return false, ""
+	}
+	n := len(recentBuckets)
+	if n >= 2 && recentBuckets[n-1] == nextBucket && recentBuckets[n-2] == nextBucket {
+		return true, "视觉模式连续在同一坐标区域点击且无实质推进，已拦截重复点击；请改点列表卡片正文、滚动页面、按 back 返回，或输出 need_user"
+	}
+	if n >= 3 && recentBuckets[n-1] != recentBuckets[n-2] && recentBuckets[n-1] == recentBuckets[n-3] && nextBucket == recentBuckets[n-2] {
+		return true, "视觉模式检测到在同一组坐标区域之间来回切换（疑似在两个标签/按钮间死循环），已拦截；请立即改点下方列表条目进入详情页、向下滚动页面，或输出 need_user"
+	}
+	if n >= 4 {
+		distinct := map[string]int{nextBucket: 1}
+		for _, b := range recentBuckets[n-4:] {
+			distinct[b]++
+		}
+		if len(distinct) <= 2 && distinct[nextBucket] >= 3 {
+			return true, "视觉模式近期点击局限于同一组坐标区域且反复未推进，已拦截；请立即改点其他条目、滚动页面、按 back 返回，或输出 need_user"
+		}
+	}
+	return false, ""
+}
+
+// isIncompleteDoneResult 检测模型输出的 done 结果是否包含「未获取到/未能读取」等缺失态，避免误报成功。
+func isIncompleteDoneResult(summary string, items []any) (bool, string) {
+	incompleteKeywords := []string{
+		"未获取到", "未能获取", "未读取到", "未能读取", "未能读到",
+		"没读到", "没有读到", "无法获取", "无法读取",
+		"未能查到", "未查到", "暂未查到", "获取失败", "读取失败",
+		"未能打开", "未能进入", "未能查看", "未能完成",
+	}
+	for _, raw := range items {
+		m, ok := raw.(map[string]any)
+		if !ok || m == nil {
+			continue
+		}
+		if st, ok := m["status"].(string); ok {
+			trimmed := strings.TrimSpace(st)
+			low := strings.ToLower(trimmed)
+			if trimmed == "未找到" || trimmed == "未知" || low == "unknown" || low == "not found" {
+				return true, "返回结果条目中存在「未获取到/未知」等缺失状态，不能标记为 done"
+			}
+			for _, kw := range incompleteKeywords {
+				if strings.Contains(trimmed, kw) {
+					return true, "返回结果条目中存在「未获取到/未知」等缺失状态，不能标记为 done"
+				}
+			}
+		}
+		for _, field := range []string{"title", "summary", "eta"} {
+			if val, ok := m[field].(string); ok {
+				for _, kw := range incompleteKeywords {
+					if strings.Contains(val, kw) {
+						return true, "返回结果条目中存在「未获取到/未知」等缺失状态，不能标记为 done"
+					}
+				}
+			}
+		}
+	}
+	for _, kw := range append(incompleteKeywords, "未找到目标", "没找到订单", "未找到相关") {
+		if strings.Contains(summary, kw) {
+			return true, "摘要表明尚未获取到目标关键信息，已降级为 partial"
+		}
+	}
+	return false, ""
+}
+
 // parseTreeNodes 将紧凑屏幕树解析为节点列表。
 func parseTreeNodes(treeText string) []treeNode {
 	if strings.TrimSpace(treeText) == "" {

@@ -909,7 +909,7 @@ func semanticActionSignature(act agentAction, treeText string) string {
 			return fmt.Sprintf("click:id:%d", act.NodeID)
 		}
 		if act.HasCoords {
-			return fmt.Sprintf("click:xy:%d,%d", act.X, act.Y)
+			return fmt.Sprintf("click:xy:%s", visionCoordBucket(act.X, act.Y))
 		}
 		return fmt.Sprintf("click:sel:%s|%s|%s", act.Text, act.Desc, act.ResID)
 	case "type":
@@ -994,7 +994,7 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。
 9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。
 10. 发送消息/私信属于不可逆写操作：点击发送或 type(submit=true) 后，若输入框已清空或会话中出现该消息即视为发送成功，严禁再次输入或重发；如未立即看到气泡，先 wait 或滚动确认，绝不重复发送。
-11. 若当前附带了带网格的屏幕截图（自绘/空树页面），请直接看图按网格像素坐标使用 {"action":"click","x":...,"y":...} 点击（如弹窗关闭 × 按钮或目标条目）、或用 scroll 滚动、或直接输出 done 总结画面内容；仍严禁点击支付/删除/发送等高风险按钮。`
+11. 若当前附带了带网格的屏幕截图（自绘/空树页面），请直接看图按网格像素坐标使用 {"action":"click","x":...,"y":...} 点击（如弹窗关闭 × 按钮或目标条目）、或用 scroll 滚动、或直接输出 done 总结画面内容；仍严禁点击支付/删除/发送等高风险按钮。严禁在两个标签/按钮之间反复来回切换；若未能读取到目标关键信息，必须返回 need_user 说明卡点，严禁强行返回 done。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1283,6 +1283,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		visionSteps          int
 		activeVisionShot     *visionShot
 		sameVisionHashCount  int
+		recentVisionBuckets  []string
+		deadVisionClicks     = map[string]bool{}
+		visionHashVisits     = map[string]int{}
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1458,7 +1461,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	finish := func(status, summary, errCode, errMsg string, items []any, extra map[string]any) map[string]any {
-		resumable := status == "max_steps" || status == "timeout" || status == "stalled" || status == "unverified"
+		resumable := status == "max_steps" || status == "timeout" || status == "stalled" || status == "unverified" || status == "partial"
 		// 仅在真正 done（或明确报错/中止）时自动关应用；可续跑或需机主确认状态保留现场以便 resume_id 无缝续跑
 		shouldClose := closeOnDone && openedPkg != "" && status == "done"
 		if shouldClose {
@@ -1618,7 +1621,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			res["unreadable_reason"] = effectiveUnreadable
 		}
 		needAttachShot := !shouldClose && (errCode == "" || errCode == "add_to_cart_not_submitted") &&
-			(status == "need_user" || (effectiveUnreadable != "" && status != "done"))
+			(status == "need_user" || (status == "partial" && (effectiveUnreadable != "" || visionMode)) || (effectiveUnreadable != "" && status != "done"))
 		if needAttachShot && !a.isPaused() && !a.callerRevoked(caller) {
 			if activeVisionShot != nil && activeVisionShot.ScreenFP == screenFingerprint(lastScreen) && activeVisionShot.Image != nil {
 				res["screenshot"] = activeVisionShot.Meta
@@ -1913,6 +1916,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			summary := act.Summary
 			if summary == "" {
 				summary = buildPartialSummary(fmt.Sprintf("已完成目标（共 %d 步）", stepsTaken))
+			}
+			if incomplete, incReason := isIncompleteDoneResult(summary, act.Items); incomplete {
+				return finish("partial", summary, "", "", act.Items, map[string]any{
+					"incomplete_reason": incReason,
+				})
 			}
 			return finish("done", summary, "", "", act.Items, nil)
 		}
@@ -2259,6 +2267,16 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 							plainClickMatchedTask = matchedTask
 						}
 					}
+				}
+			}
+		}
+		if blockReason == "" && act.Action == "click" && act.HasCoords {
+			bucket := visionCoordBucket(act.X, act.Y)
+			if activeVisionShot != nil && activeVisionShot.Hash != "" && deadVisionClicks[activeVisionShot.Hash+"|"+bucket] {
+				blockReason = fmt.Sprintf("当前画面坐标区域 (%d,%d) 刚才点击后截图完全无变化，已禁止重复点击同一区域！请换点其他可见条目、向下滚动页面，或输出 need_user。", act.X, act.Y)
+			} else if usedVisionInThisCall {
+				if looped, reason := detectVisionCoordLoop(recentVisionBuckets, bucket); looped {
+					blockReason = reason
 				}
 			}
 		}
@@ -2657,18 +2675,32 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		stepVisualChanged := false
 		if usedVisionInThisCall && !isAuxAction && errCode == "" {
 			visionSteps++
+			if act.Action == "click" && act.HasCoords {
+				recentVisionBuckets = append(recentVisionBuckets, visionCoordBucket(act.X, act.Y))
+				if len(recentVisionBuckets) > 8 {
+					recentVisionBuckets = recentVisionBuckets[len(recentVisionBuckets)-8:]
+				}
+			}
 			stillUnreadable, _ := detectUnreadableEmptyScreen(lastScreen)
 			if !stillUnreadable && screenFingerprint(lastScreen) != curFP {
 				visionMode = false
 				activeVisionShot = nil
 				sameVisionHashCount = 0
+				recentVisionBuckets = nil
 				stepVisualChanged = true
 			} else if nextShot := captureVisionShot(true); nextShot != nil && prevShotHash != "" {
+				visionHashVisits[nextShot.Hash]++
 				if nextShot.Hash != prevShotHash {
 					sameVisionHashCount = 0
 					stepVisualChanged = true
+					if visionHashVisits[nextShot.Hash] >= 3 && guardFeedback == "" {
+						guardFeedback = "视觉模式检测到已多次回到同一画面，请勿在标签或按钮间来回切换；请改点下方具体列表条目、滚动页面、back 返回，或直接输出 need_user 说明卡点。"
+					}
 				} else {
 					sameVisionHashCount++
+					if act.Action == "click" && act.HasCoords {
+						deadVisionClicks[prevShotHash+"|"+visionCoordBucket(act.X, act.Y)] = true
+					}
 					guardFeedback = fmt.Sprintf("刚才视觉操作(%s)后屏幕截图与之前完全一致（无画面推进），请核对最新网格坐标、尝试关闭弹窗或返回，严禁重复点击同一无效位置。", act.Action)
 				}
 			}
@@ -2878,7 +2910,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				tasks, ledger,
 				findings, checklist, visitedTargets, history,
 				nil,
-				"交互步数已用尽，禁止再操作手机。如果当前屏幕与已记录发现已足以回答目标，请立即输出 action=\"done\"（含 summary 和 items）；若仍未完成，请输出其他动作或简短说明。",
+				"交互步数已用尽，禁止再操作手机。只有确实已读到全部目标关键信息时才输出 action=\"done\"（含 summary 和 items）；若仍未读到目标信息，请输出 action=\"need_user\" 如实说明缺什么，严禁硬报 done。",
 				screenRendered, collectedJSON,
 			)
 			llmCtx, llmCancel := context.WithTimeout(runCtx, agentStepLLMTimeout)
@@ -2901,7 +2933,15 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						if summary == "" {
 							summary = buildPartialSummary(fmt.Sprintf("已完成目标（共 %d 步）", stepsTaken))
 						}
+						if incomplete, incReason := isIncompleteDoneResult(summary, act.Items); incomplete {
+							return finish("partial", summary, "", "", act.Items, map[string]any{
+								"incomplete_reason": incReason,
+							})
+						}
 						return finish("done", summary, "", "", act.Items, nil)
+					}
+					if act.Action == "need_user" {
+						return finish("need_user", firstNonEmpty(act.Summary, buildPartialSummary("步数用尽且未读到全部目标信息")), "", "", act.Items, nil)
 					}
 				}
 			}
