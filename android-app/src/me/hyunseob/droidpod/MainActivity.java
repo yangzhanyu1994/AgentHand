@@ -3839,7 +3839,6 @@ public class MainActivity extends Activity {
     private void buildLocalAgentBody(LinearLayout body) {
         TextView desc = text(getString(R.string.settings_local_agent_desc), 12, TEXT_DIM, false);
         desc.setLineSpacing(dp(2), 1f);
-        body.addView(desc, topMargin(2));
 
         int[][] states = {{android.R.attr.state_checked}, {}};
         localAgentSwitch = new Switch(this);
@@ -3849,7 +3848,7 @@ public class MainActivity extends Activity {
         localAgentSwitch.setChecked(LocalAgentPrefs.isEnabled(this));
         localAgentSwitch.setContentDescription(getString(R.string.settings_local_agent_enable));
         localAgentSwitch.setOnCheckedChangeListener((v, on) -> saveLocalAgent(false));
-        body.addView(settingRow(getString(R.string.settings_local_agent_enable), null, localAgentSwitch), topMargin(8));
+        body.addView(settingRow(getString(R.string.settings_local_agent_enable), desc, localAgentSwitch), topMargin(2));
 
         body.addView(text(getString(R.string.settings_local_agent_presets), 12, TEXT_DIM, true), topMargin(10));
         LinearLayout row1 = new LinearLayout(this);
@@ -4549,7 +4548,9 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(text(title, 14, TEXT, true));
-        col.addView(detail, topMargin(2));
+        if (detail != null) {
+            col.addView(detail, topMargin(2));
+        }
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
