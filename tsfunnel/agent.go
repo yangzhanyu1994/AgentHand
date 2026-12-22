@@ -1847,9 +1847,14 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					stepTO = rem
 				}
 			}
+			// 列表采集后模型总结容易超过 512 tokens 被截断，按语境与重试动态放宽上限
+			maxTokens := 768
+			if len(collectedItems) > 0 || attempt > 0 {
+				maxTokens = 1536
+			}
 			llmCtx, llmCancel := context.WithTimeout(runCtx, stepTO)
 			llmCalls++
-			reply, statusCode, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, 512)
+			reply, statusCode, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, maxTokens)
 			llmCancel()
 			if err != nil && usedVisionInThisCall && isVisionUnsupportedError(statusCode, err) {
 				visionUnsupported = true
@@ -1866,7 +1871,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				messages[1] = agentMessage{Role: "user", Content: userPrompt}
 				llmCtx2, llmCancel2 := context.WithTimeout(runCtx, stepTO)
 				llmCalls++
-				reply, _, err = a.localAgent.chatCompletion(llmCtx2, cfg, messages, 512)
+				reply, _, err = a.localAgent.chatCompletion(llmCtx2, cfg, messages, maxTokens)
 				llmCancel2()
 			}
 			if err != nil {
@@ -1882,12 +1887,26 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			if parseErr == nil {
 				break
 			}
+			retryHint := "输出格式错误：" + parseErr.Error() + "。请仅输出一个完整闭合的 JSON 对象；若因内容过长被截断，请精简 summary 且 items 仅保留最相关的前 10 条。"
 			messages = append(messages,
 				agentMessage{Role: "assistant", Content: clipText(reply, 400)},
-				agentMessage{Role: "user", Content: "输出格式错误：" + parseErr.Error() + "。请仅输出一个合法的 JSON 对象。"},
+				agentMessage{Role: "user", Content: retryHint},
 			)
 		}
 		if parseErr != nil {
+			if len(collectedItems) > 0 {
+				return finish(
+					"partial",
+					buildPartialSummary("列表已采集，但模型总结输出无法解析，已返回原始采集条目"),
+					"",
+					"",
+					collectedItems,
+					map[string]any{
+						"incomplete_reason": "local_agent_bad_response",
+						"parse_error":       clipRunes(parseErr.Error(), 120),
+					},
+				)
+			}
 			return finish("error", buildPartialSummary("模型输出无法解析为有效动作"), "local_agent_bad_response", parseErr.Error(), nil, nil)
 		}
 
@@ -2950,7 +2969,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			reply, _, err := a.localAgent.chatCompletion(llmCtx, cfg, []agentMessage{
 				{Role: "system", Content: agentSystemPrompt},
 				{Role: "user", Content: finalPrompt},
-			}, 512)
+			}, 1536)
 			llmCancel()
 			if err == nil {
 				if act, perr := parseAgentAction(reply); perr == nil {
@@ -2980,7 +2999,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 	}
-	return finish("max_steps", buildPartialSummary(fmt.Sprintf("已达最大步数 %d", maxSteps)), "", "", nil, nil)
+	return finish("max_steps", buildPartialSummary(fmt.Sprintf("已达最大步数 %d", maxSteps)), "", "", collectedItems, nil)
 }
 
 const outcomeOK = "ok"

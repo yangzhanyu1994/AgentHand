@@ -3196,3 +3196,148 @@ func TestReadListEmptyFallbackAllowsNotedScrollAndMergesItems(t *testing.T) {
 		}
 	})
 }
+
+// TestBadModelResponseReturnsCollectedItemsAsPartial 复现大众点评 read_list 采集 17 家后模型输出截断/解析失败 -> 降级返回 partial + 顶层 items。
+func TestBadModelResponseReturnsCollectedItemsAsPartial(t *testing.T) {
+	items := make([]any, 0, 17)
+	for i := 1; i <= 17; i++ {
+		items = append(items, map[string]any{"text": fmt.Sprintf("餐厅%d 4.%d分 ¥%d/人", i, 10-(i%5), 80+i)})
+	}
+	screen := map[string]any{
+		"package":    "com.dianping.v1",
+		"node_count": 3,
+		"tree":       `[1] TextView "宽板凳老灶火锅 4.8分" [40,300,980,440]`,
+	}
+
+	var (
+		mu             sync.Mutex
+		llmCall        int
+		seenMaxTokens  []int
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var reqBody struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		seenMaxTokens = append(seenMaxTokens, reqBody.MaxTokens)
+		mu.Unlock()
+
+		reply := `{"action":"read_list","max_scrolls":2,"reason":"采集餐厅列表"}`
+		if i >= 1 {
+			// 模拟超长 JSON 被截断、无法闭合
+			reply = `{"action":"done","summary":"评分最高的餐厅有","items":[{"title":"餐厅1","status":"4.9分"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		if req.Action == "read_list" {
+			return map[string]any{"outcome": outcomeSent, "items": items, "screen": screen}
+		}
+		return map[string]any{"screen": screen}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "搜北京超极合生汇美食，汇报评分高的前几家",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("expected non-error partial result when items are already collected, got error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "partial" {
+		t.Fatalf("expected status=partial, got %+v", out)
+	}
+	if out["incomplete_reason"] != "local_agent_bad_response" {
+		t.Fatalf("expected incomplete_reason=local_agent_bad_response, got %+v", out)
+	}
+	if gotItems, _ := out["items"].([]any); len(gotItems) != 17 {
+		t.Fatalf("expected 17 top-level items, got %d; out=%s", len(gotItems), text)
+	}
+	if rid, _ := out["resume_id"].(string); rid == "" {
+		t.Fatalf("expected resume_id on partial result, got %+v", out)
+	}
+	if len(seenMaxTokens) < 2 || seenMaxTokens[1] < 1536 {
+		t.Fatalf("expected expanded max_tokens>=1536 after read_list collection, got %+v", seenMaxTokens)
+	}
+}
+
+// TestBadModelResponseRetrySucceedsWithCompactPrompt 验证解析失败重试时带精简提示并可在第二次正常返回 done。
+func TestBadModelResponseRetrySucceedsWithCompactPrompt(t *testing.T) {
+	items := []any{
+		map[string]any{"text": "宽板凳老灶火锅 4.8分 ¥120/人"},
+		map[string]any{"text": "西贝莜面村 4.7分 ¥98/人"},
+	}
+	screen := map[string]any{
+		"package":    "com.dianping.v1",
+		"node_count": 3,
+		"tree":       `[1] TextView "宽板凳老灶火锅 4.8分" [40,300,980,440]`,
+	}
+
+	var (
+		mu         sync.Mutex
+		llmCall    int
+		sawCompact bool
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var reqBody struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		for _, m := range reqBody.Messages {
+			if strings.Contains(m.Content, "精简 summary") {
+				sawCompact = true
+			}
+		}
+		mu.Unlock()
+
+		var reply string
+		switch i {
+		case 0:
+			reply = `{"action":"read_list","max_scrolls":2,"reason":"采集餐厅列表"}`
+		case 1:
+			reply = `{"action":"done","summary":"被截断`
+		default:
+			reply = `{"action":"done","summary":"评分前两家：宽板凳老灶火锅4.8分、西贝莜面村4.7分","items":[{"title":"宽板凳老灶火锅","status":"4.8分"},{"title":"西贝莜面村","status":"4.7分"}]}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		if req.Action == "read_list" {
+			return map[string]any{"outcome": outcomeSent, "items": items, "screen": screen}
+		}
+		return map[string]any{"screen": screen}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "搜美食汇报前几家",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" || !sawCompact {
+		t.Fatalf("expected status=done and compact retry prompt, sawCompact=%v out=%s", sawCompact, text)
+	}
+	if gotItems, _ := out["items"].([]any); len(gotItems) != 2 {
+		t.Fatalf("expected 2 items, got %d; out=%s", len(gotItems), text)
+	}
+}
