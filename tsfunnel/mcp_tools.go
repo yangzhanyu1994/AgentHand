@@ -386,13 +386,30 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_agent",
-		"description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching Taobao, closing popups, filtering, collecting product lists) using the owner-configured fast OpenAI-compatible model (DeepSeek, MiniCPM, Ollama, etc.). Much faster than step-by-step cloud calls, shows live progress in the Dynamic Island, and automatically blocks high-risk payment/delete/send actions.",
-		"inputSchema": schema([]string{"goal"}, map[string]any{
-			"goal":       prop("string", "Task goal in natural language (max 2000 chars), e.g. 'Search electronic photo frame around 300 CNY and list top items with price'."),
-			"app":        prop("string", "Optional app name or package to launch first (e.g. '淘宝')."),
-			"max_steps":  map[string]any{"type": "integer", "minimum": 1, "maximum": 25, "description": "Max local decision steps (default 15, range 1-25)."},
-			"timeout_ms": map[string]any{"type": "integer", "minimum": 10000, "maximum": 180000, "description": "Overall local loop timeout in ms (default 90000, range 10000-180000)."},
-			"close_app":  prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user or blocked_high_risk)."),
+		"description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching, adding multiple verified items to cart, deleting wrong items, checking logistics) using the owner-configured fast OpenAI-compatible model. Supports structured tasks with target binding (name/spec/price/quantity), idempotency ledger, post-write verification gate, runtime macros (search/add_to_cart/set_quantity/delete_item/verify_items), Dynamic Island live progress, and resume_id continuation.",
+		"inputSchema": schema(nil, map[string]any{
+			"goal":         prop("string", "Task goal in natural language (max 2000 chars; required unless resume_id is provided)."),
+			"app":          prop("string", "Optional app name or package to launch first (skipped when resuming with resume_id)."),
+			"resume_id":    prop("string", "Optional resume_id returned by an earlier max_steps/timeout/stalled/unverified call to continue remaining tasks without redoing completed ones."),
+			"tasks": map[string]any{
+				"type":        "array",
+				"description": "Optional structured checklist of target items with constraints and verification rules.",
+				"items": map[string]any{
+					"type":     "object",
+					"required": []string{"name"},
+					"properties": map[string]any{
+						"name":        prop("string", "Target item name."),
+						"spec":        prop("string", "Expected specification/weight/size (e.g. '500g')."),
+						"price":       prop("string", "Expected unit price (e.g. '39.9')."),
+						"quantity":    map[string]any{"type": "integer", "minimum": 1, "description": "Expected quantity (default 1)."},
+						"verify_mode": enumProp("Verification mode: cart (default), screen, or text.", "cart", "screen", "text"),
+					},
+				},
+			},
+			"verify_write": prop("boolean", "Default true: enforce post-write verification (e.g. cart details) before allowing status=done."),
+			"max_steps":    map[string]any{"type": "integer", "minimum": 1, "maximum": 40, "description": "Max local decision steps (default 15, range 1-40)."},
+			"timeout_ms":   map[string]any{"type": "integer", "minimum": 10000, "maximum": 240000, "description": "Overall local loop timeout in ms (default 90000, range 10000-240000)."},
+			"close_app":    prop("boolean", "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user, blocked_high_risk, or resumable exits)."),
 		}),
 	},
 	{

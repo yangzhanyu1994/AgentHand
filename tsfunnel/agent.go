@@ -24,10 +24,10 @@ import (
 
 const (
 	defaultAgentMaxSteps  = 15
-	maxAgentSteps         = 25
+	maxAgentSteps         = 40
 	defaultAgentTimeoutMs = 90000
 	minAgentTimeoutMs     = 10000
-	maxAgentTimeoutMs     = 180000
+	maxAgentTimeoutMs     = 240000
 	maxAgentGoalRunes     = 2000
 	agentStepLLMTimeout   = 20 * time.Second
 	agentTestTimeout      = 15 * time.Second
@@ -160,6 +160,7 @@ type localAgentStore struct {
 	directDial           func(ctx context.Context, network, addr string) (net.Conn, error)
 	httpClient           *http.Client
 	allowLoopbackForTest bool
+	sessions             *agentSessionStore
 }
 
 func (s *localAgentStore) validateURL(raw string) (*url.URL, error) {
@@ -187,6 +188,7 @@ func newLocalAgentStore() *localAgentStore {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
 		directDial: (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+		sessions:   newAgentSessionStore(nil),
 	}
 	s.httpClient = &http.Client{
 		Timeout: agentStepLLMTimeout,
@@ -518,8 +520,14 @@ type agentAction struct {
 	Summary    string   `json:"summary,omitempty"`
 	Items      []any    `json:"items,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
-	Note       string   `json:"note,omitempty"`
-	Checklist  []string `json:"checklist,omitempty"`
+	Note       string           `json:"note,omitempty"`
+	Checklist  []string         `json:"checklist,omitempty"`
+	Query      string           `json:"query,omitempty"`
+	Target     string           `json:"target,omitempty"`
+	Spec       string           `json:"spec,omitempty"`
+	Price      string           `json:"price,omitempty"`
+	Quantity   int              `json:"quantity,omitempty"`
+	Expect     targetConstraint `json:"expect,omitempty"`
 }
 
 // parseFlexNodeID 兼容模型输出的整型 12 或字符串 "12" / "n12" / "[12]"。
@@ -621,11 +629,16 @@ func parseAgentAction(raw string) (agentAction, error) {
 			act.Action = "back"
 		}
 	}
+	if act.Action == "scroll_collect" {
+		act.Action = "read_list"
+	}
 	if act.Action == "" {
 		return agentAction{}, errors.New("缺少 action 字段")
 	}
 	switch act.Action {
-	case "click", "type", "scroll", "read_list", "get_tree", "back", "wait", "open_app", "done", "need_user":
+	case "click", "type", "scroll", "read_list", "get_tree", "back", "wait", "open_app",
+		"search", "add_to_cart", "set_quantity", "delete_item", "verify_items",
+		"done", "need_user":
 	default:
 		return agentAction{}, fmt.Errorf("不支持的动作: %s", act.Action)
 	}
@@ -642,6 +655,23 @@ func parseAgentAction(raw string) (agentAction, error) {
 	act.Summary = strings.TrimSpace(fmtString(m["summary"]))
 	act.Reason = strings.TrimSpace(fmtString(m["reason"]))
 	act.Note = strings.TrimSpace(fmtString(m["note"]))
+	act.Query = strings.TrimSpace(firstNonEmpty(fmtString(m["query"]), fmtString(m["keyword"])))
+	act.Target = strings.TrimSpace(firstNonEmpty(fmtString(m["target"]), fmtString(m["name"])))
+	act.Spec = strings.TrimSpace(fmtString(m["spec"]))
+	act.Price = strings.TrimSpace(fmtString(m["price"]))
+	if q, okQ := asInt64(m["quantity"]); okQ {
+		act.Quantity = int(q)
+	}
+	if exp, okE := m["expect"].(map[string]any); okE && exp != nil {
+		act.Expect = targetConstraint{
+			Name:  strings.TrimSpace(firstNonEmpty(fmtString(exp["name"]), fmtString(exp["target"]))),
+			Spec:  strings.TrimSpace(fmtString(exp["spec"])),
+			Price: strings.TrimSpace(fmtString(exp["price"])),
+		}
+		if q, okQ := asInt64(exp["quantity"]); okQ {
+			act.Expect.Quantity = int(q)
+		}
+	}
 	if cl, ok := m["checklist"].([]any); ok {
 		for _, rawItem := range cl {
 			if s := strings.TrimSpace(fmtString(rawItem)); s != "" {
@@ -750,6 +780,16 @@ func formatAgentIslandStep(step, maxSteps int, act agentAction) string {
 		label = "采集列表"
 	case "get_tree":
 		label = "刷新页面文本"
+	case "search":
+		label = "搜索商品"
+	case "add_to_cart":
+		label = "加入购物车"
+	case "set_quantity":
+		label = "调整数量"
+	case "delete_item":
+		label = "删除商品"
+	case "verify_items":
+		label = "核验明细"
 	case "back":
 		label = "返回上一页"
 	case "wait":
@@ -905,29 +945,38 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 每次必须且只能输出一个 JSON 对象，不要输出任何额外文字或解释。
 
 可用动作（node_id 是屏幕树中 [数字] 的整数，例如 [12] 填 12）：
-- {"action":"click","node_id":12,"reason":"点击搜索框","note":"可选:顺手记录本页已看到的事实","checklist":["可选:更新多目标进度"]}
-- {"action":"type","node_id":12,"text":"电子相册","submit":true,"reason":"输入搜索词"}
+【推荐通用宏——1步完成并内置目标绑定/幂等/校验】
+- {"action":"search","query":"鲜切羊排块","reason":"搜索商品"}
+- {"action":"add_to_cart","node_id":42,"target":"鲜切羊排块","spec":"500g","price":"39.9","quantity":1,"reason":"绑定卡片后加购"} （target/spec/price 必填以防误加；也可省 node_id 由运行时唯一匹配）
+- {"action":"set_quantity","target":"油麦菜","quantity":1,"reason":"调整购物车数量"}
+- {"action":"delete_item","target":"西鲜记羊排","spec":"1kg","price":"139","reason":"精确删除误加项"}
+- {"action":"verify_items","reason":"在购物车/结果页核验全部目标的名称/规格/价格/数量"}
+【基础原子动作】
+- {"action":"click","node_id":12,"expect":{"name":"可选:校验所属卡片"},"reason":"点击","note":"可选:记录本页事实","checklist":["可选:更新进度"]}
+- {"action":"type","node_id":12,"text":"关键词","submit":true,"reason":"输入"}
 - {"action":"scroll","direction":"down","reason":"向下翻看"} （up/down/left/right）
-- {"action":"read_list","max_scrolls":2,"reason":"采集商品/订单列表"} （列表页优先使用，一次采集多屏）
-- {"action":"get_tree","reason":"刷新完整页面文本"} （WebView/详情页内容不全时使用）
+- {"action":"read_list","max_scrolls":2,"reason":"采集列表"} （别名 scroll_collect）
+- {"action":"get_tree","reason":"刷新完整页面文本"}
 - {"action":"back","reason":"返回","note":"离开详情页前必须记录查到的关键信息"}
 - {"action":"wait","ms":1200,"reason":"等待加载"}
 - {"action":"open_app","app":"淘宝","reason":"打开目标应用"}
-- {"action":"done","summary":"简洁中文总结","items":[{"title":"...","status":"...","eta":"..."}],"reason":"已完成"}
+- {"action":"done","summary":"简洁中文总结","items":[{"title":"...","spec":"...","price":"...","quantity":1,"status":"..."}],"reason":"已完成"}
 - {"action":"need_user","summary":"原因说明","reason":"需要机主处理"}
 
 规则：
 1. 遇广告、促销、更新、权限弹窗优先点关闭或跳过。
-2. 多目标任务（如查多笔订单/比多款商品）必须用 checklist 追踪进度，离开详情页前必须用 note 落盘已查到的状态/物流/预计送达/价格，严禁重复点击「已查看条目」中的同一项。
-3. 查物流或预计送达时间（ETA）时，不要停留在订单详情摘要页，必须点击「查看物流」或物流轨迹行进入物流详情页，优先提取页面顶部的「预计X月X日送达 / 预计后天送达」和最新节点。
-4. 先仔细读完当前屏幕树顶部与全部文本（含不可点 TextView）；若目标信息已在当前页中，立即用 note 记录并返回或 done，不要盲目滚动。
-5. 页面提示某方向已达底部（reached_end）时禁止再向该方向滚动；不要重复执行无变化的动作。
-6. 遇到登录、验证码、人脸验证、付款、提交订单、删除数据、发送消息时，必须返回 need_user，严禁自行点击。
-7. 拿到足够信息后立即返回 done，同步将 checklist 中已完成项标为 [已查]，并在 summary 与 items 中整理完整结果。`
+2. 购物/多件写操作优先使用 search、add_to_cart、set_quantity、delete_item、verify_items 宏，严禁猜测相似商品规格或价格；重复加购会被幂等账本拦截。
+3. 写操作（加购/改数量/删除）绝不可仅凭 click sent 自报 done！必须在购物车/结果页调用 verify_items 核验全部目标的名称、规格、价格、数量；若核验发现误加项或数量不对，立即用 delete_item 或 set_quantity 回滚修正后再 verify_items。
+4. 查物流或预计送达时间（ETA）时，必须点进「查看物流」或物流轨迹行进入物流详情页，读取顶部预计送达时间。
+5. 多目标任务用 checklist 追踪进度、离开详情页前用 note 落盘事实，严禁重复点击「已查看条目」。
+6. 页面提示 reached_end 时禁止再向该方向滚动；遇登录、验证码、人脸、付款、提交订单、清空购物车、注销账号、发送消息时，必须返回 need_user，严禁自行点击。
+7. 拿到全部验证结果后立即返回 done，并将 checklist 已完成项标为 [已查]。`
 
 func formatAgentUserPrompt(
 	goal string,
 	stepsTaken, maxSteps int,
+	tasks []*agentTaskItem,
+	ledger map[string]*ledgerEntry,
 	findings, checklist, visited, history []string,
 	reachedDirs []string,
 	guardFeedback string,
@@ -936,6 +985,28 @@ func formatAgentUserPrompt(
 ) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "目标：%s\n进度：已执行 %d/%d 步\n", goal, stepsTaken, maxSteps)
+	if len(tasks) > 0 {
+		b.WriteString("结构化任务清单（含约束与核验状态）：\n")
+		for _, t := range tasks {
+			fmt.Fprintf(&b, "- [%s] %s", t.Status, t.Constraint.display())
+			if t.Evidence != "" {
+				fmt.Fprintf(&b, "（%s）", clipRunes(t.Evidence, 60))
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if len(ledger) > 0 {
+		b.WriteString("幂等账本（已达目标数量严禁重复加购）：\n")
+		keys := make([]string, 0, len(ledger))
+		for k := range ledger {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			le := ledger[k]
+			fmt.Fprintf(&b, "- %s: action=%s count=%d/%d status=%s\n", le.Target, le.Action, le.ExecutedCount, le.TargetQty, le.Status)
+		}
+	}
 	if len(checklist) > 0 {
 		b.WriteString("子目标清单：\n")
 		for _, c := range checklist {
@@ -1052,7 +1123,22 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	if qErr != "" {
 		return agentToolError(id, outcomeNotSent, "invalid_args", qErr)
 	}
+	resumeID := optString(args, "resume_id")
+	var resumedSession *agentSession
+	if resumeID != "" {
+		if a.localAgent.sessions == nil {
+			return agentToolError(id, outcomeNotSent, "invalid_args", "resume_id session store unavailable")
+		}
+		sess, ok := a.localAgent.sessions.load(caller.ClientID, resumeID)
+		if !ok {
+			return agentToolError(id, outcomeNotSent, "invalid_args", "resume_id not found or expired")
+		}
+		resumedSession = sess
+	}
 	goal := optString(args, "goal")
+	if goal == "" && resumedSession != nil {
+		goal = resumedSession.Goal
+	}
 	if goal == "" {
 		return agentToolError(id, outcomeNotSent, "invalid_args", "goal is required")
 	}
@@ -1060,6 +1146,18 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		return agentToolError(id, outcomeNotSent, "invalid_args", fmt.Sprintf("goal exceeds %d characters", maxAgentGoalRunes))
 	}
 	targetApp := optString(args, "app")
+	initialTasks, tErr := parseInitialTasks(args["tasks"])
+	if tErr != nil {
+		return agentToolError(id, outcomeNotSent, "invalid_args", tErr.Error())
+	}
+	verifyWrite := true
+	if v, has := args["verify_write"]; has {
+		b, ok := v.(bool)
+		if !ok {
+			return agentToolError(id, outcomeNotSent, "invalid_args", "verify_write must be a boolean")
+		}
+		verifyWrite = b
+	}
 	maxSteps := defaultAgentMaxSteps
 	if v, has := args["max_steps"]; has {
 		n, ok := asInt64(v)
@@ -1116,17 +1214,50 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		stepsTaken         int
 		auxUsed            int
 		consecutiveBlocked int
+		doneGateBlocks     int
 		guardFeedback      string
 		history            []string
 		findings           []string
 		findingSet         = map[string]bool{}
 		checklist          []string
+		tasks              = initialTasks
+		ledger             = map[string]*ledgerEntry{}
 		visitedTargets     []string
 		visitedSet         = map[string]bool{}
 		reachedEndDirs     = map[string]map[string]bool{}
 		screenActionCounts = map[string]int{}
 		trace              []map[string]any
 	)
+
+	// 断点续跑：从已保存会话恢复任务清单、幂等账本、工作记忆与已访问指纹，不重做已完成项
+	if resumedSession != nil {
+		openedPkg = resumedSession.OpenedPkg
+		for _, f := range resumedSession.Findings {
+			findingSet[f] = true
+			findings = append(findings, f)
+		}
+		checklist = append([]string(nil), resumedSession.Checklist...)
+		if len(tasks) == 0 && len(resumedSession.Tasks) > 0 {
+			for _, t := range resumedSession.Tasks {
+				cp := *t
+				tasks = append(tasks, &cp)
+			}
+		}
+		for k, le := range resumedSession.Ledger {
+			cp := *le
+			ledger[k] = &cp
+		}
+		for _, v := range resumedSession.VisitedTargets {
+			visitedSet[v] = true
+			visitedTargets = append(visitedTargets, v)
+		}
+		if len(resumedSession.CollectedItems) > 0 {
+			collectedItems = append([]any(nil), resumedSession.CollectedItems...)
+			collectedJSON = clipRunes(string(compactJSON(collectedItems)), agentMaxItemsChars)
+		}
+		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
+		history = append(history, appendMsg)
+	}
 
 	appendHistory := func(entry string) {
 		history = append(history, entry)
@@ -1154,6 +1285,16 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		visitedSet[fp] = true
 		visitedTargets = append(visitedTargets, fp)
+	}
+
+	unverifiedTaskDescriptions := func() []string {
+		var out []string
+		for _, t := range tasks {
+			if t.Status != "verified" {
+				out = append(out, fmt.Sprintf("[%s] %s", t.Status, t.Constraint.display()))
+			}
+		}
+		return out
 	}
 
 	// 当 click/open_app 返回被截断（truncated=true）或极稀疏（WebView 仍在渲染）时，自动补抓全量树保留不可点纯文本。
@@ -1184,6 +1325,15 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	buildPartialSummary := func(prefix string) string {
+		if len(tasks) > 0 {
+			verCount := 0
+			for _, t := range tasks {
+				if t.Status == "verified" {
+					verCount++
+				}
+			}
+			prefix = fmt.Sprintf("%s（结构化清单已核验 %d/%d）", prefix, verCount, len(tasks))
+		}
 		if len(findings) > 0 {
 			show := findings
 			if len(show) > 3 {
@@ -1198,7 +1348,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	finish := func(status, summary, errCode, errMsg string, items []any, extra map[string]any) map[string]any {
-		shouldClose := closeOnDone && openedPkg != "" && status != "need_user" && status != "blocked_high_risk"
+		resumable := status == "max_steps" || status == "timeout" || status == "stalled" || status == "unverified"
+		// 仅在真正 done（或明确报错/中止）时自动关应用；可续跑或需机主确认状态保留现场以便 resume_id 无缝续跑
+		shouldClose := closeOnDone && openedPkg != "" && status == "done"
 		if shouldClose {
 			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_, _ = a.callPhoneRPCBudget(cctx, "close_app", map[string]any{"app": openedPkg}, caller, ttl, 5000)
@@ -1245,16 +1397,54 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if len(checklist) > 0 {
 			res["checklist"] = checklist
 		}
+		if len(tasks) > 0 {
+			res["tasks"] = tasks
+		}
+		if len(ledger) > 0 {
+			ledgerList := make([]*ledgerEntry, 0, len(ledger))
+			keys := make([]string, 0, len(ledger))
+			for k := range ledger {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				ledgerList = append(ledgerList, ledger[k])
+			}
+			res["ledger"] = ledgerList
+		}
 		if len(visitedTargets) > 0 {
 			res["visited"] = visitedTargets
 		}
-		if status == "max_steps" || status == "timeout" || status == "stalled" {
+		if resumable || status == "need_user" || status == "blocked_high_risk" {
+			if a.localAgent.sessions != nil {
+				sid := resumeID
+				savedID := a.localAgent.sessions.save(&agentSession{
+					ID:             sid,
+					ClientID:       caller.ClientID,
+					Goal:           goal,
+					OpenedPkg:      openedPkg,
+					Findings:       append([]string(nil), findings...),
+					Checklist:      append([]string(nil), checklist...),
+					Tasks:          tasks,
+					Ledger:         ledger,
+					VisitedTargets: append([]string(nil), visitedTargets...),
+					CollectedItems: collectedItems,
+				})
+				res["resume_id"] = savedID
+			}
+		} else if status == "done" && resumeID != "" && a.localAgent.sessions != nil {
+			a.localAgent.sessions.delete(resumeID)
+		}
+		if resumable {
 			partial := map[string]any{}
 			if len(findings) > 0 {
 				partial["findings"] = findings
 			}
 			if len(checklist) > 0 {
 				partial["checklist"] = checklist
+			}
+			if len(tasks) > 0 {
+				partial["tasks"] = tasks
 			}
 			if len(visitedTargets) > 0 {
 				partial["visited"] = visitedTargets
@@ -1281,8 +1471,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		return agentToolResult(id, res)
 	}
 
-	// 初始化屏幕：若指定了 app 则先在后台虚拟屏打开目标应用，否则直接读取当前树。
-	if targetApp != "" {
+	// 初始化屏幕：断点续跑时跳过重新打开应用直接读屏；首次运行且指定了 app 则先打开目标应用。
+	if targetApp != "" && resumedSession == nil {
 		raw, err := a.callPhoneRPCBudget(runCtx, "open_app", map[string]any{
 			"app":         targetApp,
 			"return_tree": true,
@@ -1324,6 +1514,17 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 	}
 
+	macroState := &agentRunState{
+		app:           a,
+		ctx:           runCtx,
+		caller:        caller,
+		ttl:           ttl,
+		tasks:         tasks,
+		ledger:        ledger,
+		refetchFn:     refetchFullTreeIfNeeded,
+		recordFinding: recordFinding,
+	}
+
 	for stepsTaken < maxSteps && auxUsed < agentMaxAuxBudget {
 		if a.isPaused() {
 			return finish("paused", "任务已因手机端暂停而中止", "paused", pausedMessage, nil, nil)
@@ -1359,6 +1560,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		userPrompt := formatAgentUserPrompt(
 			goal, stepsTaken, maxSteps,
+			tasks, ledger,
 			findings, checklist, visitedTargets, history,
 			curReached, guardFeedback, screenRendered, collectedJSON,
 		)
@@ -1403,8 +1605,22 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			checklist = act.Checklist
 		}
 
-		// 完成或请求机主接手
+		// 完成或请求机主接手（含写操作结果核验 Done Gate：模型不可对未核验写操作自报 done）
 		if act.Action == "done" {
+			if verifyWrite && len(tasks) > 0 {
+				if unverified := unverifiedTaskDescriptions(); len(unverified) > 0 {
+					doneGateBlocks++
+					if doneGateBlocks <= 2 {
+						auxUsed++
+						guardFeedback = "禁止自报 done！以下写任务尚未通过明细核验：" + strings.Join(unverified, "、") + "。请先进入购物车/目标页调用 verify_items 核对名称、规格、价格和数量（若有误加或数量不符先 delete_item / set_quantity 修正）。"
+						appendHistory("Done门控拦截：存在未核验写任务")
+						continue
+					}
+					return finish("unverified", buildPartialSummary("部分写操作尚未完成结果核验，拒绝标记为 done"), "", "", act.Items, map[string]any{
+						"unverified_tasks": unverified,
+					})
+				}
+			}
 			checklist = finalizeChecklistOnDone(checklist)
 			summary := act.Summary
 			if summary == "" {
@@ -1421,7 +1637,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			return finish("need_user", summary, "", "", act.Items, nil)
 		}
 
-		// 双层安全红线：在执行前拦截支付、删除、发送等高风险按钮
+		// 双层安全红线：在执行前拦截支付、删除账号/清空购物车、发送消息等高风险按钮
 		curTree := screenTreeText(lastScreen)
 		if riskCat, kw, risky := checkAgentActionRisk(act, curTree); risky {
 			a.pushAgentProgress(context.Background(), caller, "已拦截高风险操作", true)
@@ -1434,9 +1650,111 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			})
 		}
 
-		// 本地硬循环守卫（不发手机 RPC，不消耗主步数，连续拦截 3 次则优雅返回 partial_result）
+		islandStep := formatAgentIslandStep(displayStep, maxSteps, act)
+
+		// 通用运行时宏分发：search / add_to_cart / set_quantity / delete_item / verify_items
+		switch act.Action {
+		case "search", "add_to_cart", "set_quantity", "delete_item", "verify_items":
+			macroState.lastScreen = lastScreen
+			macroState.collectedItems = collectedItems
+			macroState.collectedJSON = collectedJSON
+			macroState.tasks = tasks
+			macroState.ledger = ledger
+			macroState.anySent = anySent
+			macroState.anyUnknown = anyUnknown
+
+			var (
+				mo            macroOutcome
+				extraFeedback string
+			)
+			switch act.Action {
+			case "search":
+				mo = macroState.execSearchMacro(firstNonEmpty(act.Query, act.Text), islandStep)
+			case "add_to_cart":
+				mo = macroState.execAddToCartMacro(act, islandStep)
+			case "set_quantity":
+				mo = macroState.execSetQuantityMacro(act, islandStep)
+			case "delete_item":
+				mo = macroState.execDeleteItemMacro(act, islandStep)
+			case "verify_items":
+				mo, extraFeedback = macroState.execVerifyItemsMacro(islandStep)
+			}
+
+			lastScreen = macroState.lastScreen
+			collectedItems = macroState.collectedItems
+			collectedJSON = macroState.collectedJSON
+			tasks = macroState.tasks
+			ledger = macroState.ledger
+			anySent = macroState.anySent
+			anyUnknown = macroState.anyUnknown
+
+			if mo.highRisk {
+				a.pushAgentProgress(context.Background(), caller, "已拦截高风险操作", true)
+				msg := fmt.Sprintf("已在本地拦截高风险操作（%s: %s），请向机主确认后再执行", mo.riskCategory, mo.riskKeyword)
+				return finish("blocked_high_risk", msg, "", "", nil, map[string]any{
+					"blocked_category": mo.riskCategory,
+					"blocked_keyword":  mo.riskKeyword,
+					"blocked_action":   act.Action,
+					"blocked_node_id":  mo.riskNodeID,
+				})
+			}
+			if mo.err != nil {
+				var pe *phoneError
+				if errors.As(mo.err, &pe) && pe.Outcome == outcomeUnknown {
+					anyUnknown = true
+					stepsTaken++
+					trace = append(trace, map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeUnknown, "error_code": pe.Code})
+					return finish("error", buildPartialSummary("动作送达状态未知，已停止以防重复操作"), pe.Code, pe.Msg, nil, nil)
+				}
+				auxUsed++
+				appendHistory(fmt.Sprintf("%s 失败: %s", act.Action, clipText(mo.err.Error(), 60)))
+				continue
+			}
+			if mo.blocked {
+				auxUsed++
+				consecutiveBlocked++
+				guardFeedback = mo.blockReason
+				appendHistory("宏校验拦截: " + clipRunes(mo.blockReason, 70))
+				if consecutiveBlocked >= 3 {
+					return finish("stalled", buildPartialSummary(fmt.Sprintf("连续校验受阻提前结束（已执行 %d 步）", stepsTaken)), "", "", nil, nil)
+				}
+				continue
+			}
+			consecutiveBlocked = 0
+			if extraFeedback != "" {
+				guardFeedback = extraFeedback
+			}
+			stepsTaken++
+			stepTrace := map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeSent}
+			if act.Reason != "" {
+				stepTrace["reason"] = clipText(act.Reason, 60)
+			}
+			for k, v := range mo.traceExtra {
+				stepTrace[k] = v
+			}
+			trace = append(trace, stepTrace)
+			appendHistory(mo.summary)
+			continue
+		}
+
+		// 本地硬循环守卫 + 普通 click 目标绑定检查
 		blockReason := ""
-		if act.Action == "scroll" {
+		var beforeClickNode treeNode
+		var hasBeforeClickNode bool
+		if act.Action == "click" && act.HasNodeID {
+			curNodes := parseTreeNodes(curTree)
+			if bn, ok := findTreeNodeByID(curNodes, act.NodeID); ok {
+				beforeClickNode = bn
+				hasBeforeClickNode = true
+				if !act.Expect.empty() {
+					cardText := collectCardText(curNodes, findCardRegionForNode(curNodes, bn))
+					if okBind, reason := checkTargetBinding(cardText, act.Expect); !okBind {
+						blockReason = fmt.Sprintf("目标绑定失败（已阻止误点）：node %d 所在卡片校验未通过 — %s", act.NodeID, reason)
+					}
+				}
+			}
+		}
+		if blockReason == "" && act.Action == "scroll" {
 			dir := act.Direction
 			if dir != "up" && dir != "down" && dir != "left" && dir != "right" {
 				dir = "down"
@@ -1469,7 +1787,6 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		consecutiveBlocked = 0
 
-		islandStep := formatAgentIslandStep(displayStep, maxSteps, act)
 		isAuxAction := act.Action == "wait" || act.Action == "get_tree"
 
 		var (
@@ -1647,6 +1964,18 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if act.Reason != "" {
 			stepTrace["reason"] = clipText(act.Reason, 60)
 		}
+		// 开关类控件（checkable）自动验证点击后 checked 状态是否真正翻转
+		if act.Action == "click" && errCode == "" && hasBeforeClickNode && beforeClickNode.Checkable {
+			afterNodes := parseTreeNodes(screenTreeText(lastScreen))
+			for _, an := range afterNodes {
+				if an.Checkable && an.label() == beforeClickNode.label() && an.label() != "" {
+					flipped := an.Checked != beforeClickNode.Checked
+					stepTrace["checked_flipped"] = flipped
+					stepTrace["checked"] = an.Checked
+					break
+				}
+			}
+		}
 		if act.Action == "read_list" {
 			if rawItems, ok := m["items"].([]any); ok {
 				if len(rawItems) > agentMaxCollected {
@@ -1678,8 +2007,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	if auxUsed >= agentMaxAuxBudget && stepsTaken < maxSteps {
 		return finish("stalled", buildPartialSummary(fmt.Sprintf("辅助等待/重试达上限提前结束（已执行 %d 步）", stepsTaken)), "", "", nil, nil)
 	}
-	// 主步数耗尽时，若时间余量充足（>3s），给模型最后一次零操作纯汇总回合，便于将最后一屏内容与工作记忆整理为 done。
-	if runCtx.Err() == nil {
+	// 主步数耗尽时，若时间余量充足（>3s）且无未核验写任务，给模型最后一次零操作纯汇总回合
+	if runCtx.Err() == nil && (!verifyWrite || len(unverifiedTaskDescriptions()) == 0) {
 		if dl, hasDL := runCtx.Deadline(); !hasDL || time.Until(dl) > 3*time.Second {
 			screenRendered := ""
 			if lastScreen != nil {
@@ -1687,6 +2016,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 			finalPrompt := formatAgentUserPrompt(
 				goal, stepsTaken, maxSteps,
+				tasks, ledger,
 				findings, checklist, visitedTargets, history,
 				nil,
 				"交互步数已用尽，禁止再操作手机。如果当前屏幕与已记录发现已足以回答目标，请立即输出 action=\"done\"（含 summary 和 items）；若仍未完成，请输出其他动作或简短说明。",

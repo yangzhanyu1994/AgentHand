@@ -24,7 +24,7 @@ line per node.
 | `phone_script` | Run a short synchronous JavaScript on the phone in one call. See [Scripts](#scripts) |
 | `phone_run_script` | Run a saved script by `name`, with `args` |
 | `phone_scripts` | `list`, `get`, `save` or `delete` saved scripts |
-| `phone_agent` | Run an open-ended multi-step task locally on the phone using a fast OpenAI-compatible model (DeepSeek, MiniCPM, Ollama, etc.), showing live progress in the Dynamic Island and blocking high-risk payment/delete/send actions |
+| `phone_agent` | Run an open-ended multi-step task locally on the phone using a fast OpenAI-compatible model (DeepSeek, MiniCPM, Ollama, etc.), with structured `tasks`, target binding, idempotency ledger, post-write verification gate, runtime macros (`search`, `add_to_cart`, `set_quantity`, `delete_item`, `verify_items`), `resume_id` continuation, and Dynamic Island progress |
 
 ## The outcome contract
 

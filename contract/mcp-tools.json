@@ -1043,24 +1043,24 @@
         "name": "phone_set_execution_mode"
       },
       {
-        "description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching Taobao, closing popups, filtering, collecting product lists) using the owner-configured fast OpenAI-compatible model (DeepSeek, MiniCPM, Ollama, etc.). Much faster than step-by-step cloud calls, shows live progress in the Dynamic Island, and automatically blocks high-risk payment/delete/send actions.",
+        "description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching, adding multiple verified items to cart, deleting wrong items, checking logistics) using the owner-configured fast OpenAI-compatible model. Supports structured tasks with target binding (name/spec/price/quantity), idempotency ledger, post-write verification gate, runtime macros (search/add_to_cart/set_quantity/delete_item/verify_items), Dynamic Island live progress, and resume_id continuation.",
         "inputSchema": {
           "properties": {
             "app": {
-              "description": "Optional app name or package to launch first (e.g. '淘宝').",
+              "description": "Optional app name or package to launch first (skipped when resuming with resume_id).",
               "type": "string"
             },
             "close_app": {
-              "description": "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user or blocked_high_risk).",
+              "description": "Default false. When true, force-stops the opened app and closes the virtual display once done (skipped on need_user, blocked_high_risk, or resumable exits).",
               "type": "boolean"
             },
             "goal": {
-              "description": "Task goal in natural language (max 2000 chars), e.g. 'Search electronic photo frame around 300 CNY and list top items with price'.",
+              "description": "Task goal in natural language (max 2000 chars; required unless resume_id is provided).",
               "type": "string"
             },
             "max_steps": {
-              "description": "Max local decision steps (default 15, range 1-25).",
-              "maximum": 25,
+              "description": "Max local decision steps (default 15, range 1-40).",
+              "maximum": 40,
               "minimum": 1,
               "type": "integer"
             },
@@ -1072,11 +1072,57 @@
               ],
               "type": "string"
             },
+            "resume_id": {
+              "description": "Optional resume_id returned by an earlier max_steps/timeout/stalled/unverified call to continue remaining tasks without redoing completed ones.",
+              "type": "string"
+            },
+            "tasks": {
+              "description": "Optional structured checklist of target items with constraints and verification rules.",
+              "items": {
+                "properties": {
+                  "name": {
+                    "description": "Target item name.",
+                    "type": "string"
+                  },
+                  "price": {
+                    "description": "Expected unit price (e.g. '39.9').",
+                    "type": "string"
+                  },
+                  "quantity": {
+                    "description": "Expected quantity (default 1).",
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "spec": {
+                    "description": "Expected specification/weight/size (e.g. '500g').",
+                    "type": "string"
+                  },
+                  "verify_mode": {
+                    "description": "Verification mode: cart (default), screen, or text.",
+                    "enum": [
+                      "cart",
+                      "screen",
+                      "text"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "timeout_ms": {
-              "description": "Overall local loop timeout in ms (default 90000, range 10000-180000).",
-              "maximum": 180000,
+              "description": "Overall local loop timeout in ms (default 90000, range 10000-240000).",
+              "maximum": 240000,
               "minimum": 10000,
               "type": "integer"
+            },
+            "verify_write": {
+              "description": "Default true: enforce post-write verification (e.g. cart details) before allowing status=done.",
+              "type": "boolean"
             },
             "wait_ms": {
               "description": "Max milliseconds to wait in queue if busy (default 20000 within same client; pass >0 to wait across clients).",
@@ -1085,9 +1131,6 @@
               "type": "integer"
             }
           },
-          "required": [
-            "goal"
-          ],
           "type": "object"
         },
         "name": "phone_agent"
