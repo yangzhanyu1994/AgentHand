@@ -119,6 +119,15 @@ final class ScreenTree {
         boolean labeled() {
             return !text.isEmpty() || !desc.isEmpty() || !hint.isEmpty() || merged != null;
         }
+
+        /**
+         * 纯布局空壳节点（对齐 Mika 45f8ac3 无损折叠思路）：无交互、无文本/描述/提示、
+         * 无 resourceId、无状态标记时无需单独输出，但其子节点仍会正常遍历保留。
+         */
+        boolean isLayoutShell() {
+            return !interactive() && !labeled() && resId.isEmpty()
+                    && !focused && !selected && enabled && !password;
+        }
     }
 
     static N describe(AccessibilityNodeInfo node) {
@@ -252,7 +261,8 @@ final class ScreenTree {
         boolean below = false;
         for (N k : n.kids) below |= selectLines(k, onlyInteractive);
         // A few pixels peeking out from under a bar are not a usable target.
-        boolean self = !n.consumed && n.b.width() >= 6 && n.b.height() >= 6
+        // Pure layout shells carry no semantics/id/state and are folded losslessly in all modes.
+        boolean self = !n.consumed && !n.isLayoutShell() && n.b.width() >= 6 && n.b.height() >= 6
                 && (!onlyInteractive || n.interactive() || n.labeled());
         if (self && onlyInteractive && below && !n.labeled() && n.resId.isEmpty()
                 && !n.editable && !n.scrollable && !n.checkable && !n.focused) {
