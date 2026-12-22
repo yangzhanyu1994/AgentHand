@@ -828,8 +828,9 @@ func isNavigationalLabel(fp string) bool {
 	lower := strings.ToLower(strings.TrimSpace(fp))
 	common := []string{
 		"返回", "关闭", "跳过", "确定", "取消", "完成", "搜索", "筛选", "全部",
-		"我的", "首页", "订单", "全部订单", "待收货", "待发货", "已买到", "我买到的",
-		"查看物流", "物流", "消息", "购物车", "设置", "back", "close", "search",
+		"我的", "首页", "订单", "全部订单", "订单详情", "待收货", "待发货", "已买到", "我买到的",
+		"查看物流", "物流", "物流详情", "物流信息", "查看全部物流", "全部物流",
+		"消息", "购物车", "设置", "back", "close", "search",
 	}
 	for _, c := range common {
 		if lower == c {
@@ -880,6 +881,26 @@ func screenNeedsFullRefetch(sc map[string]any) (truncated bool, sparse bool) {
 	return truncated, sparse
 }
 
+// finalizeChecklistOnDone 在任务 done 收尾时，把残留的「查看中/查询中/进行中」状态归一为「已查」。
+func finalizeChecklistOnDone(list []string) []string {
+	if len(list) == 0 {
+		return list
+	}
+	repl := strings.NewReplacer(
+		"[查看中]", "[已查]",
+		"[查询中]", "[已查]",
+		"[进行中]", "[已查]",
+		"查看中", "已查",
+		"查询中", "已查",
+		"进行中", "已查",
+	)
+	out := make([]string, len(list))
+	for i, item := range list {
+		out[i] = repl.Replace(item)
+	}
+	return out
+}
+
 const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android 屏幕上一步步完成目标。
 每次必须且只能输出一个 JSON 对象，不要输出任何额外文字或解释。
 
@@ -892,16 +913,17 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 - {"action":"back","reason":"返回","note":"离开详情页前必须记录查到的关键信息"}
 - {"action":"wait","ms":1200,"reason":"等待加载"}
 - {"action":"open_app","app":"淘宝","reason":"打开目标应用"}
-- {"action":"done","summary":"简洁中文总结","items":[{"title":"...","status":"..."}],"reason":"已完成"}
+- {"action":"done","summary":"简洁中文总结","items":[{"title":"...","status":"...","eta":"..."}],"reason":"已完成"}
 - {"action":"need_user","summary":"原因说明","reason":"需要机主处理"}
 
 规则：
 1. 遇广告、促销、更新、权限弹窗优先点关闭或跳过。
 2. 多目标任务（如查多笔订单/比多款商品）必须用 checklist 追踪进度，离开详情页前必须用 note 落盘已查到的状态/物流/预计送达/价格，严禁重复点击「已查看条目」中的同一项。
-3. 先仔细读完当前屏幕树顶部与全部文本（含不可点 TextView）；若目标信息已在屏幕中，立即用 note 记录并返回或 done，不要盲目滚动。
-4. 页面提示某方向已达底部（reached_end）时禁止再向该方向滚动；不要重复执行无变化的动作。
-5. 遇到登录、验证码、人脸验证、付款、提交订单、删除数据、发送消息时，必须返回 need_user，严禁自行点击。
-6. 拿到足够信息后立即返回 done，并在 summary 与 items 中整理完整结果。`
+3. 查物流或预计送达时间（ETA）时，不要停留在订单详情摘要页，必须点击「查看物流」或物流轨迹行进入物流详情页，优先提取页面顶部的「预计X月X日送达 / 预计后天送达」和最新节点。
+4. 先仔细读完当前屏幕树顶部与全部文本（含不可点 TextView）；若目标信息已在当前页中，立即用 note 记录并返回或 done，不要盲目滚动。
+5. 页面提示某方向已达底部（reached_end）时禁止再向该方向滚动；不要重复执行无变化的动作。
+6. 遇到登录、验证码、人脸验证、付款、提交订单、删除数据、发送消息时，必须返回 need_user，严禁自行点击。
+7. 拿到足够信息后立即返回 done，同步将 checklist 中已完成项标为 [已查]，并在 summary 与 items 中整理完整结果。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1383,6 +1405,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 		// 完成或请求机主接手
 		if act.Action == "done" {
+			checklist = finalizeChecklistOnDone(checklist)
 			summary := act.Summary
 			if summary == "" {
 				summary = buildPartialSummary(fmt.Sprintf("已完成目标（共 %d 步）", stepsTaken))
@@ -1684,6 +1707,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						checklist = act.Checklist
 					}
 					if act.Action == "done" {
+						checklist = finalizeChecklistOnDone(checklist)
 						summary := act.Summary
 						if summary == "" {
 							summary = buildPartialSummary(fmt.Sprintf("已完成目标（共 %d 步）", stepsTaken))

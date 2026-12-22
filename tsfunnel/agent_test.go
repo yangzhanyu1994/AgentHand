@@ -701,3 +701,18 @@ func TestPhoneAgentWaitAndReachedEndUseSeparateBudget(t *testing.T) {
 		t.Fatalf("expected trace length 1, got %d", len(traceList))
 	}
 }
+
+func TestFinalizeChecklistAndLogisticsNavLabels(t *testing.T) {
+	got := finalizeChecklistOnDone([]string{"[已查] 普瑞灯带¥90", "[查看中] 磁吸轨道条¥120", "进行中 核对快递"})
+	if got[0] != "[已查] 普瑞灯带¥90" || got[1] != "[已查] 磁吸轨道条¥120" || got[2] != "已查 核对快递" {
+		t.Fatalf("unexpected finalized checklist: %+v", got)
+	}
+	for _, nav := range []string{"查看物流", "物流详情", "物流信息", "订单详情"} {
+		if !isNavigationalLabel(nav) {
+			t.Errorf("expected %q to be treated as navigational label (not blocked as visited)", nav)
+		}
+	}
+	if isNavigationalLabel("普瑞灯带 ¥90") {
+		t.Error("order title must not be treated as navigational label")
+	}
+}
