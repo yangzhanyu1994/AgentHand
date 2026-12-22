@@ -853,10 +853,7 @@ func extractNodeFingerprint(treeText string, nodeID int) string {
 		}
 	}
 	if len(quoted) > 0 {
-		fp := clipRunes(strings.Join(quoted, " | "), 80)
-		if len([]rune(fp)) >= 4 {
-			return fp
-		}
+		return clipRunes(strings.Join(quoted, " | "), 80)
 	}
 	s := agentNodeIDHead.ReplaceAllString(line, "")
 	s = agentBoundsTail.ReplaceAllString(s, "")
@@ -875,9 +872,10 @@ func isNavigationalLabel(fp string) bool {
 	}
 	lower := strings.ToLower(strings.TrimSpace(fp))
 	common := []string{
-		"返回", "关闭", "跳过", "确定", "取消", "完成", "搜索", "筛选", "全部",
+		"返回", "关闭", "跳过", "确定", "确认", "取消", "完成", "重置", "搜索", "筛选", "全部",
 		"我的", "首页", "订单", "全部订单", "订单详情", "待收货", "待发货", "已买到", "我买到的",
 		"查看物流", "物流", "物流详情", "物流信息", "查看全部物流", "全部物流",
+		"加入购物车", "确定加入购物车", "确认加入购物车", "确认加购", "选好了", "选择规格", "选规格",
 		"消息", "购物车", "设置", "back", "close", "search",
 	}
 	for _, c := range common {
@@ -979,7 +977,8 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 5. 多目标任务用 checklist 追踪进度、离开详情页前用 note 落盘事实，严禁重复点击「已查看条目」。
 6. 页面提示 reached_end 时禁止再向该方向滚动；遇登录、验证码、人脸、付款、提交订单、清空购物车、注销账号、发送消息时，必须返回 need_user，严禁自行点击。
 7. 一旦 verify_items 返回全部任务核验通过，下一步必须立刻返回 done（并将 checklist 已完成项标为 [已查]），严禁重复调用 verify_items。
-8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。`
+8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。
+9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1260,6 +1259,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		sawUnreadableDetail string
 		skuPickerPending    bool
 		addSubmitted        bool
+		addToastSeen        bool
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1308,6 +1308,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		sawUnreadableDetail = resumedSession.SawUnreadableDetail
 		skuPickerPending = resumedSession.SkuPickerPending
 		addSubmitted = resumedSession.AddSubmitted
+		addToastSeen = resumedSession.AddToastSeen
 		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
 		history = append(history, appendMsg)
 	}
@@ -1518,6 +1519,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					OnMainScreen:        onMainScreen,
 					SkuPickerPending:    skuPickerPending,
 					AddSubmitted:        addSubmitted,
+					AddToastSeen:        addToastSeen,
 					StalledCount:        nextStalledCount,
 				})
 				res["resume_id"] = savedID
@@ -1823,16 +1825,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if skuPickerPending {
 					extraNeed["sku_picker_open"] = true
 					extraNeed["add_to_cart_confirmed"] = false
-				} else if !addSubmitted {
-					hasActedOrVerified := false
-					for _, t := range tasks {
-						if t.Status == "acted" || t.Status == "verified" {
-							hasActedOrVerified = true
-							break
-						}
-					}
-					if !hasActedOrVerified {
-						extraNeed["add_to_cart_confirmed"] = false
+				} else {
+					allVer := len(unverifiedTaskDescriptions()) == 0
+					extraNeed["add_to_cart_confirmed"] = allVer || addToastSeen
+					if addSubmitted {
+						extraNeed["add_action_submitted"] = true
 					}
 				}
 			}
@@ -1874,8 +1871,29 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				}
 				continue
 			}
-			// 防止 verify_items 在全部核验通过后死循环到超时，或在同一屏无进展空转
+			// 防止 verify_items 在全部核验通过后死循环到超时，或在同一屏无进展空转，或在搜索/筛选页提前空跑
 			if act.Action == "verify_items" {
+				if len(tasks) > 0 && len(ledger) == 0 && isSearchOrFilterScreen(curTree) {
+					allPending := true
+					for _, t := range tasks {
+						if t.Status != "pending" {
+							allPending = false
+							break
+						}
+					}
+					if allPending {
+						auxUsed++
+						consecutiveBlocked++
+						reason := "当前正处于搜索结果页或筛选面板，尚未进入商品详情页完成加购，禁止提前调用 verify_items！请先完成筛选并进入目标商品详情页，选定规格并确认加购后再去购物车核验。"
+						guardFeedback = reason
+						recordBlock("verify_items", reason)
+						appendHistory("守卫拦截: " + clipRunes(reason, 70))
+						if consecutiveBlocked >= 3 {
+							return finish("stalled", buildPartialSummary(fmt.Sprintf("连续提前核验受阻提前结束（原因：%s）", clipRunes(lastBlockReason, 80))), "", "", nil, nil)
+						}
+						continue
+					}
+				}
 				if allVerifiedAfterVerify && len(tasks) > 0 && len(unverifiedTaskDescriptions()) == 0 {
 					checklist = finalizeChecklistOnDone(checklist)
 					return finish("done", buildPartialSummary(fmt.Sprintf("全部 %d 项任务已通过明细核验（共 %d 步）", len(tasks), stepsTaken)), "", "", nil, nil)
@@ -1940,6 +1958,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				} else if sub, _ := mo.traceExtra["add_submitted"].(bool); sub {
 					skuPickerPending = false
 					addSubmitted = true
+					if seen, _ := mo.traceExtra["add_toast_seen"].(bool); seen {
+						addToastSeen = true
+					}
 				}
 			}
 			if act.Action == "verify_items" && !mo.blocked && mo.err == nil {
@@ -2015,6 +2036,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		var hasBeforeClickNode bool
 		var plainClickMatchedTask *agentTaskItem
 		var plainClickCardText string
+		var plainClickOpenedSkuEntry bool
+		var plainClickSubmitted bool
+		var plainClickSkuConfirmed bool
+		var plainClickToastSeen bool
 		if skuPickerPending && act.Action == "click" {
 			selCart := false
 			for _, raw := range []string{act.Text, act.Desc} {
@@ -2040,6 +2065,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				cardReg := findCardRegionForNode(curNodes, bn)
 				cardText := collectCardText(curNodes, cardReg)
 				plainClickCardText = cardText
+				if len(tasks) > 0 && !isFilterPanelScreen(curTree) && isSkuEntryTriggerButton(bn) {
+					plainClickOpenedSkuEntry = true
+				}
 				if skuPickerPending && isCartNavButton(bn) {
 					blockReason = "规格选择弹窗尚未确认提交加购！严禁直接点击「购物车」核验；请先在弹窗内选定规格并点击「确定/确认加入购物车」"
 				}
@@ -2048,7 +2076,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						blockReason = fmt.Sprintf("目标绑定失败（已阻止误点）：node %d 所在卡片校验未通过 — %s", act.NodeID, reason)
 					}
 				}
-				if blockReason == "" && len(tasks) > 0 && isDetailAddOrSkuConfirmButton(bn, curTree) {
+				if blockReason == "" && len(tasks) > 0 && isDetailAddOrSkuConfirmButton(bn, curTree, skuPickerPending) {
 					normCard := normalizeMatchText(cardText)
 					var matchedTask *agentTaskItem
 					matchedFromDetail := false
@@ -2346,18 +2374,43 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
-		// 普通 click 点击了任务对应的加购/SKU确认按钮：严格区分「刚弹开规格弹窗」「确认后弹窗仍未关闭」「真正提交成功」
+		// 若在规格弹窗期间执行 back 并成功关闭弹窗，则解除锁定以便重新操作
+		if skuPickerPending && act.Action == "back" && errCode == "" && !isSkuPickerScreen(screenTreeText(lastScreen)) {
+			skuPickerPending = false
+		}
+
+		// 若点击的是详情页「选择规格/已选」入口行且弹出了 SKU 规格窗，进入强制状态机（不写账本）
+		if act.Action == "click" && errCode == "" && plainClickOpenedSkuEntry && plainClickMatchedTask == nil {
+			afterTree := screenTreeText(lastScreen)
+			if isSkuPickerOpened(curTree, afterTree) || isSkuPickerScreen(afterTree) {
+				skuPickerPending = true
+				guardFeedback = "已通过规格入口打开规格选择弹窗（加购尚未提交）！请先选择匹配规格，再点击弹窗内「确定/确认加入购物车/加入购物车」按钮完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
+			}
+		}
+
+		// 普通 click 点击了任务对应的加购/SKU确认按钮：严格区分「刚弹开规格弹窗」「确认后弹窗仍未关闭」「无变化未提交」「真正提交生效」
 		if act.Action == "click" && errCode == "" && plainClickMatchedTask != nil {
 			afterTree := screenTreeText(lastScreen)
+			afterFP := screenFingerprint(lastScreen)
+			toastNow := hasAddToCartSuccessSignal(afterTree)
 			if isSkuPickerOpened(curTree, afterTree) {
 				skuPickerPending = true
-				guardFeedback = "已打开规格选择弹窗（加购尚未提交）！请先选择匹配规格，再点击弹窗内「确定/确认加入购物车」完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
-			} else if isSkuPickerScreen(curTree) && isSkuPickerScreen(afterTree) && !hasAddToCartSuccessSignal(afterTree) {
+				guardFeedback = "已打开规格选择弹窗（加购尚未提交）！请先选择匹配规格，再点击弹窗内「确定/确认加入购物车/加入购物车」完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
+			} else if isSkuPickerScreen(curTree) && isSkuPickerScreen(afterTree) && !toastNow {
 				skuPickerPending = true
 				guardFeedback = "已点击弹窗确认按钮，但规格弹窗仍未关闭（可能尚有必选规格未选中），加购未确认提交！请检查规格选择后重试，禁止直接去购物车核验。"
+			} else if (skuPickerPending || isSkuPickerScreen(curTree)) && !winChanged && afterFP == curFP && !toastNow {
+				guardFeedback = "刚点击规格弹窗确认按钮后界面无任何变化且未见成功提示（可能点偏或有必选规格未选），未计入已加购，请检查当前屏后重试。"
 			} else {
+				wasInSkuPicker := skuPickerPending || isSkuPickerScreen(curTree)
 				skuPickerPending = false
 				addSubmitted = true
+				if toastNow {
+					addToastSeen = true
+				}
+				plainClickSubmitted = true
+				plainClickSkuConfirmed = wasInSkuPicker
+				plainClickToastSeen = toastNow
 				key := plainClickMatchedTask.Constraint.key()
 				wantQty := plainClickMatchedTask.Constraint.Quantity
 				if wantQty <= 0 {
@@ -2418,10 +2471,15 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 							"outcome": stepOut,
 							"reason":  clipText(act.Reason, 60),
 						})
-						msg := fmt.Sprintf("已提交加购并进入目标页，但该页面为无障碍不可读容器（%s），已自动附带当前页高清截图供云端视觉核验", stillDetail)
+						confirmed := addToastSeen
+						msg := fmt.Sprintf("已点击加购/规格确认且弹窗已关闭，但未检测到加购成功提示且当前购物车页为无障碍不可读容器（%s），无法确认是否真正入车，请以附带高清截图核验", stillDetail)
+						if confirmed {
+							msg = fmt.Sprintf("已提交加购并检测到加购成功提示，但该购物车页为无障碍不可读容器（%s），已自动附带当前页高清截图供云端视觉复核", stillDetail)
+						}
 						return finish("need_user", buildPartialSummary(msg), "", "", nil, map[string]any{
 							"needs_visual_verify":   true,
-							"add_to_cart_confirmed": true,
+							"add_action_submitted":  true,
+							"add_to_cart_confirmed": confirmed,
 						})
 					}
 				} else if skuPickerPending {
@@ -2496,6 +2554,15 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		stepTrace := map[string]any{"step": stepsTaken, "action": act.Action}
 		if retriedWithAccessibility {
 			stepTrace["retried_with_accessibility"] = true
+		}
+		if plainClickSubmitted {
+			stepTrace["add_submitted"] = true
+			if plainClickSkuConfirmed {
+				stepTrace["sku_confirmed"] = true
+			}
+			if plainClickToastSeen {
+				stepTrace["add_toast_seen"] = true
+			}
 		}
 		if act.Reason != "" {
 			stepTrace["reason"] = clipText(act.Reason, 60)

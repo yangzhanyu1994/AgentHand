@@ -1866,3 +1866,332 @@ func TestAddToCartMacroSkuPopupNotMarkedActedAndFailsClearly(t *testing.T) {
 		t.Fatalf("ledger must stay empty when only SKU picker opened, got %+v", out["ledger"])
 	}
 }
+
+// TestFilterPanelConfirmNeverPollutesAddToCartLedger 复现淘宝搜索筛选面板点击「确定」的连锁 bug：
+// 筛选面板含 发货地/江浙沪/价格区间/颜色/内存/重置/确定，点「确定」绝不能写入加购账本或拦死后续详情页真正加购。
+func TestFilterPanelConfirmNeverPollutesAddToCartLedger(t *testing.T) {
+	filterTree := strings.Join([]string{
+		`[1] TextView "发货地" [40,200,260,260]`,
+		`[2] TextView "北京" click [40,280,220,340]`,
+		`[3] TextView "江浙沪" click [260,280,440,340]`,
+		`[4] TextView "珠三角" click [480,280,660,340]`,
+		`[5] TextView "价格区间" [40,420,260,480]`,
+		`[6] TextView "颜色" [40,560,200,620]`,
+		`[7] TextView "内存" [40,660,200,720]`,
+		`[8] TextView "重置" click [40,2100,480,2240]`,
+		`[9] TextView "确定" click [520,2100,1040,2240]`,
+	}, "\n")
+	searchResultTree := strings.Join([]string{
+		`[20] TextView "综合" click [40,160,180,220]`,
+		`[21] TextView "销量" click [220,160,360,220]`,
+		`[22] TextView "筛选" click [880,160,1040,220]`,
+		`[23] TextView "IPS10寸电子相册 WiFi版 32G ¥450" click [40,300,1040,500]`,
+	}, "\n")
+	detailTree := strings.Join([]string{
+		`[30] TextView "IPS10寸电子相册 WiFi版 32G ¥450" [40,300,1040,420]`,
+		`[31] TextView "店铺" click [40,2100,140,2240]`,
+		`[32] TextView "客服" click [160,2100,260,2240]`,
+		`[33] TextView "购物车" click [280,2100,400,2240]`,
+		`[34] TextView "加入购物车" click [460,2100,760,2240]`,
+	}, "\n")
+	skuPopupTree := strings.Join([]string{
+		`[40] TextView "颜色分类/容量" [40,900,800,960]`,
+		`[41] TextView "IPS10寸 WiFi版 32G" click [40,1100,900,1180]`,
+		`[42] TextView "确定" click [100,2100,980,2240]`,
+	}, "\n")
+	addedDetailTree := strings.Join([]string{
+		`[30] TextView "IPS10寸电子相册 WiFi版 32G ¥450" [40,300,1040,420]`,
+		`[35] TextView "已加入购物车" [300,1200,780,1280]`,
+		`[33] TextView "购物车" click [280,2100,400,2240]`,
+	}, "\n")
+	weexCartTree := strings.Join([]string{
+		`[1] FrameLayout #com.taobao.taobao:id/cart_activity_root [0,0,1080,2400]`,
+		`[2] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,120,1080,2240]`,
+	}, "\n")
+
+	var (
+		mu              sync.Mutex
+		llmStep         int
+		confirmAddCount int
+		curTree         = filterTree
+	)
+	replies := []string{
+		`{"action":"click","node_id":9,"reason":"提交筛选条件"}`,
+		`{"action":"click","node_id":23,"reason":"打开商品详情页"}`,
+		`{"action":"click","node_id":34,"reason":"打开规格选择弹窗"}`,
+		`{"action":"click","node_id":41,"reason":"选定IPS10寸 WiFi版 32G"}`,
+		`{"action":"click","node_id":42,"reason":"确认加入购物车"}`,
+		`{"action":"click","node_id":33,"reason":"进入购物车核验"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "screenshot":
+			return map[string]any{"base64": "RklMVEVSX09L", "mime_type": "image/jpeg", "screenshot_id": "s-filter"}
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		case "click":
+			nid := int(req.Params["node_id"].(float64))
+			switch nid {
+			case 9:
+				curTree = searchResultTree
+			case 23:
+				curTree = detailTree
+			case 34:
+				curTree = skuPopupTree
+			case 42:
+				confirmAddCount++
+				curTree = addedDetailTree
+			case 33:
+				curTree = weexCartTree
+			}
+			return map[string]any{"outcome": outcomeSent, "method": "gesture_direct", "window_changed": true, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "在淘宝筛选400-500元并加购IPS10寸电子相册WiFi版32G",
+		"tasks": []any{
+			map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if confirmAddCount != 1 {
+		t.Fatalf("expected exactly 1 confirmed SKU add, got %d; out=%s", confirmAddCount, text)
+	}
+	if evs, _ := out["blocked_events"].([]any); len(evs) != 0 {
+		t.Fatalf("expected no blocked_events (filter confirm must not pollute ledger), got %+v", out["blocked_events"])
+	}
+	if out["add_to_cart_confirmed"] != true || out["add_action_submitted"] != true {
+		t.Fatalf("expected add_to_cart_confirmed=true and add_action_submitted=true, got %+v", out)
+	}
+	ledgerRaw, _ := json.Marshal(out["ledger"])
+	if strings.Contains(string(ledgerRaw), "发货地") || strings.Contains(string(ledgerRaw), "江浙沪") {
+		t.Fatalf("ledger must NOT contain filter panel text, got %s", string(ledgerRaw))
+	}
+}
+
+// TestChooseSpecRowOpensDualButtonSkuPickerEnforcesConfirm 复现详情页点击「选择规格」弹出双按钮 SKU 窗（无「确定」钮，底部是「加入购物车」+「立即购买」）：
+// 必须锁死跳转购物车/verify_items，直到选规格并点击弹窗「加入购物车」关闭弹窗；且无 toast 时 add_to_cart_confirmed 必须诚实报 false。
+func TestChooseSpecRowOpensDualButtonSkuPickerEnforcesConfirm(t *testing.T) {
+	runCase := func(t *testing.T, withToast bool) {
+		detailTree := strings.Join([]string{
+			`[1] TextView "IPS10寸电子相册 WiFi版 32G ¥450" [40,300,1040,420]`,
+			`[2] TextView "选择规格" click [40,900,1040,980]`,
+			`[3] TextView "店铺" click [40,2100,140,2240]`,
+			`[4] TextView "客服" click [160,2100,260,2240]`,
+			`[5] TextView "购物车" click [280,2100,400,2240]`,
+			`[6] TextView "加入购物车" click [460,2100,760,2240]`,
+		}, "\n")
+		dualBtnSkuTree := strings.Join([]string{
+			`[10] TextView "颜色分类" [40,800,300,860]`,
+			`[11] TextView "IPS10寸 WiFi版 32G" click [40,900,600,980]`,
+			`[12] TextView "购买数量" [40,1200,300,1260]`,
+			`[13] TextView "加入购物车" click [60,2100,520,2240]`,
+			`[14] TextView "立即购买" click [560,2100,1020,2240]`,
+		}, "\n")
+		afterSubmitTree := detailTree
+		if withToast {
+			afterSubmitTree = detailTree + "\n" + `[15] TextView "已加入购物车" [300,1200,780,1280]`
+		}
+		weexCartTree := strings.Join([]string{
+			`[1] FrameLayout #com.taobao.taobao:id/cart_activity_root [0,0,1080,2400]`,
+			`[2] FrameLayout #com.taobao.taobao:id/icart_weex_root_view [0,120,1080,2240]`,
+		}, "\n")
+
+		if isSkuPickerScreen(detailTree) {
+			t.Fatalf("ordinary detail page with shop/cs/cart nav must NOT be treated as SKU picker")
+		}
+		if !isSkuPickerScreen(dualBtnSkuTree) {
+			t.Fatalf("dual-button SKU picker opened from choose-spec row MUST be detected as SKU picker")
+		}
+
+		var (
+			mu             sync.Mutex
+			llmStep        int
+			cartJumpClicks int
+			curTree        = detailTree
+		)
+		replies := []string{
+			// 1. 点「选择规格」弹出双按钮 SKU 窗
+			`{"action":"click","node_id":2,"reason":"点击选择规格"}`,
+			// 2. 试图跳过确认直跳购物车 -> 必须拦截
+			`{"action":"click","node_id":5,"reason":"直接去购物车"}`,
+			// 3. 试图直接 verify_items -> 必须拦截
+			`{"action":"verify_items"}`,
+			// 4. 选定规格
+			`{"action":"click","node_id":11,"reason":"选IPS10寸 WiFi版 32G"}`,
+			// 5. 点弹窗内「加入购物车」关闭弹窗提交加购
+			`{"action":"click","node_id":13,"reason":"弹窗确认加入购物车"}`,
+			// 6. 进入 Weex 购物车
+			`{"action":"click","node_id":5,"reason":"去购物车核验"}`,
+		}
+
+		app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			i := llmStep
+			llmStep++
+			mu.Unlock()
+			if i >= len(replies) {
+				i = len(replies) - 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+			})
+		}, func(req bridgeRequest) any {
+			mu.Lock()
+			defer mu.Unlock()
+			switch req.Action {
+			case "screenshot":
+				return map[string]any{"base64": "RFVBTF9TS1U=", "mime_type": "image/jpeg", "screenshot_id": "s-dual"}
+			case "get_tree":
+				return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+			case "click":
+				nid := int(req.Params["node_id"].(float64))
+				switch nid {
+				case 2:
+					curTree = dualBtnSkuTree
+				case 13:
+					curTree = afterSubmitTree
+				case 5:
+					cartJumpClicks++
+					curTree = weexCartTree
+				}
+				return map[string]any{"outcome": outcomeSent, "method": "gesture_direct", "window_changed": true, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+			default:
+				return map[string]any{"ok": true}
+			}
+		})
+
+		ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+		resp := app.handleRPC(ctx, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{
+				"name": "phone_agent",
+				"arguments": map[string]any{
+					"goal": "在淘宝加购450元IPS10寸电子相册WiFi版32G",
+					"tasks": []any{
+						map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+					},
+				},
+			},
+		})
+		result := resp["result"].(map[string]any)
+		contents := result["content"].([]map[string]any)
+		var hasImg bool
+		var jsonText string
+		for _, c := range contents {
+			if c["type"] == "image" && c["data"] == "RFVBTF9TS1U=" {
+				hasImg = true
+			}
+			if c["type"] == "text" {
+				jsonText = c["text"].(string)
+			}
+		}
+		if !hasImg {
+			t.Fatalf("expected screenshot attached on unreadable Weex cart")
+		}
+		if cartJumpClicks != 1 {
+			t.Fatalf("expected exactly 1 cart jump click after popup submit, got %d", cartJumpClicks)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(jsonText), &out); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if out["status"] != "need_user" || out["needs_visual_verify"] != true || out["add_action_submitted"] != true {
+			t.Fatalf("expected need_user with needs_visual_verify=true and add_action_submitted=true, got %+v", out)
+		}
+		if out["add_to_cart_confirmed"] != withToast {
+			t.Fatalf("expected add_to_cart_confirmed=%v, got %v", withToast, out["add_to_cart_confirmed"])
+		}
+		if evs, _ := out["blocked_events"].([]any); len(evs) != 2 {
+			t.Fatalf("expected 2 block events (cart jump + verify_items while dual-btn SKU open), got %+v", out["blocked_events"])
+		}
+		if !strings.Contains(jsonText, `"sku_confirmed":true`) {
+			t.Fatalf("expected sku_confirmed=true in trace, got %s", jsonText)
+		}
+	}
+
+	t.Run("NoToastHonestFalse", func(t *testing.T) { runCase(t, false) })
+	t.Run("WithToastConfirmedTrue", func(t *testing.T) { runCase(t, true) })
+}
+
+// TestPrematureVerifyItemsBlockedOnSearchAndFilterPage 验证任务全部 pending 且当前处于搜索/筛选页时提前调 verify_items 会被拦截且不触发 read_list。
+func TestPrematureVerifyItemsBlockedOnSearchAndFilterPage(t *testing.T) {
+	runCase := func(t *testing.T, tree string) {
+		readListCalls := 0
+		app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": `{"action":"verify_items"}`}}},
+			})
+		}, func(req bridgeRequest) any {
+			if req.Action == "read_list" {
+				readListCalls++
+			}
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": tree}}
+		})
+
+		ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+		text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+			"goal": "搜索并加购电子相册",
+			"tasks": []any{
+				map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+			},
+		})
+		if isErr {
+			t.Fatalf("unexpected error: %s", text)
+		}
+		if readListCalls != 0 {
+			t.Fatalf("must NOT call read_list on premature verify_items, got %d", readListCalls)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if out["status"] != "stalled" {
+			t.Fatalf("expected stalled after repeated premature verify_items, got %+v", out)
+		}
+		if !strings.Contains(text, "尚未进入商品详情页完成加购") {
+			t.Fatalf("expected clear premature verify block reason, got %s", text)
+		}
+	}
+
+	t.Run("SearchResultPage", func(t *testing.T) {
+		runCase(t, strings.Join([]string{
+			`[1] TextView "综合" click [40,160,180,220]`,
+			`[2] TextView "销量" click [220,160,360,220]`,
+			`[3] TextView "筛选" click [880,160,1040,220]`,
+			`[4] TextView "400-500" [40,260,300,320]`,
+		}, "\n"))
+	})
+	t.Run("FilterPanelPage", func(t *testing.T) {
+		runCase(t, strings.Join([]string{
+			`[1] TextView "发货地" [40,200,260,260]`,
+			`[2] TextView "江浙沪" click [260,280,440,340]`,
+			`[3] TextView "重置" click [40,2100,480,2240]`,
+			`[4] TextView "确定" click [520,2100,1040,2240]`,
+		}, "\n"))
+	})
+}

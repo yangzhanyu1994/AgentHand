@@ -625,20 +625,118 @@ func hasSkuContext(tree string) bool {
 	return false
 }
 
-// isSkuPickerScreen 判断当前屏幕是否正打开着 SKU 规格选择弹窗。
-func isSkuPickerScreen(tree string) bool {
-	if strings.TrimSpace(tree) == "" || !hasSkuContext(tree) {
+// isFilterPanelScreen 判断当前屏幕是否为搜索筛选面板，严禁筛选面板内的「确定」触发加购或写入账本。
+func isFilterPanelScreen(tree string) bool {
+	if strings.TrimSpace(tree) == "" {
 		return false
 	}
-	for _, n := range parseTreeNodes(tree) {
-		if !n.Clickable {
+	for _, kw := range []string{
+		"发货地", "价格区间", "最低价", "最高价", "折扣和服务", "江浙沪", "珠三角", "发货时间", "消费者保障",
+	} {
+		if strings.Contains(tree, kw) {
+			return true
+		}
+	}
+	if !strings.Contains(tree, "加入购物车") && !strings.Contains(tree, "购买数量") && strings.Contains(tree, "重置") {
+		for _, kw := range []string{"筛选", "价格", "排序", "区间"} {
+			if strings.Contains(tree, kw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isSearchOrFilterScreen 判断当前屏幕是否处于搜索结果列表或筛选面板（尚未进入商品详情页或购物车）。
+func isSearchOrFilterScreen(tree string) bool {
+	if isFilterPanelScreen(tree) {
+		return true
+	}
+	if strings.Contains(tree, "加入购物车") || strings.Contains(tree, "立即购买") ||
+		strings.Contains(tree, "去结算") || strings.Contains(tree, "结算(") ||
+		strings.Contains(tree, "合计") || strings.Contains(tree, "全选") {
+		return false
+	}
+	hits := 0
+	for _, kw := range []string{"综合", "销量", "筛选", "价格", "信用", "排序"} {
+		if strings.Contains(tree, kw) {
+			hits++
+		}
+	}
+	return hits >= 2
+}
+
+// isSkuEntryTriggerButton 判断节点是否为详情页内打开 SKU 规格弹窗的入口行（如「选择规格」「已选」）。
+func isSkuEntryTriggerButton(n treeNode) bool {
+	if !n.Clickable {
+		return false
+	}
+	for _, raw := range []string{n.Text, n.Desc} {
+		t := stripButtonRoleSuffix(raw)
+		if t == "" {
 			continue
 		}
-		if isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc)) {
+		for _, kw := range []string{
+			"选择规格", "选规格", "选择颜色", "选择款式", "选择分类", "颜色分类", "选择版本", "选择套餐",
+		} {
+			if t == kw || strings.Contains(t, kw) {
+				return true
+			}
+		}
+		if strings.HasPrefix(t, "已选") || strings.HasPrefix(t, "请选择") || strings.HasPrefix(t, "选择 ") {
 			return true
 		}
 	}
 	return false
+}
+
+// isSkuPopupAddButton 判断节点是否为 SKU 规格弹窗底部的加入购物车/确认加购按钮。
+func isSkuPopupAddButton(n treeNode) bool {
+	if !n.Clickable {
+		return false
+	}
+	for _, raw := range []string{n.Text, n.Desc} {
+		switch stripButtonRoleSuffix(raw) {
+		case "加入购物车", "确定加入购物车", "确认加入购物车", "确认加购", "立即加购":
+			return true
+		}
+	}
+	return false
+}
+
+// isSkuPickerScreen 判断当前屏幕是否正打开着 SKU 规格选择弹窗（覆盖单确定钮与双按钮两种形态，排除筛选面板与普通详情页）。
+func isSkuPickerScreen(tree string) bool {
+	if strings.TrimSpace(tree) == "" || isFilterPanelScreen(tree) || !hasSkuContext(tree) {
+		return false
+	}
+	nodes := parseTreeNodes(tree)
+	hasPopupAdd := false
+	hasDetailNav := false
+	for _, n := range nodes {
+		if n.Clickable && isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc)) {
+			return true
+		}
+		if isSkuPopupAddButton(n) {
+			hasPopupAdd = true
+		}
+		if isCartNavButton(n) {
+			hasDetailNav = true
+		}
+	}
+	if !hasPopupAdd {
+		return false
+	}
+	if strings.Contains(tree, "购买数量") || strings.Contains(tree, "库存") {
+		return true
+	}
+	// 无购买数量/库存文案时，仅在不含普通详情页底栏导航特征时才视为双按钮 SKU 弹窗
+	for _, kw := range []string{"客服", "店铺", "收藏", "评价"} {
+		if strings.Contains(tree, kw) {
+			hasDetailNav = true
+			break
+		}
+	}
+	return !hasDetailNav
 }
 
 // hasAddToCartSuccessSignal 检测界面是否出现明确的加购成功提示文案。
@@ -666,18 +764,26 @@ func isCartNavButton(n treeNode) bool {
 }
 
 // isDetailAddOrSkuConfirmButton 判断按钮是否为商品详情页加购按钮或 SKU 弹窗内的确认加购按钮。
-func isDetailAddOrSkuConfirmButton(n treeNode, fullTree string) bool {
+func isDetailAddOrSkuConfirmButton(n treeNode, fullTree string, skuPickerOpen bool) bool {
+	if isFilterPanelScreen(fullTree) {
+		return false
+	}
 	if isAddToCartButton(n) {
 		return true
 	}
 	if !n.Clickable || (n.width() > 900 && n.height() > 260) {
 		return false
 	}
-	if !isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc)) {
+	t := stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc))
+	switch t {
+	case "确定加入购物车", "确认加入购物车", "确认加购", "立即加购":
+		return true
+	}
+	if !isSkuConfirmLabel(t) {
 		return false
 	}
-	// 仅当屏幕处于商品规格/SKU 选择语境时，把「确定/确认」识别为最终加购提交
-	return hasSkuContext(fullTree) || strings.Contains(fullTree, "加入购物车")
+	// 通用「确定/确认/选好了」仅在确有规格弹窗开启时才视为加购提交，防止筛选/排序/提示框误记账
+	return (skuPickerOpen || (strings.Contains(fullTree, "购买数量") && hasSkuContext(fullTree))) && isSkuPickerScreen(fullTree)
 }
 
 // isSkuPickerOpened 判断点击「加入购物车」后是否刚展开 SKU 规格选择弹窗（此时尚未真正入车，不应提前锁死幂等账本）。
@@ -1392,6 +1498,7 @@ type agentSession struct {
 	OnMainScreen        bool
 	SkuPickerPending    bool
 	AddSubmitted        bool
+	AddToastSeen        bool
 	StalledCount        int
 }
 

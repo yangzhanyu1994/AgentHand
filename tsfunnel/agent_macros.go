@@ -210,6 +210,13 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 		}
 	}
 
+	if isFilterPanelScreen(screenTreeText(st.lastScreen)) {
+		return macroOutcome{
+			blocked:     true,
+			blockReason: "当前正处于筛选面板，禁止执行 add_to_cart；请先完成筛选并进入目标商品详情页",
+		}
+	}
+
 	nodes := parseTreeNodes(screenTreeText(st.lastScreen))
 	var (
 		btn        treeNode
@@ -308,6 +315,7 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 	}
 
 	clicked := 0
+	toastSeen := false
 	curBtnID := btn.ID
 	beforeAddTree := screenTreeText(st.lastScreen)
 	for i := 0; i < clicksNeeded; i++ {
@@ -339,6 +347,9 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 			st.lastScreen = st.refetchFn(sc)
 		}
 		afterAddTree := screenTreeText(st.lastScreen)
+		if hasAddToCartSuccessSignal(afterAddTree) {
+			toastSeen = true
+		}
 		// 若点击加购后弹出了 SKU 规格选择窗（或弹窗仍未关闭），绝不能假报「已加购」或提前写入账本！
 		if isSkuPickerOpened(beforeAddTree, afterAddTree) || isSkuPickerScreen(afterAddTree) {
 			if !hasAddToCartSuccessSignal(afterAddTree) {
@@ -388,14 +399,18 @@ func (st *agentRunState) execAddToCartMacro(act agentAction, islandStep string) 
 	}
 	st.recordFinding(fmt.Sprintf("已加购(待核验)：%s（卡片：%s）", want.display(), clipRunes(cardText, 50)))
 
+	extra := map[string]any{
+		"target":        want.display(),
+		"card":          clipRunes(cardText, 60),
+		"add_submitted": true,
+		"verified":      false,
+	}
+	if toastSeen {
+		extra["add_toast_seen"] = true
+	}
 	return macroOutcome{
-		summary: fmt.Sprintf("add_to_cart「%s」x%d（已绑定卡片，待进购物车核验）", want.display(), already+clicked),
-		traceExtra: map[string]any{
-			"target":        want.display(),
-			"card":          clipRunes(cardText, 60),
-			"add_submitted": true,
-			"verified":      false,
-		},
+		summary:    fmt.Sprintf("add_to_cart「%s」x%d（已绑定卡片，待进购物车核验）", want.display(), already+clicked),
+		traceExtra: extra,
 	}
 }
 
