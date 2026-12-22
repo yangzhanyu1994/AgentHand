@@ -136,7 +136,7 @@ func TestPhoneAgentEndToEndWithDynamicIslandProgress(t *testing.T) {
 				"package": "com.taobao.taobao",
 				"screen": map[string]any{
 					"package":    "com.taobao.taobao",
-					"node_count": 2,
+					"node_count": 10,
 					"tree":       "[5] Button \"关闭\"\n[8] EditText \"搜索\"",
 				},
 			}
@@ -146,7 +146,7 @@ func TestPhoneAgentEndToEndWithDynamicIslandProgress(t *testing.T) {
 				"window_changed": true,
 				"screen": map[string]any{
 					"package":    "com.taobao.taobao",
-					"node_count": 1,
+					"node_count": 10,
 					"tree":       "[8] EditText \"搜索\"",
 				},
 			}
@@ -156,7 +156,7 @@ func TestPhoneAgentEndToEndWithDynamicIslandProgress(t *testing.T) {
 				"window_changed": true,
 				"screen": map[string]any{
 					"package":    "com.taobao.taobao",
-					"node_count": 2,
+					"node_count": 10,
 					"tree":       "[20] TextView \"飞利浦10寸电子相册 ¥299\"\n[21] TextView \"纽曼12寸电子相册 ¥319\"",
 				},
 			}
@@ -169,7 +169,7 @@ func TestPhoneAgentEndToEndWithDynamicIslandProgress(t *testing.T) {
 				},
 				"screen": map[string]any{
 					"package":    "com.taobao.taobao",
-					"node_count": 2,
+					"node_count": 10,
 					"tree":       "[20] TextView \"飞利浦10寸电子相册 ¥299\"",
 				},
 			}
@@ -199,6 +199,12 @@ func TestPhoneAgentEndToEndWithDynamicIslandProgress(t *testing.T) {
 	}
 	if out["steps_taken"] != float64(3) {
 		t.Fatalf("expected 3 steps_taken, got %v", out["steps_taken"])
+	}
+	if traceList, _ := out["trace"].([]any); len(traceList) != 3 {
+		t.Fatalf("expected trace length == steps_taken (3), got %d (%v)", len(traceList), out["trace"])
+	}
+	if out["opened_app"] != "com.taobao.taobao" {
+		t.Fatalf("expected opened_app=com.taobao.taobao, got %v", out["opened_app"])
 	}
 	items, _ := out["items"].([]any)
 	if len(items) != 2 {
@@ -368,5 +374,330 @@ func TestControlAgentConfigAndNoKeyLeak(t *testing.T) {
 	app.handleControlAgentTest(rec2, req2)
 	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"ok":true`) {
 		t.Fatalf("agent-test failed: code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+// TestPhoneAgentMultiOrderChecklistAndVisitedDedup 复现闲鱼查两单场景：验证 reached_end 禁滚、已访问订单指纹拦截、工作记忆与 steps_taken==len(trace)。
+func TestPhoneAgentMultiOrderChecklistAndVisitedDedup(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		llmStep     int
+		scrollCount int
+		clickCount  int
+		prompts     []string
+		page        = "orders"
+	)
+	ordersScreen := map[string]any{
+		"package":    "com.taobao.idlefish",
+		"node_count": 12,
+		"tree":       "[10] LinearLayout \"普瑞灯带 ¥90 | 运输中\" click\n[11] LinearLayout \"磁吸轨道条 ¥120 | 待发货\" click",
+	}
+	order1Screen := map[string]any{
+		"package":    "com.taobao.idlefish",
+		"node_count": 12,
+		"tree":       "[20] TextView \"预计12月25日送达\"\n[21] TextView \"普瑞灯带 ¥90 顺丰运输中\"",
+	}
+	order2Screen := map[string]any{
+		"package":    "com.taobao.idlefish",
+		"node_count": 12,
+		"tree":       "[30] TextView \"磁吸轨道条 ¥120 卖家已接单待发货\"",
+	}
+
+	replies := []string{
+		// 1. 点第一单（普瑞灯带 ¥90）
+		`{"action":"click","node_id":10,"reason":"查看第一单物流","checklist":["[查询中] 普瑞灯带¥90","[待查] 磁吸轨道条¥120"]}`,
+		// 2. 进第一单后先向下滚，触发 reached_end 并记录 note
+		`{"action":"scroll","direction":"down","reason":"看底部物流","note":"普瑞灯带¥90：预计12月25日送达，顺丰运输中","checklist":["[已查] 普瑞灯带¥90","[待查] 磁吸轨道条¥120"]}`,
+		// 3. 企图在同一页继续向下滚（必须被本地守卫硬拦截，绝不发给手机）
+		`{"action":"scroll","direction":"down","reason":"再滚一次"}`,
+		// 4. 被拦截后返回订单列表
+		`{"action":"back","reason":"返回订单列表"}`,
+		// 5. 返回列表后企图再次点击第一单（必须被 visitedTargets 指纹守卫拦截，绝不发给手机）
+		`{"action":"click","node_id":10,"reason":"再看普瑞灯带"}`,
+		// 6. 被拦截后改点第二单（磁吸轨道条 ¥120）
+		`{"action":"click","node_id":11,"reason":"查看第二单状态"}`,
+		// 7. 查完两单直接结束
+		`{"action":"done","note":"磁吸轨道条¥120：卖家已接单待发货","checklist":["[已查] 普瑞灯带¥90","[已查] 磁吸轨道条¥120"],"summary":"两单均已查完：普瑞灯带¥90预计12月25日送达；磁吸轨道条¥120待发货"}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []agentMessage `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		if len(body.Messages) > 1 {
+			prompts = append(prompts, body.Messages[1].Content)
+		}
+		idx := llmStep
+		llmStep++
+		mu.Unlock()
+		if idx >= len(replies) {
+			idx = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[idx]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "agent_progress":
+			return map[string]any{"ok": true}
+		case "open_app":
+			return map[string]any{"outcome": outcomeSent, "package": "com.taobao.idlefish", "screen": ordersScreen}
+		case "click":
+			clickCount++
+			nid, _ := req.Params["node_id"].(float64)
+			if int(nid) == 10 {
+				page = "order1"
+				return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": order1Screen}
+			}
+			page = "order2"
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": order2Screen}
+		case "scroll":
+			scrollCount++
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "reached_end", "screen": order1Screen}
+		case "global_action":
+			page = "orders"
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": ordersScreen}
+		case "close_app":
+			return map[string]any{"outcome": outcomeSent, "closed": []string{"com.taobao.idlefish"}}
+		default:
+			_ = page
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Muse", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":      "查普瑞灯带¥90和磁吸轨道条¥120两笔订单的状态和物流",
+		"app":       "闲鱼",
+		"max_steps": 10,
+		"close_app": true,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" {
+		t.Fatalf("expected status=done, got %+v", out)
+	}
+	// 实际有效步只有 3 步（点第一单、返回、点第二单）；reached_end 与两次本地守卫拦截走 aux_steps
+	traceList, _ := out["trace"].([]any)
+	if out["steps_taken"] != float64(3) || len(traceList) != 3 {
+		t.Fatalf("steps_taken=%v trace_len=%d want both 3", out["steps_taken"], len(traceList))
+	}
+	if scrollCount != 1 {
+		t.Fatalf("expected 2nd scroll(down) to be blocked locally; phone saw %d scrolls", scrollCount)
+	}
+	if clickCount != 2 {
+		t.Fatalf("expected duplicate click on order1 to be blocked locally; phone saw %d clicks", clickCount)
+	}
+	if findings, _ := out["findings"].([]any); len(findings) != 2 {
+		t.Fatalf("expected 2 persisted findings, got %v", out["findings"])
+	}
+	// 确认拦截后的下一轮 Prompt 包含了系统纠偏提示
+	var sawGuardHint bool
+	for _, p := range prompts {
+		if strings.Contains(p, "已拦截重复点击") {
+			sawGuardHint = true
+			break
+		}
+	}
+	if !sawGuardHint {
+		t.Error("expected guard feedback in prompt after duplicate visited click")
+	}
+}
+
+// TestPhoneAgentMaxStepsReturnsPartialFindings 验证 max_steps 耗尽时不丢弃已记录发现，必返 partial_result 与摘要。
+func TestPhoneAgentMaxStepsReturnsPartialFindings(t *testing.T) {
+	var mu sync.Mutex
+	step := 0
+	replies := []string{
+		`{"action":"click","node_id":10,"reason":"点第一单","note":"普瑞灯带¥90：预计12月25日送达","checklist":["[已查] 普瑞灯带¥90","[待查] 磁吸轨道条¥120"]}`,
+		`{"action":"back","reason":"返回列表"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := step
+		step++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		switch req.Action {
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.idlefish", "node_count": 10, "tree": "[10] TextView \"普瑞灯带 ¥90\""}}
+		case "click", "global_action":
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": map[string]any{"package": "com.taobao.idlefish", "node_count": 10, "tree": "[20] TextView \"预计12月25日送达\""}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":      "查两笔订单",
+		"max_steps": 2,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "max_steps" {
+		t.Fatalf("expected status=max_steps, got %v", out["status"])
+	}
+	summary, _ := out["summary"].(string)
+	if !strings.Contains(summary, "普瑞灯带¥90") {
+		t.Fatalf("expected partial finding in summary, got %q", summary)
+	}
+	partial, _ := out["partial_result"].(map[string]any)
+	if partial == nil || len(partial["findings"].([]any)) != 1 {
+		t.Fatalf("expected partial_result with findings, got %+v", out["partial_result"])
+	}
+}
+
+// TestPhoneAgentTruncatedScreenAutoRefetchesFullTree 验证 click 传 max_nodes=260，且收到 truncated=true 时自动补抓完整树。
+func TestPhoneAgentTruncatedScreenAutoRefetchesFullTree(t *testing.T) {
+	var (
+		mu               sync.Mutex
+		clickMaxNodes    float64
+		refetchSeen      bool
+		secondPrompt     string
+		llmTurn          int
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []agentMessage `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		turn := llmTurn
+		llmTurn++
+		if turn == 1 && len(body.Messages) > 1 {
+			secondPrompt = body.Messages[1].Content
+		}
+		mu.Unlock()
+		reply := `{"action":"click","node_id":10,"reason":"进物流页"}`
+		if turn >= 1 {
+			reply = `{"action":"done","summary":"预计12月25日送达"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "open_app":
+			return map[string]any{"outcome": outcomeSent, "package": "com.taobao.idlefish", "screen": map[string]any{"package": "com.taobao.idlefish", "node_count": 10, "tree": "[10] Button \"物流详情\""}}
+		case "click":
+			clickMaxNodes, _ = req.Params["max_nodes"].(float64)
+			return map[string]any{
+				"outcome":        outcomeSent,
+				"window_changed": true,
+				"screen": map[string]any{
+					"package":    "com.taobao.idlefish",
+					"node_count": 120,
+					"truncated":  true,
+					"tree":       "[1] Button \"返回\"",
+				},
+			}
+		case "get_tree":
+			if req.Params["only_interactive"] == false && req.Params["max_nodes"] == float64(agentFullTreeMaxNodes) {
+				refetchSeen = true
+			}
+			return map[string]any{
+				"screen": map[string]any{
+					"package":    "com.taobao.idlefish",
+					"node_count": 150,
+					"truncated":  false,
+					"tree":       "[2] TextView \"预计12月25日送达\"",
+				},
+			}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{"goal": "看预计送达", "app": "闲鱼"})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if clickMaxNodes != float64(agentActionMaxNodes) {
+		t.Fatalf("expected click max_nodes=%d, got %v", agentActionMaxNodes, clickMaxNodes)
+	}
+	if !refetchSeen {
+		t.Fatal("expected automatic full get_tree refetch when click returned truncated=true")
+	}
+	if !strings.Contains(secondPrompt, "预计12月25日送达") {
+		t.Fatalf("expected refetched non-clickable text in prompt, got: %s", secondPrompt)
+	}
+}
+
+// TestPhoneAgentWaitAndReachedEndUseSeparateBudget 验证 wait 与 reached_end 消耗独立辅助预算，不侵占主 max_steps。
+func TestPhoneAgentWaitAndReachedEndUseSeparateBudget(t *testing.T) {
+	var mu sync.Mutex
+	turn := 0
+	replies := []string{
+		`{"action":"wait","ms":200,"reason":"等页面渲染"}`,
+		`{"action":"scroll","direction":"down","reason":"下滑"}`,
+		`{"action":"click","node_id":10,"reason":"点击条目"}`,
+		`{"action":"done","summary":"完成"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := turn
+		turn++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		sc := map[string]any{"package": "com.taobao.idlefish", "node_count": 10, "tree": "[10] Button \"详情\""}
+		switch req.Action {
+		case "get_tree":
+			return map[string]any{"screen": sc}
+		case "scroll":
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "reached_end", "screen": sc}
+		case "click":
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": sc}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":      "点进详情",
+		"max_steps": 1,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" || out["steps_taken"] != float64(1) || out["aux_steps"] != float64(2) {
+		t.Fatalf("expected status=done steps_taken=1 aux_steps=2, got %+v", out)
+	}
+	if traceList, _ := out["trace"].([]any); len(traceList) != 1 {
+		t.Fatalf("expected trace length 1, got %d", len(traceList))
 	}
 }
