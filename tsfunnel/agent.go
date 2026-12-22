@@ -1244,9 +1244,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		ledger             = map[string]*ledgerEntry{}
 		visitedTargets     []string
 		visitedSet         = map[string]bool{}
-		reachedEndDirs     = map[string]map[string]bool{}
-		screenActionCounts = map[string]int{}
-		trace              []map[string]any
+		reachedEndDirs      = map[string]map[string]bool{}
+		screenActionCounts  = map[string]int{}
+		noEffectAxClick     = map[string]bool{}
+		deadClickNodes      = map[string]bool{}
+		trace               []map[string]any
 		blockedEvents      []map[string]any
 		lastBlockReason    string
 		lastBlockAction    string
@@ -2049,6 +2051,20 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		semSig := semanticActionSignature(act, curTree)
 		saKey := curFP + "|" + semSig
+		clickNodeKey := ""
+		retryWithGesture := false
+		if act.Action == "click" && act.HasNodeID && curFP != "" {
+			clickNodeKey = fmt.Sprintf("%s|%d", curFP, act.NodeID)
+			if blockReason == "" && deadClickNodes[clickNodeKey] {
+				blockReason = fmt.Sprintf(
+					"节点 [%d] 经无障碍点击与真实坐标触摸均无界面推进（极可能被底部抽屉/浮层遮挡或不可点），严禁再重复点击！请立即换用顶部可见搜索框、先按 back 关闭弹窗，或滚动页面露出目标",
+					act.NodeID,
+				)
+			} else if blockReason == "" && noEffectAxClick[clickNodeKey] {
+				// 上一次无障碍 ACTION_CLICK 空转无推进 -> 本次自动升级为真实物理坐标触摸（prefer_gesture=true）
+				retryWithGesture = true
+			}
+		}
 		isAuxAction := act.Action == "wait" || act.Action == "get_tree"
 		if blockReason == "" && isAuxAction {
 			unreadableNow, unreadableDetail := detectUnreadableEmptyScreen(lastScreen)
@@ -2108,6 +2124,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			params = map[string]any{"return_tree": true, "max_nodes": agentActionMaxNodes, "_agent_step": islandStep}
 			if act.HasNodeID {
 				params["node_id"] = act.NodeID
+				if retryWithGesture {
+					params["prefer_gesture"] = true
+				}
 			} else if act.HasCoords {
 				params["x"] = act.X
 				params["y"] = act.Y
@@ -2334,6 +2353,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
+		// 点击推进核验：若 click(node_id) 后页面指纹未变且窗口未切换，自动引导升级真实坐标触摸或拉黑被遮挡节点
+		if act.Action == "click" && act.HasNodeID && errCode == "" && clickNodeKey != "" {
+			afterFP := screenFingerprint(lastScreen)
+			method, _ := m["method"].(string)
+			if !winChanged && afterFP == curFP {
+				if retryWithGesture || strings.HasPrefix(method, "gesture") {
+					deadClickNodes[clickNodeKey] = true
+					guardFeedback = fmt.Sprintf(
+						"节点 [%d] 经真实坐标触摸后页面仍无变化（可能被浮层/推荐卡片遮挡或不可点击），已禁止再次点击该节点！请立即改用其他可见入口（如顶部搜索框）、先按 back 关闭弹窗，或滚动页面。",
+						act.NodeID,
+					)
+				} else if method == "accessibility_action" {
+					noEffectAxClick[clickNodeKey] = true
+					guardFeedback = fmt.Sprintf(
+						"刚对节点 [%d] 执行无障碍点击后页面无变化（可能是自定义控件不响应 ACTION_CLICK 或被遮挡）。若该按钮确实可见，再点一次将自动改用真实坐标触摸重试；若被底部卡片遮挡请立即换顶部搜索框或按 back。",
+						act.NodeID,
+					)
+				}
+			}
+		}
+
 		// wait / get_tree / reached_end 滚屏走独立辅助预算，保证主 max_steps 和 trace 严格 1:1 记录有效交互步
 		if isAuxAction || (act.Action == "scroll" && errCode == "reached_end") {
 			auxUsed++
@@ -2358,6 +2398,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 		stepsTaken++
 		stepTrace := map[string]any{"step": stepsTaken, "action": act.Action}
+		if retryWithGesture {
+			stepTrace["retried_with_gesture"] = true
+		}
 		if act.Reason != "" {
 			stepTrace["reason"] = clipText(act.Reason, 60)
 		}

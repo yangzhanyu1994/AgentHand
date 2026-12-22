@@ -1573,3 +1573,103 @@ func TestOnMainScreenForwardsFlagToAllAgentRPCsAndTools(t *testing.T) {
 		}
 	}
 }
+
+// TestNoEffectClickAutoUpgradesToGestureAndBlacklistsCoveredNode 复现高德自定义按钮 ACTION_CLICK 空转与被抽屉遮挡节点：
+// 第 1 次无推进提示 -> 第 2 次自动带 prefer_gesture=true 真实坐标触摸 -> 若仍无推进则拉黑节点逼模型换搜索框/back。
+func TestNoEffectClickAutoUpgradesToGestureAndBlacklistsCoveredNode(t *testing.T) {
+	amapHome := strings.Join([]string{
+		`[1] TextView "去单位" click [405,2323,496,2366]`,
+		`[2] TextView "搜索目的地" click [80,180,960,260]`,
+	}, "\n")
+	searchPage := `[10] EditText "输入目的地" edit [80,180,960,260]`
+
+	var (
+		mu              sync.Mutex
+		llmStep         int
+		seenPreferGest  bool
+		node1Clicks     int
+		seenPrompts     []string
+		curTree         = amapHome
+	)
+	replies := []string{
+		// 第 1 次点被遮挡的「去单位」-> ACTION_CLICK 空转无推进
+		`{"action":"click","node_id":1,"reason":"点去单位"}`,
+		// 第 2 次再点「去单位」-> 运行时自动注入 prefer_gesture=true 真触摸，依旧无推进 -> 拉黑 node 1
+		`{"action":"click","node_id":1,"reason":"再试一次去单位"}`,
+		// 第 3 次还想死磕 node 1 -> 必须被 deadClickNodes 硬拦截！
+		`{"action":"click","node_id":1,"reason":"继续点去单位"}`,
+		// 听从纠偏改点顶部可见搜索框 node 2 -> 成功跳搜索页！
+		`{"action":"click","node_id":2,"reason":"改点顶部搜索框"}`,
+		`{"action":"done","summary":"已切顶部搜索框进入导航输入页"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []agentMessage `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		if len(body.Messages) > 1 {
+			seenPrompts = append(seenPrompts, body.Messages[1].Content)
+		}
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "click" {
+			nid, _ := req.Params["node_id"].(float64)
+			if int(nid) == 1 {
+				node1Clicks++
+				method := "accessibility_action"
+				if req.Params["prefer_gesture"] == true {
+					seenPreferGest = true
+					method = "gesture_bounds_fallback"
+				}
+				return map[string]any{
+					"outcome":        outcomeSent,
+					"method":         method,
+					"window_changed": false,
+					"screen":         map[string]any{"package": "com.autonavi.minimap", "node_count": 2, "tree": amapHome},
+				}
+			}
+			curTree = searchPage
+			return map[string]any{
+				"outcome":        outcomeSent,
+				"method":         "accessibility_action",
+				"window_changed": true,
+				"screen":         map[string]any{"package": "com.autonavi.minimap", "node_count": 1, "tree": searchPage},
+			}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.autonavi.minimap", "node_count": 2, "tree": curTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":           "在高德地图导航到单位",
+		"on_main_screen": true,
+		"verify_write":   false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" {
+		t.Fatalf("expected status=done after switching away from covered node, got %+v", out)
+	}
+	if !seenPreferGest {
+		t.Fatalf("expected 2nd click on no-effect node to auto-upgrade with prefer_gesture=true")
+	}
+	if node1Clicks != 2 {
+		t.Fatalf("expected 3rd click on dead/covered node 1 to be blocked (total 2 real clicks), got %d", node1Clicks)
+	}
+}

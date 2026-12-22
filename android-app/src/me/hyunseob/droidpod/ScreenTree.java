@@ -280,6 +280,12 @@ final class ScreenTree {
 
     /** The nodes of root's window that become lines of the tree, in the order they are on screen. */
     static List<N> lines(AccessibilityNodeInfo root, boolean onlyInteractive, boolean[] truncated, int[] hidden) {
+        return lines(root, onlyInteractive, truncated, hidden, 0, 0);
+    }
+
+    /** 过滤完全位于当前屏幕可视区外或可见交集小于 6×6px 的残留节点，避免代理点击屏外幽灵控件。 */
+    static List<N> lines(AccessibilityNodeInfo root, boolean onlyInteractive, boolean[] truncated, int[] hidden,
+                         int screenW, int screenH) {
         N top = buildTree(root, truncated, hidden);
         mergeLabels(top);
         selectLines(top, onlyInteractive);
@@ -287,8 +293,16 @@ final class ScreenTree {
         flatten(top, flat);
 
         List<N> kept = new ArrayList<>();
+        Rect vis = new Rect();
         for (N n : flat) {
-            if (n.keep) kept.add(n);
+            if (!n.keep) continue;
+            if (screenW > 0 && screenH > 0) {
+                vis.set(n.b);
+                if (!vis.intersect(0, 0, screenW, screenH) || vis.width() < 6 || vis.height() < 6) {
+                    continue;
+                }
+            }
+            kept.add(n);
         }
         return kept;
     }

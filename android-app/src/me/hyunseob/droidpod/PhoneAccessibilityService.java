@@ -1685,14 +1685,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
             return cap;
         }
 
+        int[] capSize = screenSize();
+        screen.put("screen_width", capSize[0]);
+        screen.put("screen_height", capSize[1]);
         boolean[] truncated = {false};
         int[] hidden = {0};
-        List<ScreenTree.N> kept = ScreenTree.lines(root, onlyInteractive, truncated, hidden);
+        List<ScreenTree.N> kept = ScreenTree.lines(root, onlyInteractive, truncated, hidden, capSize[0], capSize[1]);
 
         int omitted = 0;
         if (kept.size() > limit) {
             omitted = kept.size() - limit;
-            kept = ScreenTree.trim(kept, limit, screenSize()[1]);
+            kept = ScreenTree.trim(kept, limit, capSize[1]);
             truncated[0] = true;
         }
 
@@ -2832,7 +2835,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // report ACTION_CLICK=true while only moving focus instead of firing
         // touch/pointer handlers on SPA tabs and custom controls. Deliver a
         // single real touch gesture up front so the click is never sent twice.
-        boolean preferGesture = isWebContentNode(target);
+        // prefer_gesture=true 时跳过可能空转的 ACTION_CLICK，直接按可视交集中心坐标下发真实手势触摸（适配高德/AJX 等自定义控件）
+        boolean preferGesture = p.optBoolean("prefer_gesture", false) || isWebContentNode(target);
         AccessibilityNodeInfo actionable = actionableAncestor(target, longClick);
         // Either way the input lands on the target's centre; bring the cursor there first.
         aimCursorAt(target, false);
