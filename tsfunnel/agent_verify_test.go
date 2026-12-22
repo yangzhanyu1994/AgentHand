@@ -2918,3 +2918,281 @@ func TestIncompleteDoneDowngradedToPartialWithResumeAndScreenshot(t *testing.T) 
 		}
 	})
 }
+
+// TestSearchTypeSubmitNeverWritesSendMessageLedger 复现大众点评搜索提交时误将搜索词写入 send_message 账本与 findings 的问题。
+func TestSearchTypeSubmitNeverWritesSendMessageLedger(t *testing.T) {
+	searchPage := strings.Join([]string{
+		`[1] EditText "" hint="输入商户名、地点或菜名" #com.dianping.v1:id/search_keyword_edit edit click [80,120,820,210]`,
+		`[2] Button "搜索" click [840,120,1000,210]`,
+		`[3] TextView "热门搜索" [40,260,300,320]`,
+	}, "\n")
+	resultPage := strings.Join([]string{
+		`[1] EditText "北京超极合生汇" hint="输入商户名、地点或菜名" #com.dianping.v1:id/search_keyword_edit edit click [80,120,820,210]`,
+		`[2] TextView "宽板凳老灶火锅 4.8分 ¥120/人" [40,320,980,460]`,
+		`[3] TextView "综合" [40,240,180,300]`,
+		`[4] TextView "筛选" [820,240,980,300]`,
+	}, "\n")
+
+	var (
+		mu        sync.Mutex
+		llmCall   int
+		typeCount int
+		curTree   = searchPage
+	)
+	replies := []string{
+		`{"action":"type","node_id":1,"text":"北京超极合生汇","submit":true,"reason":"搜索北京超极合生汇美食"}`,
+		// 再次输入同一搜索词必须不被 send_message 账本拦截
+		`{"action":"type","node_id":1,"text":"北京超极合生汇","submit":true,"reason":"重新搜索确认"}`,
+		`{"action":"done","summary":"搜索完成","items":[{"title":"宽板凳老灶火锅","status":"4.8分"}]}`,
+	}
+
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "type" {
+			typeCount++
+			curTree = resultPage
+			return map[string]any{
+				"outcome":        outcomeSent,
+				"window_changed": true,
+				"screen":         map[string]any{"package": "com.dianping.v1", "node_count": 4, "tree": curTree},
+			}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.dianping.v1", "node_count": 3, "tree": curTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "在大众点评搜北京超极合生汇美食，汇报评分高的前几家",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if typeCount != 2 {
+		t.Fatalf("expected search type to execute twice without send_message block, got %d; out=%s", typeCount, text)
+	}
+	if strings.Contains(text, `"send_message"`) || strings.Contains(text, "已发送消息") {
+		t.Fatalf("search input must NOT be recorded as send_message ledger or finding, got %s", text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if ledger, ok := out["ledger"].([]any); ok && len(ledger) > 0 {
+		t.Fatalf("expected empty ledger after search submit, got %+v", ledger)
+	}
+}
+
+// TestConsecutiveScrollWithoutCollectInterceptsAndGuidesReadList 复现大众点评列表页连续 scroll 不调 read_list -> 第 3 次被拦截并引导采集。
+func TestConsecutiveScrollWithoutCollectInterceptsAndGuidesReadList(t *testing.T) {
+	makeScreen := func(idx int) map[string]any {
+		return map[string]any{
+			"package":    "com.dianping.v1",
+			"node_count": 4,
+			"tree": strings.Join([]string{
+				`[1] TextView "综合" [40,220,180,280]`,
+				`[2] TextView "筛选" [820,220,980,280]`,
+				fmt.Sprintf(`[3] TextView "餐厅%d 4.8分 ¥110/人" [40,340,980,480]`, idx),
+			}, "\n"),
+		}
+	}
+
+	var (
+		mu          sync.Mutex
+		llmCall     int
+		scrollCount int
+		readListCnt int
+		sawGuide    bool
+	)
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var reqBody struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		prompt := ""
+		if len(reqBody.Messages) > 1 {
+			prompt = reqBody.Messages[1].Content
+		}
+		mu.Lock()
+		i := llmCall
+		llmCall++
+		if strings.Contains(prompt, "read_list") && strings.Contains(prompt, "已拦截继续空翻") {
+			sawGuide = true
+		}
+		mu.Unlock()
+
+		var reply string
+		switch i {
+		case 0, 1, 2:
+			reply = `{"action":"scroll","direction":"down","reason":"向下翻看更多餐厅"}`
+		case 3:
+			reply = `{"action":"read_list","max_scrolls":2,"reason":"批量采集餐厅列表"}`
+		default:
+			reply = `{"action":"done","summary":"已采集到评分较高的餐厅","items":[{"title":"宽板凳老灶火锅","status":"4.8分"},{"title":"西贝莜面村","status":"4.7分"}]}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "scroll":
+			scrollCount++
+			return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": makeScreen(scrollCount + 1)}
+		case "read_list":
+			readListCnt++
+			return map[string]any{
+				"outcome": outcomeSent,
+				"items": []any{
+					map[string]any{"text": "宽板凳老灶火锅 4.8分 ¥120/人"},
+					map[string]any{"text": "西贝莜面村 4.7分 ¥98/人"},
+				},
+				"screen": makeScreen(99),
+			}
+		default:
+			return map[string]any{"screen": makeScreen(1)}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "搜北京超极合生汇美食，汇报评分高的前几家",
+		"verify_write": false,
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if scrollCount != 2 || readListCnt != 1 {
+		t.Fatalf("expected 2 scrolls before intercept and 1 read_list, got scroll=%d read_list=%d; out=%s", scrollCount, readListCnt, text)
+	}
+	if !sawGuide {
+		t.Fatalf("expected LLM prompt to receive read_list guard feedback")
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" {
+		t.Fatalf("expected status=done, got %+v", out)
+	}
+	if evs, _ := out["blocked_events"].([]any); len(evs) == 0 {
+		t.Fatalf("expected blocked_events to record scroll intercept, got %+v", out)
+	}
+}
+
+// TestReadListEmptyFallbackAllowsNotedScrollAndMergesItems 验证 read_list 空返回后切换为引导 note/点击、带 note 滚动重置计数，以及多轮采集去重合并。
+func TestReadListEmptyFallbackAllowsNotedScrollAndMergesItems(t *testing.T) {
+	t.Run("MergeDedupAndLimit", func(t *testing.T) {
+		a := []any{
+			map[string]any{"text": "甲店 4.8分"},
+			map[string]any{"text": "乙店 4.7分"},
+		}
+		b := []any{
+			map[string]any{"text": "乙店 4.7分"},
+			map[string]any{"text": "丙店 4.9分"},
+			map[string]any{"text": "丁店 4.6分"},
+		}
+		merged := mergeCollectedItems(a, b, 3)
+		if len(merged) != 3 {
+			t.Fatalf("expected 3 merged items, got %d: %+v", len(merged), merged)
+		}
+		gotJSON := string(compactJSON(merged))
+		if !strings.Contains(gotJSON, "甲店") || !strings.Contains(gotJSON, "乙店") || !strings.Contains(gotJSON, "丙店") || strings.Contains(gotJSON, "丁店") {
+			t.Fatalf("unexpected merged order/limit result: %s", gotJSON)
+		}
+	})
+
+	t.Run("EmptyReadListAndNotedScrollReset", func(t *testing.T) {
+		makeScreen := func(idx int) map[string]any {
+			return map[string]any{
+				"package":    "com.dianping.v1",
+				"node_count": 3,
+				"tree":       fmt.Sprintf(`[1] TextView "门店卡片%d 4.8分" [40,300,980,450]`, idx),
+			}
+		}
+		var (
+			mu         sync.Mutex
+			llmCall    int
+			scrollCnt  int
+			sawEmptyFB bool
+		)
+		app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+			var reqBody struct {
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			prompt := ""
+			if len(reqBody.Messages) > 1 {
+				prompt = reqBody.Messages[1].Content
+			}
+			mu.Lock()
+			i := llmCall
+			llmCall++
+			if strings.Contains(prompt, "本页 read_list 无返回") {
+				sawEmptyFB = true
+			}
+			mu.Unlock()
+
+			var reply string
+			switch i {
+			case 0:
+				reply = `{"action":"read_list","max_scrolls":2,"reason":"尝试采集"}`
+			case 1:
+				reply = `{"action":"scroll","direction":"down","note":"记录门店1 4.8分","reason":"边记边滚"}`
+			case 2:
+				reply = `{"action":"scroll","direction":"down","reason":"再滚第1次"}`
+			case 3:
+				reply = `{"action":"scroll","direction":"down","reason":"再滚第2次"}`
+			case 4:
+				reply = `{"action":"scroll","direction":"down","reason":"无note第3次应被拦"}`
+			default:
+				reply = `{"action":"done","summary":"已记录门店1 4.8分","items":[{"title":"门店1","status":"4.8分"}]}`
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+			})
+		}, func(req bridgeRequest) any {
+			mu.Lock()
+			defer mu.Unlock()
+			switch req.Action {
+			case "read_list":
+				return map[string]any{"outcome": outcomeSent, "items": []any{}, "screen": makeScreen(1)}
+			case "scroll":
+				scrollCnt++
+				return map[string]any{"outcome": outcomeSent, "window_changed": true, "screen": makeScreen(scrollCnt + 1)}
+			default:
+				return map[string]any{"screen": makeScreen(1)}
+			}
+		})
+
+		ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+		text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+			"goal":         "浏览门店信息",
+			"verify_write": false,
+		})
+		if isErr {
+			t.Fatalf("unexpected error: %s", text)
+		}
+		// case 1(带note->计数1), case 2(计数2), case 3(被拦!) — 若 note 重置生效则 case 1 执行后为 1，case 2 为 2，case 3 拦截
+		if scrollCnt != 2 || !sawEmptyFB {
+			t.Fatalf("expected 2 scrolls before empty-read_list fallback intercept and empty feedback, got scrollCnt=%d sawEmptyFB=%v; out=%s", scrollCnt, sawEmptyFB, text)
+		}
+	})
+}

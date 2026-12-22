@@ -994,7 +994,8 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 8. 若当前运行在手机主屏前台（如导航、放歌、打开给机主看），完成最终目标操作（例如已点「开始导航」进入导航态）后立即返回 done，保留应用在前台。
 9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。
 10. 发送消息/私信属于不可逆写操作：点击发送或 type(submit=true) 后，若输入框已清空或会话中出现该消息即视为发送成功，严禁再次输入或重发；如未立即看到气泡，先 wait 或滚动确认，绝不重复发送。
-11. 若当前附带了带网格的屏幕截图（自绘/空树页面），请直接看图按网格像素坐标使用 {"action":"click","x":...,"y":...} 点击（如弹窗关闭 × 按钮或目标条目）、或用 scroll 滚动、或直接输出 done 总结画面内容；仍严禁点击支付/删除/发送等高风险按钮。严禁在两个标签/按钮之间反复来回切换；若未能读取到目标关键信息，必须返回 need_user 说明卡点，严禁强行返回 done。`
+11. 若当前附带了带网格的屏幕截图（自绘/空树页面），请直接看图按网格像素坐标使用 {"action":"click","x":...,"y":...} 点击（如弹窗关闭 × 按钮或目标条目）、或用 scroll 滚动、或直接输出 done 总结画面内容；仍严禁点击支付/删除/发送等高风险按钮。严禁在两个标签/按钮之间反复来回切换；若未能读取到目标关键信息，必须返回 need_user 说明卡点，严禁强行返回 done。
+12. 在搜索结果页、餐厅/商品/订单等列表页需要浏览多家信息、对比评分/价格或汇总前几名时，严禁连续手动 scroll 翻屏！必须优先调用 read_list（max_scrolls=2）一次批量采集多屏列表内容，再基于已采集列表条目直接总结输出 done。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1286,6 +1287,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		recentVisionBuckets  []string
 		deadVisionClicks     = map[string]bool{}
 		visionHashVisits     = map[string]int{}
+		consecutiveScrollsNoCollect int
+		readListEmptyHere           bool
 	)
 
 	recordBlock := func(actionName, reason string) {
@@ -1890,7 +1893,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 		// 立即落盘模型附带的工作记忆与子目标清单（永不随历史滑动丢失）
 		if act.Note != "" {
+			prevFindings := len(findings)
 			recordFinding(act.Note)
+			if len(findings) > prevFindings {
+				consecutiveScrollsNoCollect = 0
+			}
 		}
 		if len(act.Checklist) > 0 {
 			checklist = act.Checklist
@@ -2123,6 +2130,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				continue
 			}
 			consecutiveBlocked = 0
+			consecutiveScrollsNoCollect = 0
+			if act.Action == "search" {
+				readListEmptyHere = false
+				lastTypedText = ""
+			}
 			if extraFeedback != "" {
 				guardFeedback = extraFeedback
 			}
@@ -2152,7 +2164,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		var plainSendText string
 		var plainSendVerified bool
 		curPkg := firstNonEmpty(screenPackage(lastScreen), openedPkg)
-		if act.Action == "type" {
+		if act.Action == "type" && isChatMessageInputContext(curTree, act.NodeID, act.HasNodeID) {
 			if sKey := sendMessageLedgerKey(curPkg, curTree, act.Text); sKey != "" {
 				if le := ledger[sKey]; le != nil && le.Action == "send_message" && (le.Status == "acted" || le.Status == "verified" || le.Status == "uncertain") {
 					blockReason = fmt.Sprintf("幂等拦截：消息「%s」已在当前会话执行过发送（状态=%s），严禁再次输入或重发！若未在最新区域看到，请 wait 或向下滚动确认；如已完成请直接输出 done。", clipRunes(act.Text, 30), le.Status)
@@ -2287,6 +2299,14 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 			if reachedEndDirs[curFP][dir] {
 				blockReason = fmt.Sprintf("当前页 %s 方向已到底部（reached_end），已拦截重复滚动；请读取当前页顶部/全部文字用 note 记录后返回（back），或向其他方向滚动/结束（done）", dir)
+			} else if (dir == "down" || dir == "up") && !visionMode && consecutiveScrollsNoCollect >= 2 {
+				if unreadableScroll, _ := detectUnreadableEmptyScreen(lastScreen); !unreadableScroll {
+					if !readListEmptyHere {
+						blockReason = fmt.Sprintf("已连续 scroll %d 次但未采集列表内容，已拦截继续空翻！当前若是搜索结果/商户/商品/订单列表页，请立即调用 {\"action\":\"read_list\",\"max_scrolls\":2,\"reason\":\"采集列表\"} 一次批量采集多屏条目；若无需采集列表，请点进目标条目、用 note 记录本页发现或直接输出 done。", consecutiveScrollsNoCollect)
+					} else {
+						blockReason = fmt.Sprintf("已连续 scroll %d 次且未记录任何新发现（本页 read_list 无返回），已拦截继续空翻！请在下一步附带 note 记录当前屏可见信息、点进目标条目，或基于已有发现输出 done。", consecutiveScrollsNoCollect)
+					}
+				}
 			}
 		}
 		var clickedNodeFP string
@@ -2547,15 +2567,22 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			skuPickerPending = false
 		}
 
-		// 记录输入草稿；若为发送动作（click 发送按钮 或 type submit=true），立即核验并写入 send_message 幂等账本
-		if act.Action == "type" && errCode == "" && !act.Submit {
-			if txt := strings.TrimSpace(act.Text); txt != "" {
-				lastTypedText = txt
+		// 记录输入草稿；仅在真实聊天/私信发送语境下才写入 send_message 幂等账本，严禁把搜索输入误记为已发送消息
+		isChatSubmit := isChatMessageInputContext(curTree, act.NodeID, act.HasNodeID)
+		if act.Action == "type" && errCode == "" {
+			if !act.Submit {
+				if isChatSubmit {
+					if txt := strings.TrimSpace(act.Text); txt != "" {
+						lastTypedText = txt
+					}
+				}
+			} else if !isChatSubmit {
+				lastTypedText = ""
 			}
 		}
 		submittedMsgText := ""
 		if errCode == "" {
-			if act.Action == "type" && act.Submit && strings.TrimSpace(act.Text) != "" {
+			if act.Action == "type" && act.Submit && strings.TrimSpace(act.Text) != "" && isChatSubmit {
 				submittedMsgText = strings.TrimSpace(act.Text)
 			} else if act.Action == "click" && plainSendText != "" {
 				submittedMsgText = plainSendText
@@ -2861,21 +2888,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 		if act.Action == "read_list" {
-			if rawItems, ok := m["items"].([]any); ok {
-				if len(rawItems) > agentMaxCollected {
-					rawItems = rawItems[:agentMaxCollected]
-				}
-				collectedItems = rawItems
-				collectedJSON = clipRunes(string(compactJSON(rawItems)), agentMaxItemsChars)
+			consecutiveScrollsNoCollect = 0
+			if rawItems, ok := m["items"].([]any); ok && len(rawItems) > 0 {
+				readListEmptyHere = false
+				collectedItems = mergeCollectedItems(collectedItems, rawItems, agentMaxCollected)
+				collectedJSON = clipRunes(string(compactJSON(collectedItems)), agentMaxItemsChars)
 				stepTrace["collected"] = len(rawItems)
 				appendHistory(fmt.Sprintf("read_list 采集到 %d 条内容", len(rawItems)))
 			} else {
+				readListEmptyHere = true
 				appendHistory("read_list 未采集到条目")
 			}
 		} else if errCode != "" {
 			stepTrace["error_code"] = errCode
 			appendHistory(fmt.Sprintf("%s 失败(%s)", act.Action, errCode))
 		} else {
+			if act.Action == "scroll" && (scrollDir == "down" || scrollDir == "up") {
+				consecutiveScrollsNoCollect++
+			} else if act.Action == "click" || act.Action == "type" || act.Action == "back" || act.Action == "open_app" {
+				consecutiveScrollsNoCollect = 0
+				readListEmptyHere = false
+			}
 			desc := act.Action
 			if clickedNodeFP != "" {
 				desc = fmt.Sprintf("click「%s」", clipRunes(clickedNodeFP, 28))

@@ -896,6 +896,128 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 	return false, ""
 }
 
+// isSearchInputNode 判断输入框是否为搜索/地址/筛选输入框，严禁将其误判为聊天消息输入框。
+func isSearchInputNode(n treeNode) bool {
+	rid := strings.ToLower(n.ResID)
+	for _, kw := range []string{
+		"search", "query", "keyword", "filter", "url_bar", "address_bar", "omnibox",
+	} {
+		if strings.Contains(rid, kw) {
+			return true
+		}
+	}
+	meta := strings.ToLower(n.Hint + " " + n.Desc)
+	for _, kw := range []string{
+		"搜索", "搜一搜", "搜商品", "搜美食", "搜商户", "搜店铺", "搜目的地", "找美食", "查一查", "商户名", "菜名", "search", "query", "find",
+	} {
+		if strings.Contains(meta, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isChatComposerNode 判断节点是否为聊天/私信底部的消息输入栏。
+func isChatComposerNode(n treeNode) bool {
+	if isSearchInputNode(n) {
+		return false
+	}
+	// 屏幕顶部区域通常是全局搜索栏，而非底部聊天输入框
+	if n.HasBounds && n.Bounds[1] >= 0 && n.Bounds[1] < 450 {
+		return false
+	}
+	rid := strings.ToLower(n.ResID)
+	for _, kw := range []string{
+		"chat_", "dm_", "msg_", "message_", "composer", "reply", "comment_input",
+	} {
+		if strings.Contains(rid, kw) {
+			return true
+		}
+	}
+	meta := strings.ToLower(n.Hint + " " + n.Desc)
+	for _, kw := range []string{
+		"发消息", "发私信", "输入消息", "说点什么", "回复", "start a message", "type a message", "write a message", "send a message", "message",
+	} {
+		if strings.Contains(meta, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isChatMessageInputContext 严格判定当前输入动作是否处于真实聊天/私信发送语境（黑名单优先排除搜索框与搜索页）。
+func isChatMessageInputContext(tree string, nodeID int, hasNodeID bool) bool {
+	nodes := parseTreeNodes(tree)
+	var (
+		target    treeNode
+		hasTarget bool
+	)
+	if hasNodeID {
+		target, hasTarget = findTreeNodeByID(nodes, nodeID)
+	}
+	if !hasTarget {
+		for _, n := range nodes {
+			if n.Editable {
+				target = n
+				hasTarget = true
+				break
+			}
+		}
+	}
+	if hasTarget && isSearchInputNode(target) {
+		return false
+	}
+	hasSendBtn := false
+	for _, n := range nodes {
+		if isSendMessageButton(n) {
+			hasSendBtn = true
+			break
+		}
+	}
+	if !hasSendBtn {
+		if isSearchOrFilterScreen(tree) {
+			return false
+		}
+		for _, kw := range []string{"历史搜索", "搜索历史", "热门搜索", "大家都在搜", "搜索发现"} {
+			if strings.Contains(tree, kw) {
+				return false
+			}
+		}
+	}
+	if hasSendBtn {
+		return true
+	}
+	if hasTarget && isChatComposerNode(target) {
+		return true
+	}
+	return false
+}
+
+// mergeCollectedItems 对多轮 read_list 采集到的条目按紧凑 JSON 去重合并，保留顺序并受上限约束。
+func mergeCollectedItems(existing, incoming []any, limit int) []any {
+	if limit <= 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(existing)+len(incoming))
+	out := make([]any, 0, min(limit, len(existing)+len(incoming)))
+	appendUnique := func(items []any) {
+		for _, item := range items {
+			if len(out) >= limit {
+				return
+			}
+			key := string(compactJSON(item))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, item)
+		}
+	}
+	appendUnique(existing)
+	appendUnique(incoming)
+	return out
+}
+
 // isFilterPanelScreen 判断当前屏幕是否为搜索筛选面板，严禁筛选面板内的「确定」触发加购或写入账本。
 func isFilterPanelScreen(tree string) bool {
 	if strings.TrimSpace(tree) == "" {
