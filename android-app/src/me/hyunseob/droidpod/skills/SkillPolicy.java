@@ -95,11 +95,14 @@ public final class SkillPolicy {
             "com.android.contacts",
             "com.samsung.android.app.contacts",
             "com.tencent.mm",
+            "com.xingin.xhs",
             "com.eg.android.AlipayGphone"
     };
 
     private static final String[] BLOCKED_PKG_SUBSTRINGS = {
-            "tencent.mm", "alipay", "bank", "wallet", "pay",
+            "tencent.mm", "xingin.xhs", "alipay", "bank", "wallet", "pay",
+            "icbc", "chinamworld", "cmbchina", "cmb.pb", "cib.cibmb", "pingan.paces",
+            "unionpay", "jd.jrapp", "ecitic", "cgbchina", "psbc", "spdb", "cmbc", "cebbank",
             "inputmethod", "keyboard", "ime", "authenticator", "keychain",
             "sgcc", "gas", "tesla", "byd", "nio", "xpeng", "smarthome", "homekit"
     };

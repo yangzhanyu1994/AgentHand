@@ -4081,16 +4081,21 @@ public class MainActivity extends Activity {
         if (acc == null || skillMemoryBadge == null) return;
         org.json.JSONObject stats = me.hyunseob.droidpod.skills.SkillStore.get(this).getOverviewStats();
         boolean on = stats.optBoolean("auto_learn", false) || stats.optBoolean("auto_replay", false);
+        boolean defaultAll = stats.optBoolean("default_allow_all", false);
         int grants = stats.optInt("grant_count", 0);
         int enabled = stats.optInt("enabled_count", 0);
         if (on) {
             setText(skillMemoryBadge, getString(R.string.local_agent_badge_on));
             skillMemoryBadge.setTextColor(GREEN_TEXT);
-            acc.setSummary(getString(R.string.skill_summary_on, grants, enabled));
+            acc.setSummary(defaultAll
+                    ? getString(R.string.skill_summary_default_all_on, enabled)
+                    : getString(R.string.skill_summary_on, grants, enabled));
         } else {
             setText(skillMemoryBadge, getString(R.string.local_agent_badge_off));
             skillMemoryBadge.setTextColor(TEXT_DIM);
-            acc.setSummary(getString(R.string.skill_summary_off, grants, enabled));
+            acc.setSummary(defaultAll
+                    ? getString(R.string.skill_summary_default_all_off, enabled)
+                    : getString(R.string.skill_summary_off, grants, enabled));
         }
     }
 

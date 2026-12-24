@@ -849,7 +849,7 @@
     <string name="skill_state_disabled">已停用</string>
     <string name="skill_summary_on">已启用 · 授权 %1$d 个应用 · %2$d 条技能</string>
     <string name="skill_summary_off">已停用 · 授权 %1$d 个应用 · %2$d 条技能</string>
-    <string name="skill_guide_short">只需两步：① 开启下方学习与复用开关；② 点「+ 选择应用授权」选出允许记住路径的 App。之后助手操作会自动学习，也可点「教机手一次」亲自演示。</string>
+    <string name="skill_guide_short">只需打开下方开关即可自动放行全部非敏感应用（自动排除微信、小红书、支付宝、银行等禁区），无需手动逐个选应用或选助手。</string>
     <string name="skill_grants_title">已授权应用</string>
     <string name="skill_grants_empty">尚未授权任何应用。点「+ 选择应用授权」从已安装应用中点选即可。</string>
     <string name="skill_add_app_grant">+ 选择应用授权</string>
@@ -878,4 +878,11 @@
     <string name="skill_pick_apps_selected_fmt">已选 %1$d 个应用：%2$s</string>
     <string name="skill_pick_apps_count_fmt">已勾选 %1$d 个应用</string>
     <string name="skill_grant_saved_batch_toast">已为 %1$d 个应用保存授权</string>
+    <string name="skill_default_allow_all_label">默认授权全部非敏感应用</string>
+    <string name="skill_default_allow_all_desc">自动排除微信、小红书、支付宝、银行、支付与密码类应用，其余应用自动对所有已配对助手生效。</string>
+    <string name="skill_default_allow_capture_label">允许非敏感应用回传截图（订单/收件箱）</string>
+    <string name="skill_default_allow_capture_warn">注意：开启后已配对助手（如小美）可直接获取非敏感应用的订单列表/收件箱截图，截图将离开手机。</string>
+    <string name="skill_grants_default_all_active">✓ 已开启默认授权：除微信、小红书、支付宝、银行等敏感禁区外，所有已安装应用均自动生效。</string>
+    <string name="skill_summary_default_all_on">已启用 · 除禁区外默认授权 · %1$d 条技能</string>
+    <string name="skill_summary_default_all_off">已停用 · 除禁区外默认授权 · %1$d 条技能</string>
 </resources>

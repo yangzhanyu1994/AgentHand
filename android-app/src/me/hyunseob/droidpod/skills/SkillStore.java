@@ -39,6 +39,8 @@ public final class SkillStore {
     private static final String META_AUTO_LEARN = "auto_learn_enabled";
     private static final String META_AUTO_REPLAY = "auto_replay_enabled";
     private static final String META_CROSS_CLIENT_SHARE = "cross_client_share_enabled";
+    private static final String META_DEFAULT_ALLOW_ALL = "default_allow_non_sensitive";
+    private static final String META_DEFAULT_ALLOW_CAPTURE = "default_allow_capture_pages";
 
     private static volatile SkillStore instance;
 
@@ -157,6 +159,42 @@ public final class SkillStore {
             SQLiteDatabase db = openDbWritable();
             if (db == null) return;
             putMeta(db, META_CROSS_CLIENT_SHARE, enabled ? "1" : "0");
+            bumpGlobalEpoch(db);
+        }
+    }
+
+    /** 是否开启「除敏感禁区外默认授权全部非敏感应用」（适用于全部已配对助手）。 */
+    public boolean isDefaultAllowNonSensitiveEnabled() {
+        synchronized (lock) {
+            SQLiteDatabase db = openDbWritable();
+            if (db == null) return false;
+            return "1".equals(getMeta(db, META_DEFAULT_ALLOW_ALL, "0"));
+        }
+    }
+
+    public void setDefaultAllowNonSensitiveEnabled(boolean enabled) {
+        synchronized (lock) {
+            SQLiteDatabase db = openDbWritable();
+            if (db == null) return;
+            putMeta(db, META_DEFAULT_ALLOW_ALL, enabled ? "1" : "0");
+            bumpGlobalEpoch(db);
+        }
+    }
+
+    /** 是否开启「默认允许非敏感应用回传目标页截图（orders_list / inbox_list）」。 */
+    public boolean isDefaultAllowCaptureEnabled() {
+        synchronized (lock) {
+            SQLiteDatabase db = openDbWritable();
+            if (db == null) return false;
+            return "1".equals(getMeta(db, META_DEFAULT_ALLOW_CAPTURE, "0"));
+        }
+    }
+
+    public void setDefaultAllowCaptureEnabled(boolean enabled) {
+        synchronized (lock) {
+            SQLiteDatabase db = openDbWritable();
+            if (db == null) return;
+            putMeta(db, META_DEFAULT_ALLOW_CAPTURE, enabled ? "1" : "0");
             bumpGlobalEpoch(db);
         }
     }
@@ -691,23 +729,12 @@ public final class SkillStore {
             boolean shareOn = "1".equals(getMeta(db, META_CROSS_CLIENT_SHARE, "0"));
             long globalEpoch = getGlobalEpochLocked(db);
 
-            boolean learnEnabled = false;
-            boolean replayEnabled = false;
-            long grantEpoch = 0L;
-            JSONArray capturePages = new JSONArray();
-            boolean grantExists = false;
-
-            try (Cursor gc = db.query("skill_grant", null,
-                    "client_scope=? AND app_package=? AND display_mode=?",
-                    new String[]{callerId, pkg, displayMode}, null, null, null)) {
-                if (gc.moveToFirst()) {
-                    grantExists = true;
-                    learnEnabled = gc.getInt(gc.getColumnIndexOrThrow("learn_enabled")) == 1;
-                    replayEnabled = gc.getInt(gc.getColumnIndexOrThrow("replay_enabled")) == 1;
-                    grantEpoch = gc.getLong(gc.getColumnIndexOrThrow("epoch"));
-                    capturePages = new JSONArray(gc.getString(gc.getColumnIndexOrThrow("capture_pages")));
-                }
-            }
+            EffectiveGrant eg = resolveEffectiveGrantLocked(db, callerId, pkg, displayMode, globalEpoch);
+            boolean grantExists = eg.exists;
+            boolean learnEnabled = eg.learnEnabled;
+            boolean replayEnabled = eg.replayEnabled;
+            long grantEpoch = eg.grantEpoch;
+            JSONArray capturePages = eg.capturePages;
 
             boolean captureAllowed = grantExists && capturePages.length() > 0;
             // 若未开启任何开关且无回图授权，直接返回 available=false（兼容模式零额外行为）
@@ -1019,35 +1046,34 @@ public final class SkillStore {
                 }
             }
             if (!isBlank(appPkg)) {
-                try (Cursor gc = db.query("skill_grant",
-                        new String[]{"replay_enabled", "capture_pages", "epoch"},
-                        "client_scope=? AND app_package=? AND display_mode=?",
-                        new String[]{callerId, appPkg, displayMode}, null, null, null)) {
-                    if (!gc.moveToFirst()) return "denied";
-                    boolean replayOk = gc.getInt(0) == 1;
-                    String pagesRaw = gc.getString(1);
-                    long curGrantEpoch = gc.getLong(2);
-                    if (reqGrantEpoch > 0 && reqGrantEpoch != curGrantEpoch) {
-                        return "revoked";
-                    }
-                    if (isScreenshot) {
-                        if (!containsJsonString(pagesRaw, pageKey)) return "denied";
-                    } else if (!replayOk || !"1".equals(getMeta(db, META_AUTO_REPLAY, "0"))) {
-                        return "denied";
-                    }
+                if (isPackageBlocked(appPkg)) return "protected";
+                EffectiveGrant eg = resolveEffectiveGrantLocked(db, callerId, appPkg, displayMode, curGlobal);
+                if (!eg.exists) return "denied";
+                if (reqGrantEpoch > 0 && reqGrantEpoch != eg.grantEpoch) {
+                    return "revoked";
+                }
+                if (isScreenshot) {
+                    if (!containsJsonString(eg.capturePages.toString(), pageKey)) return "denied";
+                } else if (!eg.replayEnabled || !"1".equals(getMeta(db, META_AUTO_REPLAY, "0"))) {
+                    return "denied";
                 }
             } else if (isScreenshot && !isBlank(pageKey)) {
-                // 直接当前页截图（无 skill_id）：按 callerId + displayMode 校验回图授权与代次
-                boolean ok = false;
-                try (Cursor gc = db.query("skill_grant",
-                        new String[]{"capture_pages", "epoch"},
-                        "client_scope=? AND display_mode=?",
-                        new String[]{callerId, displayMode}, null, null, null)) {
-                    while (gc.moveToNext()) {
-                        if (containsJsonString(gc.getString(0), pageKey)
-                                && (reqGrantEpoch <= 0 || gc.getLong(1) == reqGrantEpoch)) {
-                            ok = true;
-                            break;
+                // 直接当前页截图（无 skill_id）：优先放行已开启默认非敏感应用回图，否则按显式授权校验
+                boolean ok = "1".equals(getMeta(db, META_DEFAULT_ALLOW_ALL, "0"))
+                        && "1".equals(getMeta(db, META_DEFAULT_ALLOW_CAPTURE, "0"))
+                        && SkillPolicy.isAllowedCapturePage(pageKey)
+                        && (reqGrantEpoch <= 0 || reqGrantEpoch == curGlobal);
+                if (!ok) {
+                    try (Cursor gc = db.query("skill_grant",
+                            new String[]{"capture_pages", "epoch"},
+                            "client_scope=? AND display_mode=?",
+                            new String[]{callerId, displayMode}, null, null, null)) {
+                        while (gc.moveToNext()) {
+                            if (containsJsonString(gc.getString(0), pageKey)
+                                    && (reqGrantEpoch <= 0 || gc.getLong(1) == reqGrantEpoch)) {
+                                ok = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1068,6 +1094,8 @@ public final class SkillStore {
                 out.put("auto_learn", "1".equals(getMeta(db, META_AUTO_LEARN, "0")));
                 out.put("auto_replay", "1".equals(getMeta(db, META_AUTO_REPLAY, "0")));
                 out.put("cross_client_share", "1".equals(getMeta(db, META_CROSS_CLIENT_SHARE, "0")));
+                out.put("default_allow_all", "1".equals(getMeta(db, META_DEFAULT_ALLOW_ALL, "0")));
+                out.put("default_allow_capture", "1".equals(getMeta(db, META_DEFAULT_ALLOW_CAPTURE, "0")));
                 out.put("enabled_count", scalarInt(db, "SELECT COUNT(*) FROM skill WHERE state=?", new String[]{SkillPolicy.STATE_ENABLED}));
                 out.put("total_count", scalarInt(db, "SELECT COUNT(*) FROM skill", null));
                 out.put("grant_count", scalarInt(db, "SELECT COUNT(*) FROM skill_grant", null));
@@ -1496,21 +1524,71 @@ public final class SkillStore {
         return obj;
     }
 
-    private long readGrantEpoch(SQLiteDatabase db, String clientScope, String pkg, String displayMode) {
-        try (Cursor c = db.query("skill_grant", new String[]{"epoch"},
-                "client_scope=? AND app_package=? AND display_mode=?",
-                new String[]{clientScope, pkg, displayMode}, null, null, null)) {
-            return c.moveToFirst() ? c.getLong(0) : 0L;
+    private static final class EffectiveGrant {
+        final boolean exists;
+        final boolean learnEnabled;
+        final boolean replayEnabled;
+        final long grantEpoch;
+        final JSONArray capturePages;
+
+        EffectiveGrant(boolean exists, boolean learnEnabled, boolean replayEnabled, long grantEpoch, JSONArray capturePages) {
+            this.exists = exists;
+            this.learnEnabled = learnEnabled;
+            this.replayEnabled = replayEnabled;
+            this.grantEpoch = grantEpoch;
+            this.capturePages = capturePages != null ? capturePages : new JSONArray();
         }
     }
 
-    private long readGrantEpochIfLearnAllowed(SQLiteDatabase db, String clientScope, String pkg, String displayMode) {
-        try (Cursor c = db.query("skill_grant", new String[]{"epoch", "learn_enabled"},
+    /**
+     * 统一结算当前客户端在目标应用与屏幕上的有效授权：
+     * 敏感/禁区应用永远拒绝；有显式单应用配置时优先使用；否则在开启「默认授权非敏感应用」后自动放行。
+     */
+    private EffectiveGrant resolveEffectiveGrantLocked(SQLiteDatabase db, String clientScope, String pkg,
+                                                       String displayMode, long globalEpoch) {
+        if (isBlank(clientScope) || isBlank(pkg) || isPackageBlocked(pkg) || !SkillPolicy.isAllowedDisplayMode(displayMode)) {
+            return new EffectiveGrant(false, false, false, 0L, new JSONArray());
+        }
+        try (Cursor gc = db.query("skill_grant", null,
                 "client_scope=? AND app_package=? AND display_mode=?",
                 new String[]{clientScope, pkg, displayMode}, null, null, null)) {
-            if (c.moveToFirst() && c.getInt(1) == 1) return c.getLong(0);
-            return 0L;
+            if (gc.moveToFirst()) {
+                boolean learn = gc.getInt(gc.getColumnIndexOrThrow("learn_enabled")) == 1;
+                boolean replay = gc.getInt(gc.getColumnIndexOrThrow("replay_enabled")) == 1;
+                long ep = gc.getLong(gc.getColumnIndexOrThrow("epoch"));
+                JSONArray pages;
+                try {
+                    pages = new JSONArray(gc.getString(gc.getColumnIndexOrThrow("capture_pages")));
+                } catch (Exception e) {
+                    pages = new JSONArray();
+                }
+                if ((learn || replay) && "1".equals(getMeta(db, META_DEFAULT_ALLOW_CAPTURE, "0"))) {
+                    // 兼容旧版本已保存但未勾选回图页的单应用授权：开启全局非敏感回图时自动补齐白名单页
+                    if (!containsJsonString(pages.toString(), "orders_list")) pages.put("orders_list");
+                    if (!containsJsonString(pages.toString(), "inbox_list")) pages.put("inbox_list");
+                }
+                return new EffectiveGrant(true, learn, replay, ep, pages);
+            }
         }
+        if ("1".equals(getMeta(db, META_DEFAULT_ALLOW_ALL, "0"))) {
+            JSONArray pages = new JSONArray();
+            if ("1".equals(getMeta(db, META_DEFAULT_ALLOW_CAPTURE, "0"))) {
+                pages.put("orders_list");
+                pages.put("inbox_list");
+            }
+            return new EffectiveGrant(true, true, true, globalEpoch, pages);
+        }
+        return new EffectiveGrant(false, false, false, 0L, new JSONArray());
+    }
+
+    private long readGrantEpoch(SQLiteDatabase db, String clientScope, String pkg, String displayMode) {
+        EffectiveGrant eg = resolveEffectiveGrantLocked(db, clientScope, pkg, displayMode, getGlobalEpochLocked(db));
+        return eg.exists ? eg.grantEpoch : 0L;
+    }
+
+    private long readGrantEpochIfLearnAllowed(SQLiteDatabase db, String clientScope, String pkg, String displayMode) {
+        EffectiveGrant eg = resolveEffectiveGrantLocked(db, clientScope, pkg, displayMode, getGlobalEpochLocked(db));
+        return (eg.exists && eg.learnEnabled) ? eg.grantEpoch : 0L;
     }
 
     private boolean hasGrant(SQLiteDatabase db, String clientScope, String pkg, String displayMode) {
@@ -1600,23 +1678,38 @@ public final class SkillStore {
 
     private String resolvePackageName(String appQuery) {
         if (isBlank(appQuery)) return "";
-        if (appQuery.contains(".") && !appQuery.contains(" ")) return appQuery;
+        String trimmed = appQuery.trim();
+        if (trimmed.contains(".") && !trimmed.contains(" ")) return trimmed;
+        String q = trimmed.toLowerCase(Locale.ROOT);
+        if (q.equals("京东") || q.equals("京东商城") || q.equals("jd")) return "com.jingdong.app.mall";
+        if (q.equals("小象超市") || q.equals("美团买菜")) return "com.meituan.retail.v.android";
+        if (q.equals("outlook") || q.equals("微软邮箱")) return "com.microsoft.office.outlook";
+        if (q.equals("淘宝") || q.equals("手机淘宝")) return "com.taobao.taobao";
+        if (q.equals("盒马") || q.equals("盒马鲜生")) return "com.wudaokou.hippo";
+        if (q.equals("大众点评")) return "com.dianping.v1";
+        if (q.equals("美团")) return "com.sankuai.meituan";
         try {
             PackageManager pm = appCtx.getPackageManager();
             Intent main = new Intent(Intent.ACTION_MAIN, null);
             main.addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
-            String q = appQuery.trim().toLowerCase(Locale.ROOT);
+            String partialMatch = "";
             for (ResolveInfo ri : list) {
                 if (ri.activityInfo == null) continue;
                 CharSequence lbl = ri.loadLabel(pm);
-                if (lbl != null && lbl.toString().trim().toLowerCase(Locale.ROOT).equals(q)) {
+                if (lbl == null) continue;
+                String ls = lbl.toString().trim().toLowerCase(Locale.ROOT);
+                if (ls.equals(q)) {
                     return ri.activityInfo.packageName;
                 }
+                if (partialMatch.isEmpty() && (ls.contains(q) || q.contains(ls))) {
+                    partialMatch = ri.activityInfo.packageName;
+                }
             }
+            if (!partialMatch.isEmpty()) return partialMatch;
         } catch (Throwable ignored) {
         }
-        return appQuery;
+        return trimmed;
     }
 
     private String resolveAppVersion(String pkg) {

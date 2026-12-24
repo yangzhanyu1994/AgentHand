@@ -272,7 +272,9 @@ func isForbiddenSkillPackage(pkg string) bool {
 		return true
 	}
 	blockedSubstrings := []string{
-		"tencent.mm", "eg.android.alipaygphone", "bank", "wallet", "pay",
+		"tencent.mm", "xingin.xhs", "eg.android.alipaygphone", "bank", "wallet", "pay",
+		"icbc", "chinamworld", "cmbchina", "cmb.pb", "cib.cibmb", "pingan.paces",
+		"unionpay", "jd.jrapp", "ecitic", "cgbchina", "psbc", "spdb", "cmbc", "cebbank",
 		"inputmethod", "keyboard", "ime", "authenticator", "keychain", "pass",
 		"sgcc", "gas", "tesla", "byd", "nio", "xpeng", "xiaomi.smarthome", "homekit",
 	}

@@ -858,7 +858,7 @@
     <string name="skill_state_disabled">Disabled</string>
     <string name="skill_summary_on">Enabled · %1$d apps granted · %2$d skills</string>
     <string name="skill_summary_off">Disabled · %1$d apps granted · %2$d skills</string>
-    <string name="skill_guide_short">Two steps: 1) Turn on learning &amp; replay switches below; 2) Tap "+ Pick app" to choose allowed apps. Your assistant learns automatically, or tap "Teach once".</string>
+    <string name="skill_guide_short">Turn on the switches below to authorize all non-sensitive apps automatically (WeChat, Xiaohongshu, Alipay, banking and privacy apps are always blocked).</string>
     <string name="skill_grants_title">Authorized apps</string>
     <string name="skill_grants_empty">No apps authorized yet. Tap "+ Pick app" to choose from installed apps.</string>
     <string name="skill_add_app_grant">+ Pick app</string>
@@ -887,4 +887,11 @@
     <string name="skill_pick_apps_selected_fmt">%1$d selected: %2$s</string>
     <string name="skill_pick_apps_count_fmt">%1$d apps checked</string>
     <string name="skill_grant_saved_batch_toast">Saved grants for %1$d apps</string>
+    <string name="skill_default_allow_all_label">Authorize all non-sensitive apps by default</string>
+    <string name="skill_default_allow_all_desc">Always blocks WeChat, Xiaohongshu, Alipay, banks, payments, and password apps; allows all other apps for paired assistants.</string>
+    <string name="skill_default_allow_capture_label">Allow screenshot return (Orders / Inbox)</string>
+    <string name="skill_default_allow_capture_warn">Warning: lets paired assistants receive screenshots of orders/inbox pages from non-sensitive apps.</string>
+    <string name="skill_grants_default_all_active">✓ Default authorization active: all installed apps except WeChat, Xiaohongshu, Alipay, and banking apps are allowed.</string>
+    <string name="skill_summary_default_all_on">Enabled · Auto-allow non-sensitive · %1$d skills</string>
+    <string name="skill_summary_default_all_off">Disabled · Auto-allow non-sensitive · %1$d skills</string>
 </resources>

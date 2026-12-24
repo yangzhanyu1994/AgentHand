@@ -427,4 +427,90 @@ public class SkillMemoryTest {
         assertEquals(0, store.getOverviewStats().optInt("grant_count", -1));
         assertEquals(0, store.listGrants().length());
     }
+
+    /** v1.8.3: 除微信/小红书/支付宝/银行等敏感禁区外，开启默认授权开关即自动放行全部非敏感应用与多助手。 */
+    @Test
+    public void defaultAllowNonSensitiveBlocksSensitiveAndAllowsOthers() throws Exception {
+        store.setAutoLearnEnabled(true);
+        store.setAutoReplayEnabled(true);
+        store.setDefaultAllowNonSensitiveEnabled(true);
+        store.setDefaultAllowCaptureEnabled(true);
+
+        // 1. 小红书、微信、支付宝、银行类即使开了默认授权也永远被拒
+        String[] forbidden = new String[]{
+                "com.xingin.xhs",
+                "com.tencent.mm",
+                "com.eg.android.AlipayGphone",
+                "com.icbc"
+        };
+        for (String pkg : forbidden) {
+            assertTrue("expected blocked: " + pkg, store.isAppBlocked(pkg));
+            JSONObject lk = store.rpcLookup("xiaomei", new JSONObject()
+                    .put("app", pkg)
+                    .put("display_mode", "virtual")
+                    .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                    .put("page_key", "orders_list"));
+            assertFalse("forbidden app must be unavailable: " + pkg, lk.optBoolean("available", true));
+            assertEquals("protected_app", lk.optString("deny_reason"));
+        }
+
+        // 2. 无需手工 setGrant，多个已配对客户端用中文名或包名均可自动放行学习/复用/回图
+        JSONObject lkXiaomei = store.rpcLookup("xiaomei", new JSONObject()
+                .put("app", "京东")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                .put("page_key", "orders_list"));
+        assertTrue(lkXiaomei.toString(), lkXiaomei.optBoolean("available", false));
+        assertEquals("com.jingdong.app.mall", lkXiaomei.optString("app_package"));
+        assertTrue(lkXiaomei.optBoolean("learn_enabled", false));
+        assertTrue(lkXiaomei.optBoolean("replay_enabled", false));
+        assertTrue(lkXiaomei.optBoolean("capture_allowed", false));
+        assertTrue(lkXiaomei.getJSONArray("capture_pages").toString().contains("orders_list"));
+
+        JSONObject lkGrok = store.rpcLookup("grokbot", new JSONObject()
+                .put("app", "com.microsoft.office.outlook")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                .put("page_key", "inbox_list"));
+        assertTrue(lkGrok.toString(), lkGrok.optBoolean("available", false));
+        assertTrue(lkGrok.optBoolean("capture_allowed", false));
+        assertTrue(lkGrok.getJSONArray("capture_pages").toString().contains("inbox_list"));
+
+        // 3. 无显式 skill_grant 时 propose 与无 skill_id 直拍校验均可通过
+        long ge = lkXiaomei.getLong("grant_epoch");
+        long glob = lkXiaomei.getLong("global_epoch");
+        JSONObject prop = store.rpcPropose("xiaomei", new JSONObject()
+                .put("source", "auto_learn")
+                .put("grant_epoch", ge)
+                .put("global_epoch", glob)
+                .put("app_version", "12.0.0")
+                .put("template_json", sampleTemplate("com.jingdong.app.mall", SkillPolicy.INTENT_NAV_CAPTURE, "orders_list", "virtual").toString()));
+        assertTrue(prop.toString(), prop.optBoolean("ok", false));
+
+        String directShotErr = store.verifyActionMeta("xiaomei", new JSONObject()
+                .put("display_mode", "virtual")
+                .put("page_key", "orders_list")
+                .put("grant_epoch", ge)
+                .put("global_epoch", glob), true);
+        assertEquals("", directShotErr);
+
+        // 4. 兼容旧显式授权（此前未勾选回图页）在开启全局回图时自动补齐白名单页
+        store.setGrant("xiaomei", "com.meituan.retail.v.android", "virtual", true, true, Collections.emptyList());
+        JSONObject lkLegacy = store.rpcLookup("xiaomei", new JSONObject()
+                .put("app", "小象超市")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                .put("page_key", "orders_list"));
+        assertEquals("com.meituan.retail.v.android", lkLegacy.optString("app_package"));
+        assertTrue("legacy enabled grant should inherit global capture toggle", lkLegacy.optBoolean("capture_allowed", false));
+
+        // 5. 显式撤销后的客户端在该显式记录上仍保持拒绝
+        store.revokeClient("xiaomei");
+        JSONObject lkRevoked = store.rpcLookup("xiaomei", new JSONObject()
+                .put("app", "com.meituan.retail.v.android")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                .put("page_key", "orders_list"));
+        assertFalse("revoked explicit grant must stay denied", lkRevoked.optBoolean("capture_allowed", true));
+    }
 }

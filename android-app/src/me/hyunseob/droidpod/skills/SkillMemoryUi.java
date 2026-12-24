@@ -250,7 +250,7 @@ public final class SkillMemoryUi {
             root.addView(banner, topMargin(activity, 8));
         }
 
-        // 2. 总开关卡片（统一样式：绿色=开，灰色=关）
+        // 2. 总开关卡片（统一样式：绿色=开，灰色=关；内置「除禁区外默认授权」一键开关）
         LinearLayout swCard = card(activity);
         swCard.addView(label(activity, activity.getString(R.string.skill_switches_title), 14, TEXT, true));
         swCard.addView(label(activity, activity.getString(R.string.skill_switches_desc), 12, TEXT_DIM, false), topMargin(activity, 4));
@@ -264,14 +264,34 @@ public final class SkillMemoryUi {
                     store.setAutoReplayEnabled(checked);
                     refresh.run();
                 }), topMargin(activity, 6));
+        boolean defaultAllOn = stats.optBoolean("default_allow_all", false);
+        swCard.addView(switchRow(activity, activity.getString(R.string.skill_default_allow_all_label),
+                defaultAllOn, checked -> {
+                    store.setDefaultAllowNonSensitiveEnabled(checked);
+                    refresh.run();
+                }), topMargin(activity, 6));
+        TextView defaultAllHint = label(activity, activity.getString(R.string.skill_default_allow_all_desc), 11, TEXT_DIM, false);
+        defaultAllHint.setLineSpacing(dp(activity, 2), 1f);
+        swCard.addView(defaultAllHint, topMargin(activity, 2));
+        swCard.addView(switchRow(activity, activity.getString(R.string.skill_default_allow_capture_label),
+                stats.optBoolean("default_allow_capture", false), checked -> {
+                    if (checked && !store.isDefaultAllowNonSensitiveEnabled()) {
+                        store.setDefaultAllowNonSensitiveEnabled(true);
+                    }
+                    store.setDefaultAllowCaptureEnabled(checked);
+                    refresh.run();
+                }), topMargin(activity, 6));
+        TextView defaultCapWarn = label(activity, activity.getString(R.string.skill_default_allow_capture_warn), 11, DANGER, false);
+        defaultCapWarn.setLineSpacing(dp(activity, 2), 1f);
+        swCard.addView(defaultCapWarn, topMargin(activity, 2));
         swCard.addView(switchRow(activity, activity.getString(R.string.skill_cross_client_share_label),
                 stats.optBoolean("cross_client_share", false), checked -> {
                     store.setCrossClientShareEnabled(checked);
                     refresh.run();
-                }), topMargin(activity, 6));
+                }), topMargin(activity, 8));
         root.addView(swCard, topMargin(activity, 10));
 
-        // 3. 已授权应用卡片（直接展示并支持一键点选添加、编辑、移除）
+        // 3. 已授权应用卡片（默认授权开启时简洁展示策略说明，同时支持单应用精细覆盖）
         LinearLayout grantCard = card(activity);
         LinearLayout grantHeader = hRow(activity);
         grantHeader.addView(label(activity, activity.getString(R.string.skill_grants_title), 14, TEXT, true),
@@ -281,10 +301,18 @@ public final class SkillMemoryUi {
         grantHeader.addView(addGrantBtn);
         grantCard.addView(grantHeader);
 
+        if (defaultAllOn) {
+            TextView defaultNotice = label(activity, activity.getString(R.string.skill_grants_default_all_active), 12, GREEN, false);
+            defaultNotice.setLineSpacing(dp(activity, 2), 1f);
+            grantCard.addView(defaultNotice, topMargin(activity, 6));
+        }
+
         if (grants.length() == 0) {
-            TextView emptyGrants = label(activity, activity.getString(R.string.skill_grants_empty), 12, TEXT_DIM, false);
-            emptyGrants.setLineSpacing(dp(activity, 2), 1f);
-            grantCard.addView(emptyGrants, topMargin(activity, 8));
+            if (!defaultAllOn) {
+                TextView emptyGrants = label(activity, activity.getString(R.string.skill_grants_empty), 12, TEXT_DIM, false);
+                emptyGrants.setLineSpacing(dp(activity, 2), 1f);
+                grantCard.addView(emptyGrants, topMargin(activity, 8));
+            }
         } else {
             for (int i = 0; i < grants.length(); i++) {
                 JSONObject g = grants.optJSONObject(i);

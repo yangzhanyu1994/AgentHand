@@ -145,7 +145,7 @@ func (a *App) runNavigateAndCapture(
 		return fail("need_user", state, "当前请求未获机主授权或访问已被撤销（"+lookup.DenyReason+"）", "")
 	}
 	if !capturePageAllowed(lookup, req.PageKey) {
-		return fail("need_user", "denied", fmt.Sprintf("当前客户端未获 %s 的页面回图授权", req.PageKey), "")
+		return fail("need_user", "denied", fmt.Sprintf("当前客户端未获 %s 的页面回图授权（app=%s, display=%s）", req.PageKey, firstNonEmpty(lookup.AppPackage, req.EffectiveApp), req.DisplayMode), "")
 	}
 	expectedPkg := firstNonEmpty(lookup.AppPackage, req.EffectiveApp)
 	if isForbiddenSkillPackage(expectedPkg) {

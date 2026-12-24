@@ -848,7 +848,7 @@
     <string name="skill_state_disabled">비활성화됨</string>
     <string name="skill_summary_on">사용 중 · 앱 %1$d개 허용 · 스킬 %2$d개</string>
     <string name="skill_summary_off">비활성화됨 · 앱 %1$d개 허용 · 스킬 %2$d개</string>
-    <string name="skill_guide_short">2단계 설정: ① 아래 학습/재사용 스위치를 켜고 ② "+ 앱 선택 허용"으로 앱을 고르세요. 이후 자동으로 학습되며 "한 번 가르치기"도 가능합니다.</string>
+    <string name="skill_guide_short">아래 스위치를 켜면 민감 앱(위챗, 샤오홍슈, 알리페이, 은행 등)을 제외한 모든 앱이 자동으로 허용됩니다.</string>
     <string name="skill_grants_title">허용된 앱</string>
     <string name="skill_grants_empty">허용된 앱이 없습니다. "+ 앱 선택 허용"을 눌러 설치된 앱에서 고르세요.</string>
     <string name="skill_add_app_grant">+ 앱 선택 허용</string>
@@ -877,4 +877,11 @@
     <string name="skill_pick_apps_selected_fmt">%1$d개 선택됨: %2$s</string>
     <string name="skill_pick_apps_count_fmt">앱 %1$d개 선택됨</string>
     <string name="skill_grant_saved_batch_toast">앱 %1$d개의 권한을 저장했습니다</string>
+    <string name="skill_default_allow_all_label">비민감 앱 기본 자동 허용</string>
+    <string name="skill_default_allow_all_desc">위챗, 샤오홍슈, 알리페이, 은행, 결제 및 비밀번호 앱은 항상 차단되며 나머지 앱은 연결된 어시스턴트에 자동 허용됩니다.</string>
+    <string name="skill_default_allow_capture_label">비민감 앱 스크린샷 반환 허용 (주문/받은편지함)</string>
+    <string name="skill_default_allow_capture_warn">주의: 활성화하면 연결된 어시스턴트가 비민감 앱의 주문 목록/받은편지함 스크린샷을 수신합니다.</string>
+    <string name="skill_grants_default_all_active">✓ 기본 허용 활성화됨: 위챗·샤오홍슈·알리페이·은행 등 민감 앱을 제외한 모든 앱에 자동 적용됩니다.</string>
+    <string name="skill_summary_default_all_on">사용 중 · 민감 앱 제외 자동 허용 · 스킬 %1$d개</string>
+    <string name="skill_summary_default_all_off">비활성화됨 · 민감 앱 제외 자동 허용 · 스킬 %1$d개</string>
 </resources>

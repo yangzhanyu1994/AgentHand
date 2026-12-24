@@ -798,3 +798,26 @@ func TestSkillM04_M07_M12_ObserverLearningAndUniqueAnchor(t *testing.T) {
 		t.Fatalf("tainted observer must never emit a skill template")
 	}
 }
+
+// v1.8.3: 验证小红书与微信/支付宝/银行类均命中硬编码隐私禁区，绝不放行技能复用或回图。
+func TestSkill_ForbiddenPackagesIncludesXiaohongshu(t *testing.T) {
+	for _, pkg := range []string{
+		"com.xingin.xhs",
+		"com.tencent.mm",
+		"com.eg.android.AlipayGphone",
+		"com.icbc.androidclient",
+	} {
+		if !isForbiddenSkillPackage(pkg) {
+			t.Fatalf("expected %s to be forbidden", pkg)
+		}
+	}
+	for _, pkg := range []string{
+		"com.jingdong.app.mall",
+		"com.meituan.retail.v.android",
+		"com.microsoft.office.outlook",
+	} {
+		if isForbiddenSkillPackage(pkg) {
+			t.Fatalf("expected non-sensitive %s to be allowed", pkg)
+		}
+	}
+}

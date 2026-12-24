@@ -855,7 +855,7 @@
     <string name="skill_state_disabled">Desactivada</string>
     <string name="skill_summary_on">Activa · %1$d apps autorizadas · %2$d habilidades</string>
     <string name="skill_summary_off">Desactivada · %1$d apps autorizadas · %2$d habilidades</string>
-    <string name="skill_guide_short">Dos pasos: 1) Activa los interruptores de aprendizaje y reutilización; 2) Pulsa "+ Elegir app" para autorizar apps. El asistente aprenderá automáticamente o puedes usar "Enseñar una vez".</string>
+    <string name="skill_guide_short">Activa los interruptores de abajo para autorizar automáticamente todas las apps no sensibles (WeChat, Xiaohongshu, Alipay, bancos y privacidad siempre bloqueados).</string>
     <string name="skill_grants_title">Apps autorizadas</string>
     <string name="skill_grants_empty">Aún no hay apps autorizadas. Pulsa "+ Elegir app" para seleccionar entre las instaladas.</string>
     <string name="skill_add_app_grant">+ Elegir app</string>
@@ -884,4 +884,11 @@
     <string name="skill_pick_apps_selected_fmt">%1$d seleccionadas: %2$s</string>
     <string name="skill_pick_apps_count_fmt">%1$d apps marcadas</string>
     <string name="skill_grant_saved_batch_toast">Permisos guardados para %1$d apps</string>
+    <string name="skill_default_allow_all_label">Autorizar apps no sensibles por defecto</string>
+    <string name="skill_default_allow_all_desc">Bloquea siempre WeChat, Xiaohongshu, Alipay, bancos, pagos y contraseñas; autoriza el resto para asistentes emparejados.</string>
+    <string name="skill_default_allow_capture_label">Permitir capturas (Pedidos / Bandeja)</string>
+    <string name="skill_default_allow_capture_warn">Aviso: permite a los asistentes emparejados recibir capturas de pedidos o bandeja de apps no sensibles.</string>
+    <string name="skill_grants_default_all_active">✓ Autorización automática activa: todas las apps instaladas salvo WeChat, Xiaohongshu, Alipay y bancos están permitidas.</string>
+    <string name="skill_summary_default_all_on">Activa · Auto-permitir no sensibles · %1$d habilidades</string>
+    <string name="skill_summary_default_all_off">Desactivada · Auto-permitir no sensibles · %1$d habilidades</string>
 </resources>
