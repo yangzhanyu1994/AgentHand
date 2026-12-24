@@ -134,6 +134,7 @@ public class MainActivity extends Activity {
     private static final String SEC_CALL = "call";
     private static final String SEC_DISPLAY = "display";
     private static final String SEC_LOCAL_AGENT = "local_agent";
+    private static final String SEC_SKILL_MEMORY = "skill_memory";
     private static final String SEC_WEBHOOK = "webhook";
     private static final String SEC_PRIVACY = "privacy";
     private static final String SEC_SCRIPTS = "scripts";
@@ -245,6 +246,8 @@ public class MainActivity extends Activity {
     private TextView webhookStatus;
     private boolean webhookTesting;
     private TextView localAgentBadge;
+    private TextView skillMemoryBadge;
+    private Runnable skillMemoryRefresher;
     private Switch localAgentSwitch;
     private EditText localAgentUrlInput;
     private EditText localAgentModelInput;
@@ -1002,6 +1005,13 @@ public class MainActivity extends Activity {
         buildLocalAgentBody(agentAcc.body);
         container.addView(agentAcc.card, topMargin(10));
 
+        // 4.6) 技能记忆与教学（独立一级板块，体容器挂 R.id.skill_memory_panel 受远控保护）
+        SettingAccordion skillAcc = addAccordion(SEC_SKILL_MEMORY, getString(R.string.skill_memory_manage_btn));
+        skillMemoryBadge = skillAcc.badge;
+        skillMemoryRefresher = me.hyunseob.droidpod.skills.SkillMemoryUi.bindInlinePanel(
+                this, skillAcc.body, this::buildSkillClientOptions, this::updateSkillMemoryUi);
+        container.addView(skillAcc.card, topMargin(10));
+
         // 5) 通知 Webhook
         SettingAccordion hookAcc = addAccordion(SEC_WEBHOOK, getString(R.string.settings_webhook_title));
         webhookBadge = hookAcc.badge;
@@ -1439,6 +1449,10 @@ public class MainActivity extends Activity {
         settingsRestrictedBox.setVisibility(ui.needRestricted ? View.VISIBLE : View.GONE);
         updateShellUi();
         updateLocalAgentUi();
+        updateSkillMemoryUi();
+        if (SEC_SKILL_MEMORY.equals(openSettingSection) && skillMemoryRefresher != null) {
+            skillMemoryRefresher.run();
+        }
 
         bindStep(settingsSteps[0], ui.notifOk ? DONE : TODO, !ui.notifOk,
                 getString(R.string.setup_step_notifications_title),
@@ -3926,19 +3940,6 @@ public class MainActivity extends Activity {
         localAgentStatusText = text("", 12, TEXT_DIM, false);
         localAgentStatusText.setLineSpacing(dp(2), 1f);
         body.addView(localAgentStatusText, topMargin(10));
-
-        // 技能记忆独立管理入口：紧邻本地极速代理，所有开关、列表与教学均在受保护弹窗内完成
-        Button skillMemBtn = button(getString(R.string.skill_memory_manage_btn), false);
-        skillMemBtn.setOnClickListener(v -> {
-            List<String> clientIds = new java.util.ArrayList<>();
-            for (BridgeState.ConnectedClient cc : BridgeState.get().connectedClients) {
-                if (cc != null && cc.clientId != null && !cc.clientId.isEmpty()) {
-                    clientIds.add(cc.clientId);
-                }
-            }
-            me.hyunseob.droidpod.skills.SkillMemoryUi.showManagerDialog(this, clientIds);
-        });
-        body.addView(skillMemBtn, topMargin(12));
     }
 
     private TextView agentPresetChip(String label, String url, String model) {
@@ -4060,6 +4061,36 @@ public class MainActivity extends Activity {
             setText(localAgentBadge, getString(R.string.local_agent_badge_unconfigured));
             localAgentBadge.setTextColor(TEXT_DIM);
             acc.setSummary(getString(R.string.local_agent_summary_unconfigured));
+        }
+    }
+
+    private List<me.hyunseob.droidpod.skills.SkillMemoryUi.ClientOption> buildSkillClientOptions() {
+        List<me.hyunseob.droidpod.skills.SkillMemoryUi.ClientOption> list = new java.util.ArrayList<>();
+        for (BridgeState.ConnectedClient cc : BridgeState.get().connectedClients) {
+            if (cc == null || cc.clientId == null || cc.clientId.isEmpty()) continue;
+            String label = (cc.clientName != null && !cc.clientName.trim().isEmpty())
+                    ? cc.clientName.trim()
+                    : cc.clientId;
+            list.add(new me.hyunseob.droidpod.skills.SkillMemoryUi.ClientOption(cc.clientId, label));
+        }
+        return list;
+    }
+
+    private void updateSkillMemoryUi() {
+        SettingAccordion acc = accordions.get(SEC_SKILL_MEMORY);
+        if (acc == null || skillMemoryBadge == null) return;
+        org.json.JSONObject stats = me.hyunseob.droidpod.skills.SkillStore.get(this).getOverviewStats();
+        boolean on = stats.optBoolean("auto_learn", false) || stats.optBoolean("auto_replay", false);
+        int grants = stats.optInt("grant_count", 0);
+        int enabled = stats.optInt("enabled_count", 0);
+        if (on) {
+            setText(skillMemoryBadge, getString(R.string.local_agent_badge_on));
+            skillMemoryBadge.setTextColor(GREEN_TEXT);
+            acc.setSummary(getString(R.string.skill_summary_on, grants, enabled));
+        } else {
+            setText(skillMemoryBadge, getString(R.string.local_agent_badge_off));
+            skillMemoryBadge.setTextColor(TEXT_DIM);
+            acc.setSummary(getString(R.string.skill_summary_off, grants, enabled));
         }
     }
 

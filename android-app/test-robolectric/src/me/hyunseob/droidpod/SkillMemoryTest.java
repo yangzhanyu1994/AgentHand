@@ -413,4 +413,18 @@ public class SkillMemoryTest {
                 .put("page_key", "orders_list"));
         assertEquals(0, lookupB2.getJSONArray("skills").length());
     }
+
+    /** UI 授权列表移除：deleteGrant 删除授权记录并同步回收跨端共享、更新 grant_count。 */
+    @Test
+    public void deleteGrantRemovesGrantAndUpdatesCount() throws Exception {
+        SkillStore store = SkillStore.get(app);
+        store.setGrant("clientA", "com.jingdong.app.mall", "virtual", true, true, java.util.Collections.singletonList("orders_list"));
+        assertEquals(1, store.getOverviewStats().optInt("grant_count", -1));
+        assertTrue(store.isAppBlocked("com.tencent.mm"));
+        assertFalse(store.isAppBlocked("com.jingdong.app.mall"));
+
+        store.deleteGrant("clientA", "com.jingdong.app.mall", "virtual");
+        assertEquals(0, store.getOverviewStats().optInt("grant_count", -1));
+        assertEquals(0, store.listGrants().length());
+    }
 }

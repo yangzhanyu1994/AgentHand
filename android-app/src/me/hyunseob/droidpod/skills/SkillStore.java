@@ -242,6 +242,23 @@ public final class SkillStore {
         }
     }
 
+    public boolean isAppBlocked(String pkg) {
+        return isPackageBlocked(pkg);
+    }
+
+    public void deleteGrant(String clientScope, String appPackage, String displayMode) {
+        if (isBlank(clientScope) || isBlank(appPackage) || isBlank(displayMode)) return;
+        synchronized (lock) {
+            SQLiteDatabase db = openDbWritable();
+            if (db == null) return;
+            db.delete("skill_grant", "client_scope=? AND app_package=? AND display_mode=?",
+                    new String[]{clientScope, appPackage, displayMode});
+            db.delete("skill_share",
+                    "(owner_client=? OR grantee_client=?) AND app_package=? AND display_mode=?",
+                    new String[]{clientScope, clientScope, appPackage, displayMode});
+        }
+    }
+
     public JSONArray listGrants() {
         JSONArray out = new JSONArray();
         synchronized (lock) {
@@ -1053,6 +1070,7 @@ public final class SkillStore {
                 out.put("cross_client_share", "1".equals(getMeta(db, META_CROSS_CLIENT_SHARE, "0")));
                 out.put("enabled_count", scalarInt(db, "SELECT COUNT(*) FROM skill WHERE state=?", new String[]{SkillPolicy.STATE_ENABLED}));
                 out.put("total_count", scalarInt(db, "SELECT COUNT(*) FROM skill", null));
+                out.put("grant_count", scalarInt(db, "SELECT COUNT(*) FROM skill_grant", null));
                 long dayStart = System.currentTimeMillis() - 24L * 60L * 60L * 1000L;
                 out.put("today_success_count", scalarInt(db,
                         "SELECT COUNT(*) FROM skill_run WHERE result_code='success' AND created_at>=?",
