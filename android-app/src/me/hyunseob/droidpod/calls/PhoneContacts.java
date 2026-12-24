@@ -87,8 +87,19 @@ public final class PhoneContacts {
         return "";
     }
 
-    /** 按姓名（含同音/谐音容错与包含匹配）检索通讯录候选，仅唯一命中时返回可直拨号码。 */
-    public static CallPolicy.ContactMatchResult matchName(Context ctx, String name) {
+    /** 通讯录按姓名查询结果（区分可读性与匹配状态）。 */
+    public static final class NameLookup {
+        public final boolean readable;
+        public final CallPolicy.ContactMatchResult match;
+
+        NameLookup(boolean readable, CallPolicy.ContactMatchResult match) {
+            this.readable = readable;
+            this.match = match;
+        }
+    }
+
+    /** 按姓名检索通讯录，显式区分权限不足/不可读与未找到。 */
+    public static NameLookup matchNameChecked(Context ctx, String name) {
         List<CallPolicy.ContactCandidate> all = new ArrayList<>();
         try (Cursor c = ctx.getContentResolver().query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -97,14 +108,28 @@ public final class PhoneContacts {
                     ContactsContract.CommonDataKinds.Phone.NUMBER
                 },
                 null, null, null)) {
-            if (c != null) {
+            if (c == null) {
+                boolean granted = ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                if (!granted) {
+                    return new NameLookup(false, new CallPolicy.ContactMatchResult(
+                            CallPolicy.ContactMatchResult.Status.NOT_FOUND, null, java.util.Collections.emptyList()));
+                }
+            } else {
                 while (c.moveToNext()) {
                     all.add(new CallPolicy.ContactCandidate(c.getString(0), c.getString(1)));
                 }
             }
-        } catch (SecurityException ignored) {
+        } catch (SecurityException e) {
+            return new NameLookup(false, new CallPolicy.ContactMatchResult(
+                    CallPolicy.ContactMatchResult.Status.NOT_FOUND, null, java.util.Collections.emptyList()));
         }
-        return CallPolicy.matchContactByName(name, all, PhoneContacts::toAsciiPinyin);
+        return new NameLookup(true, CallPolicy.matchContactByName(name, all, PhoneContacts::toAsciiPinyin));
+    }
+
+    /** 按姓名（含同音/谐音容错与包含匹配）检索通讯录候选，仅唯一命中时返回可直拨号码。 */
+    public static CallPolicy.ContactMatchResult matchName(Context ctx, String name) {
+        return matchNameChecked(ctx, name).match;
     }
 
     public static String numberForName(Context ctx, String name) {

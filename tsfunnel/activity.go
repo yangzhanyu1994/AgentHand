@@ -128,10 +128,10 @@ const (
 var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
-		"accessibility_disabled", "accessibility_not_bound", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_in_use_on_main", "app_not_found",
+		"accessibility_disabled", "accessibility_not_bound", "action_timeout", "ambiguous_app", "ambiguous_contact", "ambiguous_selector", "app_in_use_on_main", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "approval_required", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
-		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "close_failed", "confirmation_required", "deep_link_not_allowed",
+		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "close_failed", "confirmation_required", "contact_not_found", "deep_link_not_allowed",
 		"local_agent_bad_response", "local_agent_llm_error", "local_agent_not_configured",
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",

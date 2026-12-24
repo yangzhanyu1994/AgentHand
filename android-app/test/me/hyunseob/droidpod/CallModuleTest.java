@@ -294,6 +294,12 @@ public final class CallModuleTest {
         Check.that(hit != null && "a1".equals(hit.id), "exact mainland number match beats wildcard and skips paused");
         CallPolicy.IncomingTaskRule fallback = CallPolicy.matchIncomingTask(list, "13912345678");
         Check.that(fallback != null && "w1".equals(fallback.id), "falls back to wildcard incoming task");
+        // 历史遗留「有联系人名但号码为空」的脏规则绝不充当通配规则误伤陌生来电
+        CallPolicy.IncomingTaskRule legacyUnresolved = new CallPolicy.IncomingTaskRule(
+                "bad1", "旧脏规则", "", "王五", CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE,
+                "专项开场白", "", true, true, "active", 4L);
+        Check.that(CallPolicy.matchIncomingTask(Arrays.asList(legacyUnresolved), "13912345678") == null,
+                "legacy named rule with empty number never matches stranger");
 
         Check.eq(0, CallPolicy.normalizeSimSlot(-1), "negative sim slot normalizes to default");
         Check.eq(0, CallPolicy.normalizeSimSlot(3), "out-of-range sim slot normalizes to default");

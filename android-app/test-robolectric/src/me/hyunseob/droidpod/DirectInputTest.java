@@ -487,8 +487,11 @@ public class DirectInputTest {
         // 密码框绝不尝试剪贴板降级，仍返回 set_text_failed
         Node pwd = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password().text("hidden");
         a.clear().app("Login", pwd);
-        a.service.captureScreen(new JSONObject());
-        request.put("node_id", 1001).put("text", "secret");
+        JSONObject pwdCap = a.service.captureScreen(new JSONObject());
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\[(\\d+)]").matcher(pwdCap.getString("tree"));
+        assertTrue(pwdCap.toString(), m.find());
+        int pwdNodeId = Integer.parseInt(m.group(1));
+        request.put("node_id", pwdNodeId).put("text", "secret");
         shadowOf(pwd.info).setOnPerformActionListener((action, args) -> false);
         JSONObject pwdErr = typeWithClock();
         assertEquals(pwdErr.toString(), "set_text_failed", pwdErr.optString("error_code"));

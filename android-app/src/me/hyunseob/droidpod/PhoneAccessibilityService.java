@@ -14,6 +14,7 @@ import android.accessibilityservice.InputMethod;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -62,6 +63,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import me.hyunseob.droidpod.display.ChangeWait;
 import me.hyunseob.droidpod.display.FrameMath;
@@ -106,99 +108,166 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final String EXTRA_SUPPRESS_CLIPBOARD_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY";
     private static final String EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE";
 
-    private final Object localClipLock = new Object();
+    private static final String LOCAL_CLIP_LABEL = "AgentHand";
+    private static final int CLIP_TASK_PENDING = 0;
+    private static final int CLIP_TASK_RUNNING = 1;
+    private static final int CLIP_TASK_CANCELLED = 2;
+    private static final int CLIP_TASK_DONE = 3;
+
+    // 仅在主线程访问，避免后台线程等待主线程期间持锁导致死锁或超时后残留写入
     private ClipData savedLocalClip;
     private boolean localClipSaved;
     private String ourLocalClipText;
+    private String ourLocalClipToken;
 
-    private boolean runOnMainSync(Runnable task, long timeoutMs) {
+    private boolean writeLocalClipOnMain(String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            if (!localClipSaved) {
+                try {
+                    savedLocalClip = cm.getPrimaryClip();
+                } catch (Throwable ignored) {
+                    savedLocalClip = null;
+                }
+                localClipSaved = true;
+            }
+            String token = java.util.UUID.randomUUID().toString();
+            ClipData clip = ClipData.newPlainText(LOCAL_CLIP_LABEL, text);
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean(EXTRA_SUPPRESS_CLIPBOARD_OVERLAY, true);
+            extras.putString(ShellPolicy.EXTRA_TEMP_CLIP_TOKEN, token);
+            if (Build.VERSION.SDK_INT >= 33) {
+                extras.putBoolean(EXTRA_IS_SENSITIVE, true);
+            }
+            clip.getDescription().setExtras(extras);
+            cm.setPrimaryClip(clip);
+            ourLocalClipText = text;
+            ourLocalClipToken = token;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isCurrentLocalClipOwned(ClipData current, String expectedToken, String expectedText) {
+        if (current == null || current.getItemCount() <= 0) {
+            return false;
+        }
+        ClipDescription desc = current.getDescription();
+        PersistableBundle extras = desc != null ? desc.getExtras() : null;
+        String actualToken = extras != null ? extras.getString(ShellPolicy.EXTRA_TEMP_CLIP_TOKEN) : null;
+        String actualLabel = (desc != null && desc.getLabel() != null) ? desc.getLabel().toString() : null;
+        ClipData.Item item = current.getItemAt(0);
+        boolean hasNonText = item.getUri() != null || item.getIntent() != null || item.getHtmlText() != null;
+        CharSequence curText = item.getText();
+        return ShellPolicy.isOwnedTempClip(
+                true, current.getItemCount(), actualToken, expectedToken,
+                actualLabel, LOCAL_CLIP_LABEL, hasNonText,
+                curText != null ? curText.toString() : null, expectedText);
+    }
+
+    private void restoreLocalClipOnMain() {
+        if (!localClipSaved) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            ClipData current = null;
+            boolean readOk = false;
+            try {
+                current = cm.getPrimaryClip();
+                readOk = true;
+            } catch (Throwable ignored) {
+            }
+            if (readOk && !isCurrentLocalClipOwned(current, ourLocalClipToken, ourLocalClipText)) {
+                // 用户中途复制了新文本/URI 或清空了剪贴板，保留用户当前剪贴板
+                return;
+            }
+            if (savedLocalClip != null) {
+                cm.setPrimaryClip(savedLocalClip);
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                cm.clearPrimaryClip();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            savedLocalClip = null;
+            localClipSaved = false;
+            ourLocalClipText = null;
+            ourLocalClipToken = null;
+        }
+    }
+
+    /** 本进程剪贴板写入兜底（ShellBridge 不可用或写入失败时使用），带超时取消与延迟写入清理保护。 */
+    private boolean setLocalClipText(String text) {
+        if (text == null) return false;
         Looper main = Looper.getMainLooper();
         if (main == null) return false;
         if (Looper.myLooper() == main) {
-            task.run();
-            return true;
+            return writeLocalClipOnMain(text);
+        }
+        final AtomicInteger state = new AtomicInteger(CLIP_TASK_PENDING);
+        final boolean[] ok = {false};
+        final Handler mainHandler = new Handler(main);
+        final CountDownLatch latch = new CountDownLatch(1);
+        final Runnable task = () -> {
+            if (!state.compareAndSet(CLIP_TASK_PENDING, CLIP_TASK_RUNNING)) {
+                latch.countDown();
+                return;
+            }
+            boolean written = false;
+            try {
+                written = writeLocalClipOnMain(text);
+                ok[0] = written;
+            } finally {
+                if (!state.compareAndSet(CLIP_TASK_RUNNING, CLIP_TASK_DONE)) {
+                    // 写入过程中调用方已超时/中断：立即就地还原，避免临时正文遗留剪贴板
+                    if (written) {
+                        restoreLocalClipOnMain();
+                    }
+                    ok[0] = false;
+                }
+                latch.countDown();
+            }
+        };
+        mainHandler.post(task);
+        boolean completed;
+        try {
+            completed = latch.await(1000L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            completed = false;
+        }
+        if (!completed) {
+            mainHandler.removeCallbacks(task);
+            int prev = state.getAndSet(CLIP_TASK_CANCELLED);
+            if (prev == CLIP_TASK_DONE && ok[0]) {
+                mainHandler.post(this::restoreLocalClipOnMain);
+            }
+            return false;
+        }
+        return ok[0];
+    }
+
+    /** 还原由本进程临时写入的剪贴板；若期间用户复制了新文本/URI 或清空了剪贴板则不覆盖。 */
+    private void restoreLocalClip() {
+        Looper main = Looper.getMainLooper();
+        if (main == null) return;
+        if (Looper.myLooper() == main) {
+            restoreLocalClipOnMain();
+            return;
         }
         CountDownLatch latch = new CountDownLatch(1);
         new Handler(main).post(() -> {
             try {
-                task.run();
+                restoreLocalClipOnMain();
             } finally {
                 latch.countDown();
             }
         });
         try {
-            return latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            latch.await(1000L, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
-    /** 本进程剪贴板写入兜底（ShellBridge 不可用或写入失败时使用），保留旧剪贴板以便粘贴后还原。 */
-    private boolean setLocalClipText(String text) {
-        if (text == null) return false;
-        synchronized (localClipLock) {
-            boolean[] ok = {false};
-            boolean done = runOnMainSync(() -> {
-                try {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm == null) return;
-                    if (!localClipSaved) {
-                        try {
-                            savedLocalClip = cm.getPrimaryClip();
-                        } catch (Throwable ignored) {
-                            savedLocalClip = null;
-                        }
-                        localClipSaved = true;
-                    }
-                    ClipData clip = ClipData.newPlainText("AgentHand", text);
-                    PersistableBundle extras = new PersistableBundle();
-                    extras.putBoolean(EXTRA_SUPPRESS_CLIPBOARD_OVERLAY, true);
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        extras.putBoolean(EXTRA_IS_SENSITIVE, true);
-                    }
-                    clip.getDescription().setExtras(extras);
-                    cm.setPrimaryClip(clip);
-                    ourLocalClipText = text;
-                    ok[0] = true;
-                } catch (Throwable ignored) {
-                }
-            }, 1000L);
-            return done && ok[0];
-        }
-    }
-
-    /** 还原由本进程临时写入的剪贴板；若期间用户复制了新内容则不覆盖。 */
-    private void restoreLocalClip() {
-        synchronized (localClipLock) {
-            if (!localClipSaved) return;
-            runOnMainSync(() -> {
-                try {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm == null) return;
-                    ClipData current = null;
-                    try {
-                        current = cm.getPrimaryClip();
-                    } catch (Throwable ignored) {
-                    }
-                    if (ourLocalClipText != null && current != null && current.getItemCount() > 0) {
-                        CharSequence cur = current.getItemAt(0).getText();
-                        if (cur != null && !ourLocalClipText.equals(cur.toString())) {
-                            return;
-                        }
-                    }
-                    if (savedLocalClip != null) {
-                        cm.setPrimaryClip(savedLocalClip);
-                    } else if (Build.VERSION.SDK_INT >= 28) {
-                        cm.clearPrimaryClip();
-                    }
-                } catch (Throwable ignored) {
-                } finally {
-                    savedLocalClip = null;
-                    localClipSaved = false;
-                    ourLocalClipText = null;
-                }
-            }, 1000L);
         }
     }
     private static final int FINISH_TOTAL_BUDGET_MS = 2200;

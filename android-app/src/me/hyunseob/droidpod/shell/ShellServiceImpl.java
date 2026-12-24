@@ -113,6 +113,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private ClipData savedClip;
     private boolean clipSaved;
     private String ourClipText;
+    private String ourClipToken;
 
     // 虚拟屏独立防休眠（仅当自成 DisplayGroup 时启用，避免影响主屏亮灭）
     private final ScheduledExecutorService awakeExec = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -856,21 +857,41 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                     }
                     clipSaved = true;
                 }
+                String token = java.util.UUID.randomUUID().toString();
                 ClipData clip = ClipData.newPlainText("DroidPod", text);
                 PersistableBundle extras = new PersistableBundle();
                 extras.putBoolean(EXTRA_SUPPRESS_CLIPBOARD_OVERLAY, true);
+                extras.putString(ShellPolicy.EXTRA_TEMP_CLIP_TOKEN, token);
                 if (Build.VERSION.SDK_INT >= 33) {
                     extras.putBoolean(EXTRA_IS_SENSITIVE, true);
                 }
                 clip.getDescription().setExtras(extras);
                 cm.setPrimaryClip(clip);
                 ourClipText = text;
+                ourClipToken = token;
                 return CLIP_SET;
             } catch (Throwable t) {
                 Log.w(TAG, "setClipText failed", t);
                 return CLIP_FAILED;
             }
         }
+    }
+
+    private static boolean isCurrentClipOwned(ClipData current, String expectedToken, String expectedLabel, String expectedText) {
+        if (current == null || current.getItemCount() <= 0) {
+            return false;
+        }
+        ClipDescription desc = current.getDescription();
+        PersistableBundle extras = desc != null ? desc.getExtras() : null;
+        String actualToken = extras != null ? extras.getString(ShellPolicy.EXTRA_TEMP_CLIP_TOKEN) : null;
+        String actualLabel = (desc != null && desc.getLabel() != null) ? desc.getLabel().toString() : null;
+        ClipData.Item item = current.getItemAt(0);
+        boolean hasNonText = item.getUri() != null || item.getIntent() != null || item.getHtmlText() != null;
+        CharSequence curText = item.getText();
+        return ShellPolicy.isOwnedTempClip(
+                true, current.getItemCount(), actualToken, expectedToken,
+                actualLabel, expectedLabel, hasNonText,
+                curText != null ? curText.toString() : null, expectedText);
     }
 
     @Override
@@ -881,16 +902,15 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 ClipboardManager cm = clipboardManager();
                 if (cm == null) return false;
                 ClipData current = null;
+                boolean readOk = false;
                 try {
                     current = cm.getPrimaryClip();
+                    readOk = true;
                 } catch (Throwable ignored) {
                 }
-                if (ourClipText != null && current != null && current.getItemCount() > 0) {
-                    CharSequence cur = current.getItemAt(0).getText();
-                    if (cur != null && !ourClipText.equals(cur.toString())) {
-                        // 用户中途复制了新内容，不覆盖用户剪贴板
-                        return true;
-                    }
+                if (readOk && !isCurrentClipOwned(current, ourClipToken, "DroidPod", ourClipText)) {
+                    // 用户中途复制了新文本/URI 或主动清空了剪贴板，绝不覆盖
+                    return true;
                 }
                 if (savedClip != null) {
                     cm.setPrimaryClip(savedClip);
@@ -905,6 +925,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 savedClip = null;
                 clipSaved = false;
                 ourClipText = null;
+                ourClipToken = null;
             }
         }
     }

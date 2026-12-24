@@ -343,5 +343,19 @@ final class ShellPolicyTest {
         int[] appendRange = ShellPolicy.pasteSelectionRange(true, 12);
         Check.that(appendRange != null && appendRange[0] == 12 && appendRange[1] == 12,
                 "append paste moves caret to end");
+
+        // 18. 剪贴板临时内容归属判定（本地与 Shell 路径共用）
+        Check.that(ShellPolicy.isOwnedTempClip(true, 1, "tok-1", "tok-1", "AgentHand", "AgentHand", false, "tmp", "tmp"),
+                "matching token owns clipboard");
+        Check.that(!ShellPolicy.isOwnedTempClip(true, 1, "tok-2", "tok-1", "AgentHand", "AgentHand", false, "tmp", "tmp"),
+                "different token does not own clipboard");
+        Check.that(!ShellPolicy.isOwnedTempClip(false, 0, null, "tok-1", null, "AgentHand", false, null, "tmp"),
+                "cleared clipboard is never overwritten");
+        Check.that(!ShellPolicy.isOwnedTempClip(true, 1, null, "tok-1", "user", "AgentHand", true, null, "tmp"),
+                "URI or non-text payload is never overwritten");
+        Check.that(!ShellPolicy.isOwnedTempClip(true, 1, null, "tok-1", "user", "AgentHand", false, "other", "tmp"),
+                "different user text is never overwritten");
+        Check.that(ShellPolicy.isOwnedTempClip(true, 1, null, "tok-1", "DroidPod", "DroidPod", false, "tmp", "tmp"),
+                "missing extras falls back safely only when label and text strictly match without non-text payload");
     }
 }

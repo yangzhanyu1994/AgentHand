@@ -852,7 +852,81 @@ func sendMessageLedgerKey(pkg, tree, msgText string) string {
 	return "send|" + extractChatContextKey(pkg, tree) + "|" + normMsg
 }
 
-// isMessageSentConfirmed 通过「会话新增气泡」或「输入框已清空」判定消息已发送成功，避免靠滚动到最新才确认导致重复发消息。
+// resolveClickSelectorNode 在当前无障碍树中按 text/desc/res_id 选择器匹配点击目标。
+// 返回 (唯一命中的节点, 是否唯一命中, 是否匹配到多个候选存在歧义)。
+func resolveClickSelectorNode(nodes []treeNode, text, desc, resID string) (treeNode, bool, bool) {
+	wantText := strings.TrimSpace(text)
+	wantDesc := strings.TrimSpace(desc)
+	wantRes := strings.TrimSpace(resID)
+	if wantText == "" && wantDesc == "" && wantRes == "" {
+		return treeNode{}, false, false
+	}
+	var matches []treeNode
+	for _, n := range nodes {
+		if wantText != "" && !strings.EqualFold(strings.TrimSpace(n.Text), wantText) {
+			continue
+		}
+		if wantDesc != "" && !strings.EqualFold(strings.TrimSpace(n.Desc), wantDesc) {
+			continue
+		}
+		if wantRes != "" {
+			rid := strings.ToLower(strings.TrimSpace(n.ResID))
+			w := strings.ToLower(wantRes)
+			if rid != w && !strings.HasSuffix(rid, "/"+w) && !strings.HasSuffix(rid, ":id/"+w) {
+				continue
+			}
+		}
+		matches = append(matches, n)
+	}
+	if len(matches) == 1 {
+		return matches[0], true, false
+	}
+	if len(matches) > 1 {
+		var clickable []treeNode
+		for _, m := range matches {
+			if m.Clickable {
+				clickable = append(clickable, m)
+			}
+		}
+		if len(clickable) == 1 {
+			return clickable[0], true, false
+		}
+		return treeNode{}, false, true
+	}
+	return treeNode{}, false, false
+}
+
+// isMessageTreeTruncatedOrLoading 判断树文本是否处于截断或加载中状态，避免将缺失节点误判为输入框已清空。
+func isMessageTreeTruncatedOrLoading(tree string, nodes []treeNode) bool {
+	if len(nodes) == 0 {
+		return true
+	}
+	low := strings.ToLower(tree)
+	if strings.Contains(low, "truncated") || strings.Contains(low, "omitted") {
+		return true
+	}
+	hasMeaningful := false
+	for _, n := range nodes {
+		if n.Editable {
+			hasMeaningful = true
+			break
+		}
+		txt := strings.ToLower(strings.TrimSpace(firstNonEmpty(n.Text, n.Desc)))
+		if txt == "" {
+			continue
+		}
+		switch txt {
+		case "loading", "loading...", "加载中", "加载中...", "正在加载", "正在加载...", "请稍候", "请稍候...", "connecting", "connecting...":
+			continue
+		default:
+			hasMeaningful = true
+		}
+	}
+	return !hasMeaningful
+}
+
+// isMessageSentConfirmed 通过「同会话新增气泡」或「同会话聊天输入框仍可见且已清空」判定消息已发送成功。
+// 页面跳转、加载中、树被截断或聊天框消失时绝不误判为已发送。
 func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bool, evidence string) {
 	normMsg := normalizeMatchText(msgText)
 	if normMsg == "" {
@@ -860,12 +934,21 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 	}
 	beforeNodes := parseTreeNodes(beforeTree)
 	afterNodes := parseTreeNodes(afterTree)
+	if isMessageTreeTruncatedOrLoading(afterTree, afterNodes) {
+		return false, ""
+	}
+
+	beforeCtx := extractChatContextKey("", beforeTree)
+	afterCtx := extractChatContextKey("", afterTree)
+	if beforeCtx != "|chat" && afterCtx != "|chat" && beforeCtx != afterCtx {
+		return false, ""
+	}
 
 	beforeEditHas := false
 	beforeBubbleCnt := 0
 	for _, n := range beforeNodes {
 		if n.Editable {
-			if strings.Contains(normalizeMatchText(n.Text), normMsg) {
+			if !isSearchInputNode(n) && strings.Contains(normalizeMatchText(n.Text), normMsg) {
 				beforeEditHas = true
 			}
 			continue
@@ -874,12 +957,16 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 			beforeBubbleCnt++
 		}
 	}
+	afterComposerCount := 0
 	afterEditHas := false
 	afterBubbleCnt := 0
 	for _, n := range afterNodes {
 		if n.Editable {
-			if strings.Contains(normalizeMatchText(n.Text), normMsg) {
-				afterEditHas = true
+			if !isSearchInputNode(n) {
+				afterComposerCount++
+				if strings.Contains(normalizeMatchText(n.Text), normMsg) {
+					afterEditHas = true
+				}
 			}
 			continue
 		}
@@ -890,7 +977,7 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 	if afterBubbleCnt > beforeBubbleCnt {
 		return true, "会话中已出现新发送的消息气泡"
 	}
-	if beforeEditHas && !afterEditHas {
+	if beforeEditHas && afterComposerCount > 0 && !afterEditHas {
 		return true, "输入框已清空，消息已提交"
 	}
 	return false, ""

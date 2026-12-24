@@ -477,6 +477,28 @@ public final class ShellPolicy {
                 || keyCode == KEYCODE_PASTE;
     }
 
+    /** 剪贴板临时粘贴归属标记键（用于还原前核对是否仍为本次临时内容，避免覆盖用户新复制的文本或 URI）。 */
+    public static final String EXTRA_TEMP_CLIP_TOKEN = "me.hyunseob.droidpod.TEMP_CLIP_TOKEN";
+
+    /**
+     * 判断当前剪贴板是否仍属于本次临时粘贴写入，只有完全匹配时才允许还原旧剪贴板。
+     * 用户主动清空（hasClip=false）、复制 URI/Intent/HTML、或复制任意不同文本均返回 false。
+     */
+    public static boolean isOwnedTempClip(boolean hasClip, int itemCount, String actualToken,
+                                          String expectedToken, String actualLabel, String expectedLabel,
+                                          boolean hasNonTextPayload, String actualText, String expectedText) {
+        if (!hasClip || itemCount <= 0 || expectedToken == null || expectedToken.isEmpty()) {
+            return false;
+        }
+        if (actualToken != null) {
+            return expectedToken.equals(actualToken);
+        }
+        // 部分系统/测试桩可能不保留 extras：仅在无非文本载荷、单项文本与标签均严格一致时才视为仍属本次写入
+        if (itemCount != 1 || hasNonTextPayload) return false;
+        if (expectedLabel != null && !expectedLabel.equals(actualLabel)) return false;
+        return expectedText != null && expectedText.equals(actualText);
+    }
+
     /**
      * 计算剪贴板粘贴降级前的选区范围。
      * 无已有文本时无需选区（返回 null）；append=true 时将光标移至末尾；append=false 时全选替换。

@@ -2207,9 +2207,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				}
 			}
 		}
-		if blockReason == "" && act.Action == "click" && act.HasNodeID {
+		if blockReason == "" && act.Action == "click" && (act.HasNodeID || (!act.HasCoords && (act.Text != "" || act.Desc != "" || act.ResID != ""))) {
 			curNodes := parseTreeNodes(curTree)
-			if bn, ok := findTreeNodeByID(curNodes, act.NodeID); ok {
+			var bn treeNode
+			var ok, ambiguous bool
+			if act.HasNodeID {
+				bn, ok = findTreeNodeByID(curNodes, act.NodeID)
+			} else {
+				bn, ok, ambiguous = resolveClickSelectorNode(curNodes, act.Text, act.Desc, act.ResID)
+				if !ok {
+					synth := treeNode{Text: act.Text, Desc: act.Desc, ResID: act.ResID, Clickable: true}
+					if isSendMessageButton(synth) {
+						if ambiguous {
+							blockReason = "选择器匹配到多个疑似发送按钮，请改用明确的 node_id 操作，禁止盲目重复发送。"
+						} else {
+							bn = synth
+							ok = true
+						}
+					}
+				}
+			}
+			if blockReason == "" && ok {
 				beforeClickNode = bn
 				hasBeforeClickNode = true
 				cardReg := findCardRegionForNode(curNodes, bn)
@@ -2586,13 +2604,19 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			skuPickerPending = false
 		}
 
-		// 记录输入草稿；仅在真实聊天/私信发送语境下才写入 send_message 幂等账本，严禁把搜索输入误记为已发送消息
+		// 记录输入草稿；仅在真实聊天/私信发送语境下才写入 send_message 幂等账本，严禁把搜索输入或明确未提交的草稿误记为已发送消息
 		isChatSubmit := isChatMessageInputContext(curTree, act.NodeID, act.HasNodeID)
+		submitSentRaw, hasSubmitSent := m["submit_sent"]
+		submitSentBool, _ := submitSentRaw.(bool)
+		explicitNotSubmitted := hasSubmitSent && !submitSentBool
 		if act.Action == "type" && errCode == "" {
-			if !act.Submit {
+			if !act.Submit || explicitNotSubmitted {
 				if isChatSubmit {
 					if txt := strings.TrimSpace(act.Text); txt != "" {
 						lastTypedText = txt
+					}
+					if act.Submit && explicitNotSubmitted {
+						guardFeedback = "文本已写入输入框但 submit 未触发发送（submit_sent=false），尚未记入已发送账本，请点击发送按钮完成提交。"
 					}
 				}
 			} else if !isChatSubmit {
@@ -2601,7 +2625,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		submittedMsgText := ""
 		if errCode == "" {
-			if act.Action == "type" && act.Submit && strings.TrimSpace(act.Text) != "" && isChatSubmit {
+			if act.Action == "type" && act.Submit && !explicitNotSubmitted && strings.TrimSpace(act.Text) != "" && isChatSubmit {
 				submittedMsgText = strings.TrimSpace(act.Text)
 			} else if act.Action == "click" && plainSendText != "" {
 				submittedMsgText = plainSendText

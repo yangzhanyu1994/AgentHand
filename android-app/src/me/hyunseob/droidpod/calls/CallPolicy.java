@@ -277,7 +277,7 @@ public final class CallPolicy {
         }
     }
 
-    /** 匹配当前来电的专项接听任务：优先精确匹配号码，其次回退到未限定号码的通用专项任务。 */
+    /** 匹配当前来电的专项接听任务：优先精确匹配号码，其次回退到未限定号码且未限定联系人名的通用专项任务。 */
     public static IncomingTaskRule matchIncomingTask(List<IncomingTaskRule> tasks, String incomingNumber) {
         if (tasks == null || tasks.isEmpty()) return null;
         String key = incomingNumber != null ? incomingMatchKey(incomingNumber) : null;
@@ -285,7 +285,8 @@ public final class CallPolicy {
         for (IncomingTaskRule task : tasks) {
             if (task == null || !task.isActive()) continue;
             if (task.number.isEmpty()) {
-                if (wildcard == null) wildcard = task;
+                // 仅明确未指定联系人与号码的通用规则才允许匹配任意来电，防止旧脏数据或未解析姓名误伤陌生来电
+                if (task.contactName.isEmpty() && wildcard == null) wildcard = task;
                 continue;
             }
             if (key != null && key.equals(incomingMatchKey(task.number))) {
