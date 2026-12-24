@@ -179,8 +179,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 readOk = true;
             } catch (Throwable ignored) {
             }
-            if (readOk && !isCurrentLocalClipOwned(current, ourLocalClipToken, ourLocalClipText)) {
-                // 用户中途复制了新文本/URI 或清空了剪贴板，保留用户当前剪贴板
+            if (!readOk || !isCurrentLocalClipOwned(current, ourLocalClipToken, ourLocalClipText)) {
+                // 无法读取当前剪贴板（归属不明）或用户中途复制了新文本/URI 或清空了剪贴板：绝不覆盖或清空
                 return;
             }
             if (savedLocalClip != null) {

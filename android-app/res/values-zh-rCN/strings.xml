@@ -681,6 +681,8 @@
     <string name="call_task_dial_goal_hint">例如：确认今天下午能否按时上门安装</string>
     <string name="call_task_invalid_number">请输入有效的电话号码</string>
     <string name="call_task_past_time">预约时间必须晚于当前时间</string>
+    <string name="call_task_not_found">该预约任务已不存在</string>
+    <string name="call_task_cannot_edit">该预约任务已结束，无法编辑</string>
 
     <string name="settings_group_about">关于与更新</string>
     <string name="settings_about_title">关于与更新</string>

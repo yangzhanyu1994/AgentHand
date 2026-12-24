@@ -85,6 +85,7 @@ public final class CallManager {
     private final IncomingTaskStore incomingTasks;
     private final CallTelecomAccess access;
     private final Map<Call, Tracked> tracked = new LinkedHashMap<>();
+    private final Object dialTaskLock = new Object();
     private AiSession aiSession;
     private volatile boolean aiStarting;
     private String detail;
@@ -283,12 +284,40 @@ public final class CallManager {
     }
 
     private static boolean numbersMatchForBinding(String pendingNum, String actualNum) {
-        if (actualNum == null || actualNum.trim().isEmpty()) return true;
+        if (actualNum == null || actualNum.trim().isEmpty()) return false;
         if (pendingNum == null || pendingNum.trim().isEmpty()) return false;
         String k1 = CallPolicy.incomingMatchKey(pendingNum);
         String k2 = CallPolicy.incomingMatchKey(actualNum);
         if (k1 != null && k2 != null) return k1.equals(k2);
         return pendingNum.trim().equals(actualNum.trim());
+    }
+
+    private static boolean samePhoneNumber(String a, String b) {
+        String sa = a == null ? "" : a.trim();
+        String sb = b == null ? "" : b.trim();
+        if (sa.isEmpty() && sb.isEmpty()) return true;
+        if (sa.isEmpty() || sb.isEmpty()) return false;
+        String k1 = CallPolicy.incomingMatchKey(sa);
+        String k2 = CallPolicy.incomingMatchKey(sb);
+        if (k1 != null && k2 != null) return k1.equals(k2);
+        return sa.equals(sb);
+    }
+
+    /** 仅当方向为外呼、未断开、未超时且实际号码与待绑定外呼号码匹配时，才确认归属并消费 pendingOutgoing。 */
+    private Tracked tryBindPendingOutgoing(Call call, String actualNum) {
+        if (call == null || actualNum == null || actualNum.trim().isEmpty()) return null;
+        if (isIncomingCall(call) || call.getState() == Call.STATE_DISCONNECTED) return null;
+        synchronized (this) {
+            if (pendingOutgoing != null && SystemClock.elapsedRealtime() - pendingOutgoingAt > 30_000L) {
+                pendingOutgoing = null;
+            }
+            if (pendingOutgoing != null && numbersMatchForBinding(pendingOutgoing.number, actualNum)) {
+                Tracked bound = pendingOutgoing;
+                pendingOutgoing = null;
+                return bound;
+            }
+        }
+        return null;
     }
 
     private boolean canStartAiFor(Tracked t, Call call) {
@@ -298,24 +327,19 @@ public final class CallManager {
         if (t.aiStartedAtMs > 0L) return false;
         if (t.endReason != null && !t.endReason.isEmpty()) return false;
         if (call.getState() != Call.STATE_ACTIVE) return false;
-        return t.answeredByAi || t.outgoing;
+        if (t.answeredByAi) return true;
+        if (t.outgoing) {
+            String actualNum = number(call);
+            String targetNum = (t.expectedNumber != null && !t.expectedNumber.isEmpty()) ? t.expectedNumber : t.number;
+            return numbersMatchForBinding(targetNum, actualNum);
+        }
+        return false;
     }
 
     public void onCallAdded(PhoneInCallService svc, Call call) {
-        Tracked t = null;
         String actualNum = number(call);
-        boolean incoming = isIncomingCall(call);
-        synchronized (this) {
-            // 丢弃超时未绑定的残留外呼记录，并核对号码与方向防止串绑到来电或无关外呼
-            if (pendingOutgoing != null && SystemClock.elapsedRealtime() - pendingOutgoingAt > 30_000L) {
-                pendingOutgoing = null;
-            }
-            if (pendingOutgoing != null && !incoming
-                    && numbersMatchForBinding(pendingOutgoing.number, actualNum)) {
-                t = pendingOutgoing;
-                pendingOutgoing = null;
-            }
-        }
+        // 缺号通话保持未确认状态，绝不提前消费 pendingOutgoing；待号码明确匹配后再绑定归属
+        Tracked t = tryBindPendingOutgoing(call, actualNum);
         if (t == null) {
             t = new Tracked(call);
         }
@@ -331,6 +355,39 @@ public final class CallManager {
         Tracked t = tracked.get(call);
         if (t == null) return;
         int state = call.getState();
+        String actualNum = number(call);
+        if (!t.finished && state != Call.STATE_DISCONNECTED) {
+            if (!t.outgoing && !t.answeredByAi && !t.takeover && actualNum != null && !actualNum.isEmpty()) {
+                Tracked bound = tryBindPendingOutgoing(call, actualNum);
+                if (bound != null) {
+                    bound.attach(call);
+                    String dn = PhoneContacts.displayName(app, bound.number);
+                    if (dn != null && !dn.isEmpty()) bound.name = dn;
+                    else if (bound.name == null) bound.name = "";
+                    tracked.put(call, bound);
+                    t = bound;
+                }
+            } else if (t.outgoing && !t.answeredByAi && actualNum != null && !actualNum.isEmpty()) {
+                String targetNum = (t.expectedNumber != null && !t.expectedNumber.isEmpty()) ? t.expectedNumber : t.number;
+                if (!numbersMatchForBinding(targetNum, actualNum) && t.aiStartedAtMs == 0L && !aiStarting) {
+                    // 外呼通话在 AI 启动前号码变更为其他号码：剥离原任务目标与开场白，防止无关通话继承指令
+                    t.outgoing = false;
+                    t.aiPlanned = false;
+                    t.goal = null;
+                    t.customOpening = null;
+                    t.taskKind = "";
+                    t.expectedNumber = null;
+                    t.number = actualNum;
+                    String dn = PhoneContacts.displayName(app, actualNum);
+                    t.name = dn != null ? dn : "";
+                }
+            }
+            t.attach(call);
+            if ((t.name == null || t.name.isEmpty()) && t.number != null && !t.number.isEmpty()) {
+                String dn = PhoneContacts.displayName(app, t.number);
+                if (dn != null && !dn.isEmpty()) t.name = dn;
+            }
+        }
         if (state == Call.STATE_RINGING) {
             maybeScheduleAutoAnswer(svc, t);
         } else if (state == Call.STATE_ACTIVE && aiSession == null && canStartAiFor(t, call)) {
@@ -943,16 +1000,27 @@ public final class CallManager {
 
     /**
      * 解析显式传入的预约时间（at_ms 或 schedule_at）。
-     * 仅当两个字段均省略（或为 null）时返回 0L 表示立即执行；只要显式传了时间，
-     * 解析失败、已过期或过近一律通过 errOut 报错，绝不静默回退。
+     * 仅当两个字段均完全省略时返回 0L 表示立即执行；只要显式传入字段（含 null / 空串 / 错误类型），
+     * 解析失败、已过期或过近一律通过 errOut 报错，绝不静默回退立即拨号或沿用旧时间。
      */
     private long parseExplicitScheduleMs(JSONObject p, long minLeadMs, JSONObject[] errOut) throws Exception {
-        boolean hasAt = p.has("at_ms") && !p.isNull("at_ms");
-        boolean hasWhen = p.has("schedule_at") && !p.isNull("schedule_at");
+        boolean hasAt = p.has("at_ms");
+        boolean hasWhen = p.has("schedule_at");
         if (!hasAt && !hasWhen) return 0L;
         long now = System.currentTimeMillis();
+        long resolvedAt = 0L;
         if (hasAt) {
-            long at = p.optLong("at_ms", Long.MIN_VALUE);
+            Object rawAt = p.opt("at_ms");
+            if (p.isNull("at_ms") || !(rawAt instanceof Number)) {
+                errOut[0] = error("invalid_args", "Invalid at_ms timestamp; omit at_ms for immediate dialing");
+                return -1L;
+            }
+            double dv = ((Number) rawAt).doubleValue();
+            if (Double.isNaN(dv) || Double.isInfinite(dv) || dv != Math.floor(dv) || dv <= 0d) {
+                errOut[0] = error("invalid_args", "Invalid at_ms timestamp");
+                return -1L;
+            }
+            long at = ((Number) rawAt).longValue();
             if (at <= 0L) {
                 errOut[0] = error("invalid_args", "Invalid at_ms timestamp");
                 return -1L;
@@ -961,23 +1029,31 @@ public final class CallManager {
                 errOut[0] = error("past_time", "Scheduled dial time has already passed or is too soon");
                 return -1L;
             }
-            return at;
+            resolvedAt = at;
         }
-        String when = p.optString("schedule_at", "").trim();
-        if (when.isEmpty()) {
-            errOut[0] = error("invalid_args", "Invalid schedule_at time");
-            return -1L;
+        if (hasWhen) {
+            Object rawWhen = p.opt("schedule_at");
+            if (p.isNull("schedule_at") || !(rawWhen instanceof String)) {
+                errOut[0] = error("invalid_args", "Invalid schedule_at time; omit schedule_at for immediate dialing");
+                return -1L;
+            }
+            String when = ((String) rawWhen).trim();
+            if (when.isEmpty()) {
+                errOut[0] = error("invalid_args", "Invalid schedule_at time");
+                return -1L;
+            }
+            long parsed = DialScheduleTime.resolveEpochMs(when, java.time.ZoneId.systemDefault());
+            if (parsed <= 0L) {
+                errOut[0] = error("invalid_args", "Invalid or past schedule_at time: " + when);
+                return -1L;
+            }
+            if (parsed <= now + minLeadMs) {
+                errOut[0] = error("past_time", "Scheduled dial time is too soon");
+                return -1L;
+            }
+            if (resolvedAt == 0L) resolvedAt = parsed;
         }
-        long parsed = DialScheduleTime.resolveEpochMs(when, java.time.ZoneId.systemDefault());
-        if (parsed <= 0L) {
-            errOut[0] = error("invalid_args", "Invalid or past schedule_at time: " + when);
-            return -1L;
-        }
-        if (parsed <= now + minLeadMs) {
-            errOut[0] = error("past_time", "Scheduled dial time is too soon");
-            return -1L;
-        }
-        return parsed;
+        return resolvedAt;
     }
 
     public JSONObject rpcDial(JSONObject p) throws Exception {
@@ -1004,9 +1080,12 @@ public final class CallManager {
         if (at > 0L) {
             String id = UUID.randomUUID().toString();
             String resolvedName = !matchedContact.isEmpty() ? matchedContact : PhoneContacts.displayName(app, number);
-            tasks.add(new ScheduledDialStore.Task(id, number, resolvedName == null ? "" : resolvedName,
-                    goal, opening, at, "pending", simSlot));
-            boolean exact = DialAlarm.schedule(app, id, at);
+            boolean exact;
+            synchronized (dialTaskLock) {
+                tasks.add(new ScheduledDialStore.Task(id, number, resolvedName == null ? "" : resolvedName,
+                        goal, opening, at, "pending", simSlot));
+                exact = DialAlarm.schedule(app, id, at);
+            }
             JSONObject ok = new JSONObject();
             ok.put("ok", true);
             ok.put("outcome", "sent");
@@ -1085,8 +1164,16 @@ public final class CallManager {
             String title = p.has("title") ? p.optString("title", "").trim() : cur.title;
             boolean hasNum = p.has("number");
             boolean hasName = p.has("contact_name");
-            String rawNum = hasNum ? p.optString("number", "").trim() : cur.number;
-            String contactName = hasName ? p.optString("contact_name", "").trim() : cur.contactName;
+            String rawNum = hasNum ? (p.isNull("number") ? "" : p.optString("number", "").trim()) : cur.number;
+            String contactName;
+            if (hasName) {
+                contactName = p.isNull("contact_name") ? "" : p.optString("contact_name", "").trim();
+            } else if (hasNum && !samePhoneNumber(cur.number, rawNum)) {
+                // 仅修改号码（或清空号码）时丢弃旧联系人姓名，交由后续按新号码重查通讯录
+                contactName = "";
+            } else {
+                contactName = cur.contactName;
+            }
             if (hasNum && !rawNum.isEmpty() && CallPolicy.incomingNumber(rawNum) == null) {
                 return error("invalid_number", "Invalid incoming number");
             }
@@ -1157,72 +1244,86 @@ public final class CallManager {
         }
         if ("update_dial".equals(act)) {
             String id = p.optString("task_id", "").trim();
-            ScheduledDialStore.Task cur = tasks.get(id);
-            if (cur == null) return error("not_found", "Unknown scheduled dial task_id");
-            if (!"pending".equals(cur.status) && !"paused".equals(cur.status)) {
-                return error("invalid_action", "Cannot edit a " + cur.status + " scheduled dial; create a new task instead.");
+            synchronized (dialTaskLock) {
+                ScheduledDialStore.Task cur = tasks.get(id);
+                if (cur == null) return error("not_found", "Unknown scheduled dial task_id");
+                if (!"pending".equals(cur.status) && !"paused".equals(cur.status)) {
+                    return error("invalid_action", "Cannot edit a " + cur.status + " scheduled dial; create a new task instead.");
+                }
+                boolean hasNum = p.has("number");
+                boolean hasName = p.has("contact_name");
+                String rawNum = hasNum ? (p.isNull("number") ? "" : p.optString("number", "").trim()) : cur.number;
+                String contactName;
+                if (hasName) {
+                    contactName = p.isNull("contact_name") ? "" : p.optString("contact_name", "").trim();
+                } else if (hasNum && !samePhoneNumber(cur.number, rawNum)) {
+                    // 只改号码时不沿用旧联系人姓名，由 saveScheduledDial 按新号码重新查姓名（查不到则留空显示号码）
+                    contactName = "";
+                } else {
+                    contactName = cur.name;
+                }
+                if (hasNum && CallPolicy.outgoingNumber(rawNum) == null) {
+                    return error("invalid_number", "Invalid dial number");
+                }
+                if (hasName && !hasNum && !contactName.isEmpty()) {
+                    JSONObject[] errOut = new JSONObject[1];
+                    CallPolicy.ContactCandidate cand = resolveUniqueContact(contactName, errOut);
+                    if (cand == null) return errOut[0];
+                    rawNum = cand.number;
+                    contactName = cand.name;
+                }
+                String goal = p.has("goal") ? p.optString("goal", "").trim()
+                        : (p.has("instruction") ? p.optString("instruction", "").trim() : cur.goal);
+                String opening = p.has("opening") ? p.optString("opening", "").trim() : cur.opening;
+                int simSlot = p.has("sim_slot")
+                        ? CallPolicy.normalizeSimSlot(p.optInt("sim_slot", cur.simSlot))
+                        : cur.simSlot;
+                long at = cur.atMs;
+                if (p.has("at_ms") || p.has("schedule_at")) {
+                    JSONObject[] timeErr = new JSONObject[1];
+                    at = parseExplicitScheduleMs(p, 5_000L, timeErr);
+                    if (timeErr[0] != null) return timeErr[0];
+                }
+                String err = saveScheduledDial(id, rawNum, contactName, goal, opening, at, simSlot);
+                if (err != null) return error(err, "Failed to update scheduled dial: " + err);
+                ScheduledDialStore.Task updated = tasks.get(id);
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("outcome", "sent");
+                o.put("task_id", id);
+                o.put("at_ms", at);
+                o.put("status", updated != null ? updated.status : cur.status);
+                o.put("sim_slot", simSlot);
+                o.put("effective_sim_slot", CallPolicy.resolveEffectiveSimSlot(simSlot, settings.defaultSimSlot()));
+                return o;
             }
-            boolean hasNum = p.has("number");
-            boolean hasName = p.has("contact_name");
-            String rawNum = hasNum ? p.optString("number", "").trim() : cur.number;
-            String contactName = hasName ? p.optString("contact_name", "").trim() : cur.name;
-            if (hasNum && CallPolicy.outgoingNumber(rawNum) == null) {
-                return error("invalid_number", "Invalid dial number");
-            }
-            if (hasName && !hasNum && !contactName.isEmpty()) {
-                JSONObject[] errOut = new JSONObject[1];
-                CallPolicy.ContactCandidate cand = resolveUniqueContact(contactName, errOut);
-                if (cand == null) return errOut[0];
-                rawNum = cand.number;
-                contactName = cand.name;
-            }
-            String goal = p.has("goal") ? p.optString("goal", "").trim()
-                    : (p.has("instruction") ? p.optString("instruction", "").trim() : cur.goal);
-            String opening = p.has("opening") ? p.optString("opening", "").trim() : cur.opening;
-            int simSlot = p.has("sim_slot")
-                    ? CallPolicy.normalizeSimSlot(p.optInt("sim_slot", cur.simSlot))
-                    : cur.simSlot;
-            long at = cur.atMs;
-            if ((p.has("at_ms") && !p.isNull("at_ms")) || (p.has("schedule_at") && !p.isNull("schedule_at"))) {
-                JSONObject[] timeErr = new JSONObject[1];
-                at = parseExplicitScheduleMs(p, 5_000L, timeErr);
-                if (timeErr[0] != null) return timeErr[0];
-            }
-            String err = saveScheduledDial(id, rawNum, contactName, goal, opening, at, simSlot);
-            if (err != null) return error(err, "Failed to update scheduled dial: " + err);
-            ScheduledDialStore.Task updated = tasks.get(id);
-            JSONObject o = new JSONObject();
-            o.put("ok", true);
-            o.put("outcome", "sent");
-            o.put("task_id", id);
-            o.put("at_ms", at);
-            o.put("status", updated != null ? updated.status : cur.status);
-            o.put("sim_slot", simSlot);
-            o.put("effective_sim_slot", CallPolicy.resolveEffectiveSimSlot(simSlot, settings.defaultSimSlot()));
-            return o;
         }
         if ("toggle_dial".equals(act)) {
             String id = p.optString("task_id", "").trim();
-            ScheduledDialStore.Task cur = tasks.get(id);
-            if (cur == null) return error("not_found", "Unknown scheduled dial task_id");
-            boolean wantEnabled = p.has("enabled") ? p.optBoolean("enabled", !"pending".equals(cur.status)) : !"pending".equals(cur.status);
-            if (wantEnabled && !"pending".equals(cur.status)) {
-                if (!toggleScheduledDialPaused(id)) return error("past_time", "Scheduled dial time has already passed");
-            } else if (!wantEnabled && "pending".equals(cur.status)) {
-                toggleScheduledDialPaused(id);
+            synchronized (dialTaskLock) {
+                ScheduledDialStore.Task cur = tasks.get(id);
+                if (cur == null) return error("not_found", "Unknown scheduled dial task_id");
+                boolean wantEnabled = p.has("enabled") ? p.optBoolean("enabled", !"pending".equals(cur.status)) : !"pending".equals(cur.status);
+                if (wantEnabled && !"pending".equals(cur.status)) {
+                    if (!toggleScheduledDialPaused(id)) return error("past_time", "Scheduled dial time has already passed");
+                } else if (!wantEnabled && "pending".equals(cur.status)) {
+                    toggleScheduledDialPaused(id);
+                }
+                ScheduledDialStore.Task after = tasks.get(id);
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("outcome", "sent");
+                o.put("task_id", id);
+                o.put("status", after != null ? after.status : cur.status);
+                return o;
             }
-            ScheduledDialStore.Task after = tasks.get(id);
-            JSONObject o = new JSONObject();
-            o.put("ok", true);
-            o.put("outcome", "sent");
-            o.put("task_id", id);
-            o.put("status", after != null ? after.status : cur.status);
-            return o;
         }
         if ("cancel_dial".equals(act)) {
             String id = p.optString("task_id", "").trim();
-            if (tasks.get(id) == null) return error("not_found", "Unknown scheduled dial task_id");
-            cancelScheduledDial(id);
+            synchronized (dialTaskLock) {
+                if (tasks.get(id) == null) return error("not_found", "Unknown scheduled dial task_id");
+                cancelScheduledDial(id);
+            }
             JSONObject o = new JSONObject();
             o.put("ok", true);
             o.put("outcome", "sent");
@@ -1232,8 +1333,10 @@ public final class CallManager {
         }
         if ("delete_dial".equals(act)) {
             String id = p.optString("task_id", "").trim();
-            if (tasks.get(id) == null) return error("not_found", "Unknown scheduled dial task_id");
-            deleteScheduledDial(id);
+            synchronized (dialTaskLock) {
+                if (tasks.get(id) == null) return error("not_found", "Unknown scheduled dial task_id");
+                deleteScheduledDial(id);
+            }
             JSONObject o = new JSONObject();
             o.put("ok", true);
             o.put("outcome", "sent");
@@ -1280,6 +1383,7 @@ public final class CallManager {
         t.outgoing = true;
         t.taskKind = taskKind != null ? taskKind : "";
         t.number = number;
+        t.expectedNumber = number;
         t.name = PhoneContacts.displayName(app, number);
         t.goal = goal;
         t.customOpening = opening;
@@ -1504,68 +1608,131 @@ public final class CallManager {
         return all;
     }
 
-    /** 新增或修改预约外呼任务，保留原有状态（仅 pending 状态挂接或更新系统闹钟）。返回 null 表示成功，否则返回错误原因键。 */
+    /**
+     * 新增或更新预约外呼任务：
+     * - existingId 为空：新增 pending 任务并挂接闹钟；
+     * - existingId 非空：严格更新已有记录，找不到返回 "not_found"（禁止补插或挂闹钟），
+     *   终态返回 "invalid_action"，保留 paused 状态不重挂闹钟；若号码变更且未指定新姓名，重查通讯录姓名。
+     */
     public String saveScheduledDial(String existingId, String rawNumber, String name,
                                     String goal, String opening, long atMs, int simSlot) {
         String number = CallPolicy.outgoingNumber(rawNumber);
         if (number == null) return "invalid_number";
-        ScheduledDialStore.Task cur = (existingId != null && !existingId.isEmpty()) ? tasks.get(existingId) : null;
-        if (cur != null && !"pending".equals(cur.status) && !"paused".equals(cur.status)) {
-            return "invalid_action";
-        }
-        String status = cur != null ? cur.status : "pending";
-        boolean timeChanged = cur == null || atMs != cur.atMs;
-        if ((timeChanged || "pending".equals(status)) && atMs <= System.currentTimeMillis() + 5_000L) {
-            return "past_time";
-        }
-        String resolvedName = (name != null && !name.trim().isEmpty())
-                ? name.trim() : PhoneContacts.displayName(app, number);
-        String id = (existingId == null || existingId.isEmpty()) ? UUID.randomUUID().toString() : existingId;
-        ScheduledDialStore.Task next = new ScheduledDialStore.Task(
-                id, number, resolvedName == null ? "" : resolvedName,
-                goal == null ? "" : goal.trim(),
-                opening == null ? "" : opening.trim(),
-                atMs, status, CallPolicy.normalizeSimSlot(simSlot));
-        if (existingId != null && !existingId.isEmpty()) {
-            DialAlarm.cancel(app, id);
-            if (!tasks.update(next)) tasks.add(next);
-        } else {
+        boolean isEdit = existingId != null && !existingId.trim().isEmpty();
+        synchronized (dialTaskLock) {
+            if (isEdit) {
+                String id = existingId.trim();
+                ScheduledDialStore.Task cur = tasks.get(id);
+                if (cur == null) return "not_found";
+                if (!"pending".equals(cur.status) && !"paused".equals(cur.status)) {
+                    return "invalid_action";
+                }
+                String status = cur.status;
+                boolean timeChanged = atMs != cur.atMs;
+                if ((timeChanged || "pending".equals(status)) && atMs <= System.currentTimeMillis() + 5_000L) {
+                    return "past_time";
+                }
+                String trimmedName = name == null ? "" : name.trim();
+                boolean numChanged = !samePhoneNumber(cur.number, number);
+                String resolvedName;
+                if (trimmedName.isEmpty() || (numChanged && trimmedName.equals(cur.name))) {
+                    resolvedName = PhoneContacts.displayName(app, number);
+                } else {
+                    resolvedName = trimmedName;
+                }
+                ScheduledDialStore.Task next = new ScheduledDialStore.Task(
+                        id, number, resolvedName == null ? "" : resolvedName,
+                        goal == null ? "" : goal.trim(),
+                        opening == null ? "" : opening.trim(),
+                        atMs, status, CallPolicy.normalizeSimSlot(simSlot));
+                DialAlarm.cancel(app, id);
+                if (!tasks.update(next)) return "not_found";
+                if ("pending".equals(status)) {
+                    DialAlarm.schedule(app, id, atMs);
+                }
+                return null;
+            }
+            if (atMs <= System.currentTimeMillis() + 5_000L) {
+                return "past_time";
+            }
+            String trimmedName = name == null ? "" : name.trim();
+            String resolvedName = !trimmedName.isEmpty()
+                    ? trimmedName : PhoneContacts.displayName(app, number);
+            String id = UUID.randomUUID().toString();
+            ScheduledDialStore.Task next = new ScheduledDialStore.Task(
+                    id, number, resolvedName == null ? "" : resolvedName,
+                    goal == null ? "" : goal.trim(),
+                    opening == null ? "" : opening.trim(),
+                    atMs, "pending", CallPolicy.normalizeSimSlot(simSlot));
             tasks.add(next);
-        }
-        if ("pending".equals(status)) {
             DialAlarm.schedule(app, id, atMs);
+            return null;
         }
-        return null;
     }
 
     /** 停用或恢复预约外呼任务；恢复时若时间已过返回 false。 */
     public boolean toggleScheduledDialPaused(String id) {
-        ScheduledDialStore.Task cur = tasks.get(id);
-        if (cur == null) return false;
-        if ("pending".equals(cur.status)) {
-            DialAlarm.cancel(app, id);
-            tasks.updateStatus(id, "paused");
-            return true;
+        synchronized (dialTaskLock) {
+            ScheduledDialStore.Task cur = tasks.get(id);
+            if (cur == null) return false;
+            if ("pending".equals(cur.status)) {
+                DialAlarm.cancel(app, id);
+                tasks.updateStatus(id, "paused");
+                return true;
+            }
+            if ("paused".equals(cur.status)) {
+                if (cur.atMs <= System.currentTimeMillis() + 5_000L) return false;
+                tasks.updateStatus(id, "pending");
+                DialAlarm.schedule(app, id, cur.atMs);
+                return true;
+            }
+            return false;
         }
-        if ("paused".equals(cur.status)) {
-            if (cur.atMs <= System.currentTimeMillis() + 5_000L) return false;
-            tasks.updateStatus(id, "pending");
-            DialAlarm.schedule(app, id, cur.atMs);
-            return true;
-        }
-        return false;
     }
 
     /** 取消预约外呼任务并移除系统闹钟。 */
     public void cancelScheduledDial(String id) {
-        DialAlarm.cancel(app, id);
-        tasks.updateStatus(id, "cancelled");
+        synchronized (dialTaskLock) {
+            DialAlarm.cancel(app, id);
+            tasks.updateStatus(id, "cancelled");
+        }
     }
 
     /** 彻底删除预约外呼任务记录。 */
     public void deleteScheduledDial(String id) {
-        DialAlarm.cancel(app, id);
-        tasks.remove(id);
+        synchronized (dialTaskLock) {
+            DialAlarm.cancel(app, id);
+            tasks.remove(id);
+        }
+    }
+
+    /** 闹钟触发预约外呼：与删除、暂停、更新共用任务锁，避免并发覆盖或误拨已删除/暂停任务。 */
+    public void fireScheduledDial(String id) {
+        if (id == null || id.isEmpty()) return;
+        ScheduledDialStore.Task snapshot;
+        synchronized (dialTaskLock) {
+            ScheduledDialStore.Task cur = tasks.get(id);
+            if (cur == null || !"pending".equals(cur.status)) return;
+            snapshot = cur;
+        }
+        boolean ok = false;
+        try {
+            JSONObject res = rpcDial(new JSONObject()
+                    .put("number", snapshot.number)
+                    .put("goal", snapshot.goal)
+                    .put("opening", snapshot.opening)
+                    .put("sim_slot", snapshot.simSlot)
+                    .put("scheduled_task_id", snapshot.id));
+            ok = res != null && res.optBoolean("ok", false);
+        } catch (Exception ignored) {
+            ok = false;
+        }
+        synchronized (dialTaskLock) {
+            ScheduledDialStore.Task latest = tasks.get(id);
+            if (latest != null && "pending".equals(latest.status)) {
+                tasks.updateStatus(id, ok ? "fired" : "failed");
+            }
+        }
     }
 
     public List<CallPolicy.IncomingTaskRule> listIncomingTasks() {
@@ -1578,14 +1745,24 @@ public final class CallManager {
         String num = rawNumber == null ? "" : rawNumber.trim();
         String norm = num.isEmpty() ? "" : CallPolicy.incomingNumber(num);
         if (norm == null) norm = num;
-        String resolvedName = (contactName != null && !contactName.trim().isEmpty())
-                ? contactName.trim() : (!norm.isEmpty() ? PhoneContacts.displayName(app, norm) : "");
-        String id = (existingId == null || existingId.isEmpty()) ? UUID.randomUUID().toString() : existingId;
+        boolean isEdit = existingId != null && !existingId.trim().isEmpty();
+        CallPolicy.IncomingTaskRule cur = isEdit ? incomingTasks.get(existingId) : null;
+        String trimmedName = contactName == null ? "" : contactName.trim();
+        boolean numChanged = cur != null && !samePhoneNumber(cur.number, norm);
+        String resolvedName;
+        if (norm.isEmpty()) {
+            resolvedName = (numChanged && trimmedName.equals(cur.contactName)) ? "" : trimmedName;
+        } else if (trimmedName.isEmpty() || (numChanged && trimmedName.equals(cur.contactName))) {
+            resolvedName = PhoneContacts.displayName(app, norm);
+        } else {
+            resolvedName = trimmedName;
+        }
+        String id = !isEdit ? UUID.randomUUID().toString() : existingId;
         CallPolicy.IncomingTaskRule rule = new CallPolicy.IncomingTaskRule(
                 id, title, norm, resolvedName == null ? "" : resolvedName,
                 triggerMode, instruction, opening, enabled, oneShot,
                 enabled ? "active" : "paused", System.currentTimeMillis());
-        if (existingId != null && !existingId.isEmpty()) {
+        if (isEdit) {
             if (!incomingTasks.update(rule)) incomingTasks.add(rule);
         } else {
             incomingTasks.add(rule);
@@ -1617,6 +1794,7 @@ public final class CallManager {
         boolean outgoing;
         volatile boolean takeover;
         String number;
+        String expectedNumber;
         String name;
         String goal;
         String customOpening;

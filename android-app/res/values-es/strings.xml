@@ -687,6 +687,8 @@
     <string name="call_task_dial_goal_hint">Qué debe lograr la IA en esta llamada</string>
     <string name="call_task_invalid_number">Introduce un número de teléfono válido</string>
     <string name="call_task_past_time">La hora debe ser futura</string>
+    <string name="call_task_not_found">Esta tarea ya no existe</string>
+    <string name="call_task_cannot_edit">Esta tarea ya no se puede editar</string>
 
     <string name="settings_group_about">Acerca de y actualizaciones</string>
     <string name="settings_about_title">Acerca de y actualizaciones</string>

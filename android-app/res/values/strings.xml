@@ -690,6 +690,8 @@
     <string name="call_task_dial_goal_hint">What AI should accomplish on this outbound call</string>
     <string name="call_task_invalid_number">Please enter a valid phone number</string>
     <string name="call_task_past_time">Scheduled time must be in the future</string>
+    <string name="call_task_not_found">This task no longer exists</string>
+    <string name="call_task_cannot_edit">This task can no longer be edited</string>
 
     <string name="settings_group_about">About &amp; Updates</string>
     <string name="settings_about_title">About &amp; Updates</string>

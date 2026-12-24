@@ -2899,6 +2899,8 @@ public class MainActivity extends Activity {
         box.addView(text(getString(R.string.call_task_incoming_title_label), 12, TEXT_DIM, true));
         box.addView(titleIn, fieldParams());
 
+        final String[] pickedName = { existing != null ? existing.contactName : "" };
+        final String[] pickedNumber = { existing != null ? existing.number : "" };
         EditText numIn = field(existing != null ? existing.number : "",
                 getString(R.string.call_task_incoming_number_hint), InputType.TYPE_CLASS_PHONE);
         box.addView(text(getString(R.string.call_task_incoming_number_label), 12, TEXT_DIM, true), topMargin(10));
@@ -2910,7 +2912,7 @@ public class MainActivity extends Activity {
         pickOne.setTextSize(12);
         pickOne.setMinHeight(dp(40));
         pickOne.setMinimumHeight(dp(40));
-        pickOne.setOnClickListener(v -> pickSingleContactNumber(numIn, null));
+        pickOne.setOnClickListener(v -> pickSingleContactNumber(numIn, pickedName, pickedNumber));
         LinearLayout.LayoutParams plp = wrap();
         plp.leftMargin = dp(8);
         numRow.addView(pickOne, plp);
@@ -2963,11 +2965,13 @@ public class MainActivity extends Activity {
             String trigger = trigSpinner.getSelectedItemPosition() == 0
                     ? CallPolicy.IncomingTaskRule.TRIGGER_IMMEDIATE
                     : CallPolicy.IncomingTaskRule.TRIGGER_TIMEOUT;
+            String enteredNum = numIn.getText().toString().trim();
+            String submitName = enteredNum.equals(pickedNumber[0]) ? pickedName[0] : "";
             CallManager.get(this).saveIncomingTask(
                     existing != null ? existing.id : null,
                     title,
-                    numIn.getText().toString().trim(),
-                    existing != null ? existing.contactName : "",
+                    enteredNum,
+                    submitName,
                     trigger,
                     inst,
                     openIn.getText().toString().trim(),
@@ -2987,6 +2991,7 @@ public class MainActivity extends Activity {
         sv.addView(box);
 
         final String[] pickedName = { existing != null ? existing.name : "" };
+        final String[] pickedNumber = { existing != null ? existing.number : "" };
         EditText numIn = field(existing != null ? existing.number : "",
                 getString(R.string.call_task_dial_number_hint), InputType.TYPE_CLASS_PHONE);
         box.addView(text(getString(R.string.call_task_dial_number_label), 12, TEXT_DIM, true));
@@ -2998,7 +3003,7 @@ public class MainActivity extends Activity {
         pickOne.setTextSize(12);
         pickOne.setMinHeight(dp(40));
         pickOne.setMinimumHeight(dp(40));
-        pickOne.setOnClickListener(v -> pickSingleContactNumber(numIn, pickedName));
+        pickOne.setOnClickListener(v -> pickSingleContactNumber(numIn, pickedName, pickedNumber));
         LinearLayout.LayoutParams plp = wrap();
         plp.leftMargin = dp(8);
         numRow.addView(pickOne, plp);
@@ -3062,10 +3067,13 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String enteredNum = numIn.getText().toString().trim();
+            // 手动改号后不沿用旧联系人姓名，由 CallManager 按新号码重新查找通讯录
+            String submitName = enteredNum.equals(pickedNumber[0]) ? pickedName[0] : "";
             String err = CallManager.get(this).saveScheduledDial(
                     existing != null ? existing.id : null,
-                    numIn.getText().toString().trim(),
-                    pickedName[0],
+                    enteredNum,
+                    submitName,
                     goalIn.getText().toString().trim(),
                     openIn.getText().toString().trim(),
                     cal.getTimeInMillis(),
@@ -3076,6 +3084,18 @@ public class MainActivity extends Activity {
             }
             if ("past_time".equals(err)) {
                 Toast.makeText(this, R.string.call_task_past_time, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if ("not_found".equals(err)) {
+                refreshCallTasksUi(true);
+                Toast.makeText(this, R.string.call_task_not_found, Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+                return;
+            }
+            if (err != null) {
+                refreshCallTasksUi(true);
+                Toast.makeText(this, R.string.call_task_cannot_edit, Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
                 return;
             }
             refreshCallTasksUi(true);
@@ -3098,7 +3118,7 @@ public class MainActivity extends Activity {
         };
     }
 
-    private void pickSingleContactNumber(EditText numField, String[] nameOut) {
+    private void pickSingleContactNumber(EditText numField, String[] nameOut, String[] numberOut) {
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             requestCallPermissions();
             Toast.makeText(this, R.string.settings_call_contacts_needed, Toast.LENGTH_SHORT).show();
@@ -3116,8 +3136,10 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(R.string.settings_call_pick_contacts)
                 .setItems(labels, (d, idx) -> {
-                    numField.setText(rows.get(idx)[1]);
+                    String num = rows.get(idx)[1];
+                    numField.setText(num);
                     if (nameOut != null && nameOut.length > 0) nameOut[0] = rows.get(idx)[0];
+                    if (numberOut != null && numberOut.length > 0) numberOut[0] = num.trim();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();

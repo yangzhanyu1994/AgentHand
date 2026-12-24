@@ -782,12 +782,60 @@ func isSendMessageButton(n treeNode) bool {
 		case "发送", "发送消息", "确认发送", "send", "send message", "send dm":
 			return true
 		}
+		if strings.HasPrefix(t, "send to ") || strings.HasPrefix(t, "send message to ") ||
+			strings.HasPrefix(t, "发送给") || strings.HasPrefix(t, "发给") {
+			return true
+		}
 	}
 	rid := strings.ToLower(n.ResID)
 	for _, kw := range []string{
 		"send_btn", "btn_send", "send_button", "chat_send", "dm_send", "composer_send", "msg_send", "ib_send", "iv_send",
 	} {
 		if strings.Contains(rid, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// goalRequestsSendMessage 判断任务目标是否明确要求发送消息/私信，同时排除仅要求起草/存草稿/不发送的任务。
+func goalRequestsSendMessage(goal string) bool {
+	low := strings.ToLower(strings.TrimSpace(goal))
+	if low == "" {
+		return false
+	}
+	for _, neg := range []string{
+		"不要发送", "别发送", "先不发", "先别发", "不发送", "仅起草", "只起草", "起草草稿", "写草稿", "存草稿", "保存草稿", "只输入",
+		"draft only", "do not send", "don't send", "without sending", "just draft", "only draft", "save draft",
+	} {
+		if strings.Contains(low, neg) {
+			return false
+		}
+	}
+	for _, kw := range []string{
+		"发私信", "发消息", "发送私信", "发送消息", "发一条", "发给", "回复私信", "回复消息",
+		"send a message", "send message", "send dm", "send a dm", "message to ", "dm to ",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// summaryClaimsMessageSent 判断模型在 done 摘要中是否声称已发送消息。
+func summaryClaimsMessageSent(summary string) bool {
+	low := strings.ToLower(strings.TrimSpace(summary))
+	if low == "" {
+		return false
+	}
+	for _, neg := range []string{"未发送", "尚未发送", "没有发送", "仅起草", "草稿", "not sent", "unsent", "draft"} {
+		if strings.Contains(low, neg) {
+			return false
+		}
+	}
+	for _, kw := range []string{"已发送", "发送成功", "已发私信", "已发消息", "sent the message", "message sent", "dm sent", "has been sent"} {
+		if strings.Contains(low, kw) {
 			return true
 		}
 	}
@@ -852,7 +900,68 @@ func sendMessageLedgerKey(pkg, tree, msgText string) string {
 	return "send|" + extractChatContextKey(pkg, tree) + "|" + normMsg
 }
 
-// resolveClickSelectorNode 在当前无障碍树中按 text/desc/res_id 选择器匹配点击目标。
+// normSelectorText 与 Android 端 Selector.norm 对齐：折叠连续空白、去首尾空白并转小写。
+func normSelectorText(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+// selectorResIDMatches 与 Android 端 Selector.resIdMatches 对齐：支持完整 res_id 与短名。
+func selectorResIDMatches(nodeResID, wantRes string) bool {
+	if wantRes == "" {
+		return true
+	}
+	rid := strings.ToLower(strings.TrimSpace(nodeResID))
+	if rid == "" {
+		return false
+	}
+	w := strings.ToLower(strings.TrimSpace(wantRes))
+	if rid == w {
+		return true
+	}
+	if idx := strings.LastIndex(rid, "/"); idx >= 0 && rid[idx+1:] == w {
+		return true
+	}
+	if idx := strings.LastIndex(rid, ":id/"); idx >= 0 && rid[idx+4:] == w {
+		return true
+	}
+	return false
+}
+
+// matchClickSelectorQuality 与 Android Selector.match 对齐：
+// - text 同时匹配 node.Text 与 node.Desc（EXACT=2 优先于子串 PARTIAL=1）；
+// - desc 匹配 node.Desc（EXACT=2 优先于子串 PARTIAL=1）；
+// - res_id 匹配完整或短资源 ID。
+func matchClickSelectorQuality(n treeNode, wantText, wantDesc, wantRes string) int {
+	if wantRes != "" && !selectorResIDMatches(n.ResID, wantRes) {
+		return 0
+	}
+	nt := normSelectorText(n.Text)
+	nd := normSelectorText(n.Desc)
+	quality := 2
+	if wantText != "" {
+		wt := normSelectorText(wantText)
+		if nt == wt || nd == wt {
+			// exact
+		} else if strings.Contains(nt, wt) || strings.Contains(nd, wt) {
+			quality = 1
+		} else {
+			return 0
+		}
+	}
+	if wantDesc != "" {
+		wd := normSelectorText(wantDesc)
+		if nd == wd {
+			// exact
+		} else if strings.Contains(nd, wd) {
+			quality = 1
+		} else {
+			return 0
+		}
+	}
+	return quality
+}
+
+// resolveClickSelectorNode 在当前无障碍树中按与 Android Selector 一致的语义与优先级（EXACT > PARTIAL）匹配点击目标。
 // 返回 (唯一命中的节点, 是否唯一命中, 是否匹配到多个候选存在歧义)。
 func resolveClickSelectorNode(nodes []treeNode, text, desc, resID string) (treeNode, bool, bool) {
 	wantText := strings.TrimSpace(text)
@@ -861,22 +970,18 @@ func resolveClickSelectorNode(nodes []treeNode, text, desc, resID string) (treeN
 	if wantText == "" && wantDesc == "" && wantRes == "" {
 		return treeNode{}, false, false
 	}
-	var matches []treeNode
+	var exactMatches, partialMatches []treeNode
 	for _, n := range nodes {
-		if wantText != "" && !strings.EqualFold(strings.TrimSpace(n.Text), wantText) {
-			continue
+		q := matchClickSelectorQuality(n, wantText, wantDesc, wantRes)
+		if q == 2 {
+			exactMatches = append(exactMatches, n)
+		} else if q == 1 {
+			partialMatches = append(partialMatches, n)
 		}
-		if wantDesc != "" && !strings.EqualFold(strings.TrimSpace(n.Desc), wantDesc) {
-			continue
-		}
-		if wantRes != "" {
-			rid := strings.ToLower(strings.TrimSpace(n.ResID))
-			w := strings.ToLower(wantRes)
-			if rid != w && !strings.HasSuffix(rid, "/"+w) && !strings.HasSuffix(rid, ":id/"+w) {
-				continue
-			}
-		}
-		matches = append(matches, n)
+	}
+	matches := exactMatches
+	if len(matches) == 0 {
+		matches = partialMatches
 	}
 	if len(matches) == 1 {
 		return matches[0], true, false
@@ -894,6 +999,91 @@ func resolveClickSelectorNode(nodes []treeNode, text, desc, resID string) (treeN
 		return treeNode{}, false, true
 	}
 	return treeNode{}, false, false
+}
+
+// isComposerTextCleared 严格判断聊天输入框当前值是否已清空（空白或等于占位符 hint），
+// 绝不把换稿、残留草稿或无关正文误判为已清空。
+func isComposerTextCleared(n treeNode) bool {
+	cur := strings.TrimSpace(strings.Trim(n.Text, "\u200b\u200c\u200d\ufeff"))
+	if cur == "" {
+		return true
+	}
+	hint := strings.TrimSpace(n.Hint)
+	if hint != "" && strings.EqualFold(cur, hint) {
+		return true
+	}
+	return false
+}
+
+// matchSameComposerNode 按身份特征（ResID、ID、Class 与 Bounds）在操作后树中定位原聊天输入框，避免将节点丢失或无关输入框误认为原输入框。
+func matchSameComposerNode(beforeComposer treeNode, afterNodes []treeNode) (treeNode, bool) {
+	var cands []treeNode
+	for _, n := range afterNodes {
+		if n.Editable && !isSearchInputNode(n) {
+			cands = append(cands, n)
+		}
+	}
+	if len(cands) == 0 {
+		return treeNode{}, false
+	}
+	// 1. 优先按非空 ResID 匹配
+	if beforeComposer.ResID != "" {
+		var byRes []treeNode
+		for _, n := range cands {
+			if strings.EqualFold(strings.TrimSpace(n.ResID), strings.TrimSpace(beforeComposer.ResID)) {
+				byRes = append(byRes, n)
+			}
+		}
+		if len(byRes) == 1 {
+			return byRes[0], true
+		}
+		if len(byRes) > 1 {
+			cands = byRes
+		} else {
+			return treeNode{}, false
+		}
+	}
+	// 2. 按相同 node ID + 兼容 Class 匹配
+	if beforeComposer.ID > 0 {
+		for _, n := range cands {
+			if n.ID == beforeComposer.ID && (beforeComposer.Class == "" || n.Class == "" || strings.EqualFold(n.Class, beforeComposer.Class)) {
+				return n, true
+			}
+		}
+	}
+	// 3. 按相同 Class 且位置接近匹配（例如节点重编号但仍是同一底部输入框）
+	bestIdx := -1
+	bestDist := 1 << 30
+	for i, n := range cands {
+		if beforeComposer.Class != "" && n.Class != "" && !strings.EqualFold(beforeComposer.Class, n.Class) {
+			continue
+		}
+		if beforeComposer.HasBounds && n.HasBounds {
+			dy := beforeComposer.centerY() - n.centerY()
+			if dy < 0 {
+				dy = -dy
+			}
+			dx := beforeComposer.centerX() - n.centerX()
+			if dx < 0 {
+				dx = -dx
+			}
+			// 位置偏移过大视为不同控件（如顶部新弹出的输入框）
+			if dy > 260 || dx > 260 {
+				continue
+			}
+			dist := dx + dy
+			if dist < bestDist {
+				bestDist = dist
+				bestIdx = i
+			}
+		} else if len(cands) == 1 {
+			return n, true
+		}
+	}
+	if bestIdx >= 0 {
+		return cands[bestIdx], true
+	}
+	return treeNode{}, false
 }
 
 // isMessageTreeTruncatedOrLoading 判断树文本是否处于截断或加载中状态，避免将缺失节点误判为输入框已清空。
@@ -925,8 +1115,8 @@ func isMessageTreeTruncatedOrLoading(tree string, nodes []treeNode) bool {
 	return !hasMeaningful
 }
 
-// isMessageSentConfirmed 通过「同会话新增气泡」或「同会话聊天输入框仍可见且已清空」判定消息已发送成功。
-// 页面跳转、加载中、树被截断或聊天框消失时绝不误判为已发送。
+// isMessageSentConfirmed 通过「同会话新增气泡」或「同会话原聊天输入框仍可见且当前值真正清空」判定消息已发送成功。
+// 页面跳转、加载中、树被截断、原输入框丢失或输入框仍含其他草稿（换稿）时绝不误判为已发送。
 func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bool, evidence string) {
 	normMsg := normalizeMatchText(msgText)
 	if normMsg == "" {
@@ -940,16 +1130,23 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 
 	beforeCtx := extractChatContextKey("", beforeTree)
 	afterCtx := extractChatContextKey("", afterTree)
-	if beforeCtx != "|chat" && afterCtx != "|chat" && beforeCtx != afterCtx {
+	if beforeCtx != "|chat" && afterCtx != beforeCtx {
+		return false, ""
+	}
+	if beforeCtx == "|chat" && afterCtx != "|chat" {
 		return false, ""
 	}
 
-	beforeEditHas := false
+	var beforeComposer treeNode
+	hasBeforeComposer := false
 	beforeBubbleCnt := 0
 	for _, n := range beforeNodes {
 		if n.Editable {
 			if !isSearchInputNode(n) && strings.Contains(normalizeMatchText(n.Text), normMsg) {
-				beforeEditHas = true
+				if !hasBeforeComposer || isChatComposerNode(n) {
+					beforeComposer = n
+					hasBeforeComposer = true
+				}
 			}
 			continue
 		}
@@ -957,17 +1154,9 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 			beforeBubbleCnt++
 		}
 	}
-	afterComposerCount := 0
-	afterEditHas := false
 	afterBubbleCnt := 0
 	for _, n := range afterNodes {
 		if n.Editable {
-			if !isSearchInputNode(n) {
-				afterComposerCount++
-				if strings.Contains(normalizeMatchText(n.Text), normMsg) {
-					afterEditHas = true
-				}
-			}
 			continue
 		}
 		if strings.Contains(normalizeMatchText(firstNonEmpty(n.Text, n.Desc)), normMsg) {
@@ -977,8 +1166,11 @@ func isMessageSentConfirmed(beforeTree, afterTree, msgText string) (confirmed bo
 	if afterBubbleCnt > beforeBubbleCnt {
 		return true, "会话中已出现新发送的消息气泡"
 	}
-	if beforeEditHas && afterComposerCount > 0 && !afterEditHas {
-		return true, "输入框已清空，消息已提交"
+	if hasBeforeComposer {
+		afterComposer, found := matchSameComposerNode(beforeComposer, afterNodes)
+		if found && isComposerTextCleared(afterComposer) {
+			return true, "输入框已清空，消息已提交"
+		}
 	}
 	return false, ""
 }
@@ -1980,6 +2172,9 @@ type agentSession struct {
 	AddSubmitted        bool
 	AddToastSeen        bool
 	LastTypedText       string
+	PendingSendDraft    string
+	PendingSendCtx      string
+	PendingSendReason   string
 	StalledCount        int
 }
 

@@ -908,7 +908,11 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                     readOk = true;
                 } catch (Throwable ignored) {
                 }
-                if (readOk && !isCurrentClipOwned(current, ourClipToken, "DroidPod", ourClipText)) {
+                if (!readOk) {
+                    // 无法读取当前剪贴板归属时停止覆盖或清空，finally 清理本轮保存状态
+                    return false;
+                }
+                if (!isCurrentClipOwned(current, ourClipToken, "DroidPod", ourClipText)) {
                     // 用户中途复制了新文本/URI 或主动清空了剪贴板，绝不覆盖
                     return true;
                 }

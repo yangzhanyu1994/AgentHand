@@ -680,6 +680,8 @@
     <string name="call_task_dial_goal_hint">AI가 이 발신 통화에서 처리할 내용</string>
     <string name="call_task_invalid_number">올바른 전화번호를 입력하세요</string>
     <string name="call_task_past_time">예약 시각은 현재 이후여야 합니다</string>
+    <string name="call_task_not_found">이 예약 작업이 더 이상 존재하지 않습니다</string>
+    <string name="call_task_cannot_edit">이 예약 작업은 더 이상 편집할 수 없습니다</string>
 
     <string name="settings_group_about">정보 및 업데이트</string>
     <string name="settings_about_title">정보 및 업데이트</string>

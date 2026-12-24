@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 )
 
-const serverVersion = "1.7.17"
+const serverVersion = "1.7.18"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{
@@ -260,6 +261,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", "on_main_screen must be a boolean."})
 			}
 		}
+		if errMsg := validateCallScheduleArgs(name, args); errMsg != "" {
+			return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", errMsg})
+		}
 		res, err := a.callPhoneRPCWithMeta(ctx, spec.action, args, caller, leaseTTLMs)
 		if err != nil {
 			return errorResult(id, spec.mutating, err)
@@ -309,6 +313,47 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			"error":   map[string]any{"code": -32601, "message": "Method not found: " + method},
 		}
 	}
+}
+
+// validateCallScheduleArgs 校验 call_dial / call_tasks 显式传入的预约时间字段：
+// 只有完全省略 schedule_at 与 at_ms 才表示立即拨号（或保留原时间）；显式传 null / 空串 / 非法类型一律在 Go 层直接拒绝。
+func validateCallScheduleArgs(toolName string, args map[string]any) string {
+	if toolName != "call_dial" && toolName != "call_tasks" {
+		return ""
+	}
+	if raw, exists := args["schedule_at"]; exists {
+		s, ok := raw.(string)
+		if !ok || strings.TrimSpace(s) == "" {
+			return "schedule_at must be a non-empty string; omit it for immediate dialing."
+		}
+	}
+	if raw, exists := args["at_ms"]; exists {
+		if raw == nil {
+			return "at_ms must be a positive integer epoch timestamp; omit it for immediate dialing."
+		}
+		switch v := raw.(type) {
+		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v <= 0 {
+				return "at_ms must be a positive integer epoch timestamp."
+			}
+		case int:
+			if v <= 0 {
+				return "at_ms must be a positive integer epoch timestamp."
+			}
+		case int64:
+			if v <= 0 {
+				return "at_ms must be a positive integer epoch timestamp."
+			}
+		case json.Number:
+			n, err := v.Int64()
+			if err != nil || n <= 0 {
+				return "at_ms must be a positive integer epoch timestamp."
+			}
+		default:
+			return "at_ms must be a positive integer epoch timestamp."
+		}
+	}
+	return ""
 }
 
 func imageResult(id any, image map[string]any, text string) map[string]any {

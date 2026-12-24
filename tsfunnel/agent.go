@@ -1278,6 +1278,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		addSubmitted         bool
 		addToastSeen         bool
 		lastTypedText        string
+		pendingSendDraft     string
+		pendingSendCtx       string
+		pendingSendReason    string
+		sendDoneBlocks       int
 		visionMode           bool
 		visionUnsupported    bool
 		visionFallbackStatus string
@@ -1339,6 +1343,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		addSubmitted = resumedSession.AddSubmitted
 		addToastSeen = resumedSession.AddToastSeen
 		lastTypedText = resumedSession.LastTypedText
+		pendingSendDraft = resumedSession.PendingSendDraft
+		pendingSendCtx = resumedSession.PendingSendCtx
+		pendingSendReason = resumedSession.PendingSendReason
 		appendMsg := fmt.Sprintf("已从断点 %s 续跑（保留 %d 条任务与 %d 条账本）", resumedSession.ID, len(tasks), len(ledger))
 		history = append(history, appendMsg)
 	}
@@ -1570,6 +1577,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					AddSubmitted:        addSubmitted,
 					AddToastSeen:        addToastSeen,
 					LastTypedText:       lastTypedText,
+					PendingSendDraft:    pendingSendDraft,
+					PendingSendCtx:      pendingSendCtx,
+					PendingSendReason:   pendingSendReason,
 					StalledCount:        nextStalledCount,
 				})
 				res["resume_id"] = savedID
@@ -1943,6 +1953,59 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			if summary == "" {
 				summary = buildPartialSummary(fmt.Sprintf("已完成目标（共 %d 步）", stepsTaken))
 			}
+			// 发送消息门控：明确要求发送的任务（或模型声称已发送），若草稿尚未提交或发送结果不明，严禁采信 done
+			wantSend := goalRequestsSendMessage(goal)
+			claimsSent := summaryClaimsMessageSent(summary)
+			if pendingSendDraft != "" && (wantSend || claimsSent || pendingSendReason != "draft_not_submitted") {
+				sendDoneBlocks++
+				if sendDoneBlocks <= 1 {
+					auxUsed++
+					guardFeedback = fmt.Sprintf("禁止自报 done！草稿「%s」仍在输入框中尚未提交发送（原因=%s）。请点击发送按钮完成一次提交；若无法发送请输出 need_user。", clipRunes(pendingSendDraft, 30), pendingSendReason)
+					appendHistory("Done门控拦截：消息草稿尚未提交发送")
+					continue
+				}
+				return finish("partial", buildPartialSummary("草稿已写入但尚未提交发送，已阻止误报 done"), "", "", act.Items, map[string]any{
+					"incomplete_reason": "message_not_submitted",
+					"message_sent":      false,
+					"draft_pending":     true,
+					"submit_reason":     pendingSendReason,
+				})
+			}
+			if wantSend || claimsSent {
+				hasVerifiedSend := false
+				var uncertainEntry *ledgerEntry
+				hasAnySend := false
+				for _, le := range ledger {
+					if le.Action != "send_message" {
+						continue
+					}
+					hasAnySend = true
+					if le.Status == "verified" {
+						hasVerifiedSend = true
+					} else if le.Status == "uncertain" && uncertainEntry == nil {
+						uncertainEntry = le
+					}
+				}
+				if uncertainEntry != nil && !hasVerifiedSend {
+					return finish("unverified", buildPartialSummary("已执行发送操作但未能确认消息是否送达，已阻止误报 done（未自动重试）"), "", "", act.Items, map[string]any{
+						"message_sent_confirmed": false,
+						"send_status":            "uncertain",
+					})
+				}
+				if wantSend && claimsSent && !hasAnySend {
+					sendDoneBlocks++
+					if sendDoneBlocks <= 1 {
+						auxUsed++
+						guardFeedback = "禁止自报 done！任务要求发送消息，但尚未记录到任何实际发送动作。请完成输入并点击发送按钮，或输出 need_user。"
+						appendHistory("Done门控拦截：尚未执行任何消息发送动作")
+						continue
+					}
+					return finish("partial", buildPartialSummary("尚未执行消息发送操作，已阻止误报 done"), "", "", act.Items, map[string]any{
+						"incomplete_reason": "message_not_submitted",
+						"message_sent":      false,
+					})
+				}
+			}
 			if incomplete, incReason := isIncompleteDoneResult(summary, act.Items); incomplete {
 				return finish("partial", summary, "", "", act.Items, map[string]any{
 					"incomplete_reason": incReason,
@@ -2182,6 +2245,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		var plainClickToastSeen bool
 		var plainSendText string
 		var plainSendVerified bool
+		var resolvedSelectorNodeID int
 		curPkg := firstNonEmpty(screenPackage(lastScreen), openedPkg)
 		if act.Action == "type" && isChatMessageInputContext(curTree, act.NodeID, act.HasNodeID) {
 			if sKey := sendMessageLedgerKey(curPkg, curTree, act.Text); sKey != "" {
@@ -2215,14 +2279,47 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				bn, ok = findTreeNodeByID(curNodes, act.NodeID)
 			} else {
 				bn, ok, ambiguous = resolveClickSelectorNode(curNodes, act.Text, act.Desc, act.ResID)
+				if ok && bn.ID > 0 {
+					// 唯一确认目标节点：后续判断、执行与记账严格共用同一 node_id
+					resolvedSelectorNodeID = bn.ID
+				}
 				if !ok {
 					synth := treeNode{Text: act.Text, Desc: act.Desc, ResID: act.ResID, Clickable: true}
-					if isSendMessageButton(synth) {
-						if ambiguous {
-							blockReason = "选择器匹配到多个疑似发送按钮，请改用明确的 node_id 操作，禁止盲目重复发送。"
-						} else {
-							bn = synth
-							ok = true
+					inChatCtx := lastTypedText != "" || pendingSendDraft != "" || extractEditableDraftText(curTree) != ""
+					if !inChatCtx {
+						chatKey := extractChatContextKey(curPkg, curTree)
+						for _, le := range ledger {
+							if le.Action == "send_message" && le.LastCardText == chatKey {
+								inChatCtx = true
+								break
+							}
+						}
+					}
+					if ambiguous {
+						hasSendCand := isSendMessageButton(synth)
+						if !hasSendCand {
+							for _, cn := range curNodes {
+								if matchClickSelectorQuality(cn, act.Text, act.Desc, act.ResID) > 0 && isSendMessageButton(cn) {
+									hasSendCand = true
+									break
+								}
+							}
+						}
+						if hasSendCand || inChatCtx {
+							blockReason = "选择器匹配到多个候选节点且无法确认唯一目标，请改用明确的 node_id 操作，禁止盲目重复发送。"
+						}
+					} else if isSendMessageButton(synth) {
+						// 选择器在当前树中无唯一对应节点：先做幂等检查，否则拦截要求使用当前树中明确 node_id，严禁盲点发送
+						cand := strings.TrimSpace(firstNonEmpty(lastTypedText, pendingSendDraft, extractEditableDraftText(curTree)))
+						if cand != "" {
+							if sKey := sendMessageLedgerKey(curPkg, curTree, cand); sKey != "" {
+								if le := ledger[sKey]; le != nil && le.Action == "send_message" && (le.Status == "acted" || le.Status == "verified" || le.Status == "uncertain") {
+									blockReason = fmt.Sprintf("幂等拦截：消息「%s」已在当前会话执行过发送（状态=%s），严禁重复点击发送！", clipRunes(cand, 30), le.Status)
+								}
+							}
+						}
+						if blockReason == "" {
+							blockReason = "选择器未在当前无障碍树中定位到唯一发送按钮，请改用当前树中的明确 node_id 操作或暂停确认，禁止盲目发送。"
 						}
 					}
 				}
@@ -2437,6 +2534,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if useGesture {
 					params["prefer_gesture"] = true
 				}
+			} else if resolvedSelectorNodeID > 0 {
+				params["node_id"] = resolvedSelectorNodeID
+				if useGesture {
+					params["prefer_gesture"] = true
+				}
 			} else if act.HasCoords {
 				cx, cy := act.X, act.Y
 				if activeVisionShot != nil && activeVisionShot.ID != "" && activeVisionShot.Width > 0 && activeVisionShot.Height > 0 {
@@ -2614,9 +2716,16 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if isChatSubmit {
 					if txt := strings.TrimSpace(act.Text); txt != "" {
 						lastTypedText = txt
-					}
-					if act.Submit && explicitNotSubmitted {
-						guardFeedback = "文本已写入输入框但 submit 未触发发送（submit_sent=false），尚未记入已发送账本，请点击发送按钮完成提交。"
+						if act.Submit && explicitNotSubmitted {
+							pendingSendDraft = txt
+							pendingSendCtx = extractChatContextKey(curPkg, curTree)
+							pendingSendReason = firstNonEmpty(fmtString(m["submit_reason"]), "submit_not_sent")
+							guardFeedback = "文本已写入输入框但 submit 未触发发送（submit_sent=false），草稿尚未提交且未记入已发送账本。请点击发送按钮完成一次提交，切勿直接输出 done。"
+						} else if goalRequestsSendMessage(goal) {
+							pendingSendDraft = txt
+							pendingSendCtx = extractChatContextKey(curPkg, curTree)
+							pendingSendReason = "draft_not_submitted"
+						}
 					}
 				}
 			} else if !isChatSubmit {
@@ -2682,6 +2791,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				}
 			}
 			lastTypedText = ""
+			pendingSendDraft = ""
+			pendingSendCtx = ""
+			pendingSendReason = ""
 		}
 
 		// 若点击的是详情页「选择规格/已选」入口行且弹出了 SKU 规格窗，进入强制状态机（不写账本）
