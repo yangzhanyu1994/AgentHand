@@ -513,4 +513,59 @@ public class SkillMemoryTest {
                 .put("page_key", "orders_list"));
         assertFalse("revoked explicit grant must stay denied", lkRevoked.optBoolean("capture_allowed", true));
     }
+
+    /** v1.8.4: navigate_and_capture 查询兼容复用已启用的 open_readonly_page 同页路线，且候选透出 shadow_matches。 */
+    @Test
+    public void navigateAndCaptureReusesOpenReadonlyRouteAndReportsShadowMatches() throws Exception {
+        store.setAutoLearnEnabled(true);
+        store.setAutoReplayEnabled(true);
+        store.setDefaultAllowNonSensitiveEnabled(true);
+        store.setDefaultAllowCaptureEnabled(true);
+
+        JSONObject lk = store.rpcLookup("xiaomei", new JSONObject()
+                .put("app", "京东")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_OPEN_READONLY)
+                .put("page_key", "orders_list"));
+        long ge = lk.getLong("grant_epoch");
+        long glob = lk.getLong("global_epoch");
+
+        JSONObject prop = store.rpcPropose("xiaomei", new JSONObject()
+                .put("source", "auto_learn")
+                .put("grant_epoch", ge)
+                .put("global_epoch", glob)
+                .put("app_version", "12.0.0")
+                .put("template_json", sampleTemplate("com.jingdong.app.mall", SkillPolicy.INTENT_OPEN_READONLY, "orders_list", "virtual").toString()));
+        assertTrue(prop.toString(), prop.optBoolean("ok", false));
+        String sid = prop.getString("skill_id");
+
+        // 1 次影子匹配 -> 候选列表可见 shadow_matches=1
+        JSONObject rep1 = store.rpcReport("xiaomei", new JSONObject()
+                .put("skill_id", sid).put("revision", 1).put("run_id", "r1")
+                .put("result_code", "shadow_match").put("grant_epoch", ge).put("global_epoch", glob));
+        assertTrue(rep1.toString(), rep1.optBoolean("ok", false));
+        assertEquals(1, rep1.optInt("shadow_matches", -1));
+
+        JSONObject lkCand = store.rpcLookup("xiaomei", new JSONObject()
+                .put("app", "com.jingdong.app.mall")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                .put("page_key", "orders_list"));
+        assertEquals(1, lkCand.getJSONArray("candidates").length());
+        assertEquals(1, lkCand.getJSONArray("candidates").getJSONObject(0).optInt("shadow_matches", -1));
+
+        // 第 2 次影子匹配 -> 自动晋升 enabled，且 navigate_and_capture 查询可直接拿到该路线
+        JSONObject rep2 = store.rpcReport("xiaomei", new JSONObject()
+                .put("skill_id", sid).put("revision", 1).put("run_id", "r2")
+                .put("result_code", "shadow_match").put("grant_epoch", ge).put("global_epoch", glob));
+        assertEquals(SkillPolicy.STATE_ENABLED, rep2.optString("state"));
+
+        JSONObject lkNavCap = store.rpcLookup("xiaomei", new JSONObject()
+                .put("app", "com.jingdong.app.mall")
+                .put("display_mode", "virtual")
+                .put("intent", SkillPolicy.INTENT_NAV_CAPTURE)
+                .put("page_key", "orders_list"));
+        assertEquals(1, lkNavCap.getJSONArray("skills").length());
+        assertEquals(sid, lkNavCap.getJSONArray("skills").getJSONObject(0).getString("skill_id"));
+    }
 }

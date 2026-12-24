@@ -1515,21 +1515,37 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			"model":       cfg.Model,
 			"trace":       trace,
 		}
+		var learnSum skillLearnSummary
 		if skillObs != nil {
-			if anyUnknown || visionSteps > 0 || status != "done" {
+			if anyUnknown || status != "done" {
 				skillObs.markTainted("run_not_clean")
 			}
 			hasVerifiedEvidence := len(collectedItems) > 0 || len(items) > 0 || isExplicitEmptySearchResults(lastScreen)
 			if skillReq != nil && skillReq.Intent == skillIntentOpenPage {
-				if reached, _ := verifyTargetPageReached(lastScreen, openedPkg, skillReq.PageKey, nil, anySent); reached {
+				if skillObs.hasReachedBackbone() {
+					hasVerifiedEvidence = true
+				} else if reached, _ := verifyTargetPageReached(lastScreen, openedPkg, skillReq.PageKey, nil, anySent); reached {
 					hasVerifiedEvidence = true
 				}
 			}
-			skillObs.finalize(context.Background(), a, caller, ttl, status, hasVerifiedEvidence, a.now().Sub(started).Milliseconds(), llmCalls, lastScreen)
+			learnSum = skillObs.finalize(context.Background(), a, caller, ttl, status, hasVerifiedEvidence, a.now().Sub(started).Milliseconds(), llmCalls, lastScreen)
 		}
-		if skillReq != nil || skillSteps > 0 || skillFallback != "" {
+		if skillReq != nil || skillObs != nil || skillSteps > 0 || skillFallback != "" {
+			st := learnSum.State
+			if st == "" {
+				if skillHit == "hit" {
+					st = "enabled"
+				} else {
+					st = "none"
+				}
+			}
 			res["skill_metrics"] = skillRunMetrics{
 				SkillHit:       skillHit,
+				SkillState:     st,
+				SkillID:        learnSum.SkillID,
+				ShadowMatches:  learnSum.ShadowMatches,
+				LearnOutcome:   learnSum.Outcome,
+				PrunedSteps:    learnSum.PrunedSteps,
 				SkillSteps:     skillSteps,
 				FallbackReason: skillFallback,
 				LLMCalls:       llmCalls,
@@ -3163,10 +3179,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		} else {
 			if skillObs != nil {
-				if usedVisionInThisCall || (act.Action == "click" && act.HasCoords) {
+				if act.Action == "click" && act.HasCoords {
 					skillObs.markTainted("vision_coords")
+				} else if act.Action == "back" {
+					skillObs.observeBack()
 				} else if act.Action == "click" && hasBeforeClickNode {
 					skillObs.observeClick(lastScreen, beforeClickNode, parseTreeNodes(curTree), screenPackage(lastScreen))
+					skillObs.observeScreenAfterStep(lastScreen)
 				} else if act.Action == "type" && strings.TrimSpace(act.Text) != "" {
 					beforeNodes := parseTreeNodes(curTree)
 					var tn treeNode

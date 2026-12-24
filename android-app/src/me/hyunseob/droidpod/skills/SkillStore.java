@@ -1374,8 +1374,15 @@ public final class SkillStore {
         args.add(displayMode);
         args.add(state);
         if (!isBlank(intent)) {
-            sel.append(" AND intent=?");
-            args.add(intent);
+            if (SkillPolicy.INTENT_NAV_CAPTURE.equals(intent)) {
+                // navigate_and_capture 可复用同页面已验证的 open_readonly_page 导航路线（截图权限仍严格单独校验）
+                sel.append(" AND intent IN (?,?)");
+                args.add(SkillPolicy.INTENT_NAV_CAPTURE);
+                args.add(SkillPolicy.INTENT_OPEN_READONLY);
+            } else {
+                sel.append(" AND intent=?");
+                args.add(intent);
+            }
         }
         if (!isBlank(pageKey)) {
             sel.append(" AND (page_key=? OR page_key='')");
@@ -1404,8 +1411,15 @@ public final class SkillStore {
         args.add(SkillPolicy.STATE_CANDIDATE);
         args.add(SkillPolicy.STATE_PENDING_VERIFY);
         if (!isBlank(intent)) {
-            sel.append(" AND intent=?");
-            args.add(intent);
+            if (SkillPolicy.INTENT_NAV_CAPTURE.equals(intent)) {
+                // navigate_and_capture 可复用同页面已验证的 open_readonly_page 导航路线（截图权限仍严格单独校验）
+                sel.append(" AND intent IN (?,?)");
+                args.add(SkillPolicy.INTENT_NAV_CAPTURE);
+                args.add(SkillPolicy.INTENT_OPEN_READONLY);
+            } else {
+                sel.append(" AND intent=?");
+                args.add(intent);
+            }
         }
         if (!isBlank(pageKey)) {
             sel.append(" AND (page_key=? OR page_key='')");
@@ -1486,6 +1500,7 @@ public final class SkillStore {
         rec.put("intent", skillCur.getString(skillCur.getColumnIndexOrThrow("intent")));
         rec.put("page_key", skillCur.getString(skillCur.getColumnIndexOrThrow("page_key")));
         rec.put("epoch", skillCur.getLong(skillCur.getColumnIndexOrThrow("epoch")));
+        rec.put("shadow_matches", skillCur.getInt(skillCur.getColumnIndexOrThrow("shadow_matches")));
         rec.put("structure_digest", revObj.optString("structure_digest", ""));
         rec.put("template", new JSONObject(revObj.getString("template_json")));
         if (borrowed) {

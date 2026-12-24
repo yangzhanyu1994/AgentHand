@@ -821,3 +821,146 @@ func TestSkill_ForbiddenPackagesIncludesXiaohongshu(t *testing.T) {
 		}
 	}
 }
+
+// v1.8.4: 实测三大卡点回归——自绘订单页组合语义核验（且不误判个人中心）、脏轨迹主干提纯与进度透出、open_readonly_page 路线供 navigate_and_capture 复用。
+func TestSkill_V184_OrdersSignalsBackbonePruningAndProgressMetrics(t *testing.T) {
+	// 1. 卡点一：京东待收货自绘页（无「我的订单」字样，仅顶部状态栏 Tab）应通过核验；带「首页+购物车」底栏的个人中心页必须拒绝。
+	jdReceivingOrders := map[string]any{
+		"package": "com.jingdong.app.mall",
+		"tree": "[1] FrameLayout #root [0,0,1080,2340]\n" +
+			"[2] ImageView \"返回\" #btn_back clickable [0,80,120,180]\n" +
+			"[3] TextView \"全部\" #tab_all clickable [40,200,200,280]\n" +
+			"[4] TextView \"待付款\" #tab_unpaid clickable [220,200,400,280]\n" +
+			"[5] TextView \"待收货\" #tab_recv clickable [420,200,600,280]\n" +
+			"[6] TextView \"待评价\" #tab_rev clickable [620,200,800,280]",
+	}
+	if ok, why := verifyTargetPageReached(jdReceivingOrders, "com.jingdong.app.mall", "orders_list", nil, false); !ok {
+		t.Fatalf("expected JD receiving orders tab bar to pass verification, got ok=false why=%s", why)
+	}
+
+	jdProfileWithBottomBar := map[string]any{
+		"package": "com.jingdong.app.mall",
+		"tree": "[1] FrameLayout #root [0,0,1080,2340]\n" +
+			"[2] TextView \"待付款\" #icon_unpaid clickable [40,500,200,600]\n" +
+			"[3] TextView \"待收货\" #icon_recv clickable [240,500,400,600]\n" +
+			"[4] TextView \"待评价\" #icon_rev clickable [440,500,600,600]\n" +
+			"[5] TextView \"首页\" #nav_home clickable [0,2180,260,2320]\n" +
+			"[6] TextView \"购物车\" #nav_cart clickable [520,2180,780,2320]\n" +
+			"[7] TextView \"我的\" #nav_mine clickable [780,2180,1080,2320]",
+	}
+	if ok, why := verifyTargetPageReached(jdProfileWithBottomBar, "com.jingdong.app.mall", "orders_list", nil, false); ok {
+		t.Fatalf("profile page with main bottom bar must NOT match orders_list, got why=%s", why)
+	}
+
+	// 2. 卡点二：自然语言只读订单请求识别为 open_readonly_page（绝不触发 navigate_and_capture），脏轨迹提纯只保留 2 步干净主干。
+	nlReq, errMsg := parseSkillRequest(map[string]any{"goal": "进入京东待收货订单列表查看状态", "app": "com.jingdong.app.mall"},
+		"进入京东待收货订单列表查看状态", "com.jingdong.app.mall", false, false, "", false)
+	if errMsg != "" || nlReq == nil || nlReq.Intent != skillIntentOpenPage || nlReq.PageKey != "orders_list" {
+		t.Fatalf("expected open_readonly_page/orders_list for NL order goal, got req=%+v err=%s", nlReq, errMsg)
+	}
+
+	obs := newSkillObserver(
+		skillLookupResp{Available: true, AutoLearn: true, LearnEnabled: true, AppPackage: "com.jingdong.app.mall", AppVersion: "12.0.0"},
+		nlReq, "com.jingdong.app.mall", nil,
+	)
+	mineNode := treeNode{ID: 1, Class: "TextView", ResID: "com.jingdong.app.mall:id/nav_mine", Text: "我的", Clickable: true}
+	promoNode := treeNode{ID: 2, Class: "TextView", ResID: "com.jingdong.app.mall:id/promo_card", Text: "猜你喜欢", Clickable: true}
+	recvNode := treeNode{ID: 3, Class: "TextView", ResID: "com.jingdong.app.mall:id/icon_recv", Text: "待收货", Clickable: true}
+	logisticsNode := treeNode{ID: 4, Class: "TextView", ResID: "com.jingdong.app.mall:id/btn_logistics", Text: "查看物流", Clickable: true}
+	closeNode := treeNode{ID: 5, Class: "Button", ResID: "com.jingdong.app.mall:id/btn_close", Text: "关闭", Clickable: true}
+
+	// 模拟脏轨迹：点「我的」 -> 误点推荐 -> back 返回 -> 点「待收货」(到达目标页并定格主干) -> 点物流弹窗 -> 点关闭 -> 视觉看图
+	obs.observeClick(nil, mineNode, []treeNode{mineNode}, "com.jingdong.app.mall")
+	obs.observeClick(nil, promoNode, []treeNode{promoNode}, "com.jingdong.app.mall")
+	obs.observeBack()
+	obs.observeClick(nil, recvNode, []treeNode{recvNode}, "com.jingdong.app.mall")
+	obs.observeScreenAfterStep(jdReceivingOrders)
+	obs.observeClick(jdReceivingOrders, logisticsNode, []treeNode{logisticsNode}, "com.jingdong.app.mall")
+	obs.observeClick(jdReceivingOrders, closeNode, []treeNode{closeNode}, "com.jingdong.app.mall")
+	obs.markTainted("vision_coords") // 到达定格主干后不污染导航主干
+
+	if !obs.hasReachedBackbone() {
+		t.Fatalf("expected reached backbone snapshot")
+	}
+	tpl, ok := obs.buildCandidateTemplate(jdReceivingOrders)
+	if !ok {
+		t.Fatalf("expected clean candidate template from noisy run")
+	}
+	if len(tpl.Steps) != 2 || tpl.Steps[0].Target.ResID != "nav_mine" || tpl.Steps[1].Target.ResID != "icon_recv" {
+		t.Fatalf("expected pruned 2-step backbone [nav_mine, icon_recv], got %+v", tpl.Steps)
+	}
+	if obs.prunedSteps < 2 {
+		t.Fatalf("expected prunedSteps >= 2, got %d", obs.prunedSteps)
+	}
+
+	// 3. 卡点三 + 路线打通：navigate_and_capture 直接复用已启用的 open_readonly_page 导航路线，并在 skill_metrics 透出状态。
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "xiaomei", ClientName: "XiaoMei", Scope: scopeControl})
+	var stepStage int
+	var frameNanos int64 = 2000
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "LLM must not be called", 500)
+	}, func(req bridgeRequest) any {
+		switch req.Action {
+		case "skill_lookup":
+			return map[string]any{
+				"available": true, "auto_replay": true, "replay_enabled": true,
+				"capture_allowed": true, "capture_pages": []string{"orders_list"},
+				"grant_epoch": 5, "global_epoch": 2,
+				"app_package": "com.jingdong.app.mall", "app_version": "12.0.0", "locale": "zh-CN",
+				"skills": []map[string]any{{
+					"skill_id": "sk_open_orders", "revision": 1, "state": "enabled", "source": "auto_learn",
+					"app_package": "com.jingdong.app.mall", "app_version": "12.0.0", "display_mode": "virtual",
+					"locale": "zh-CN", "intent": skillIntentOpenPage, "page_key": "orders_list", "epoch": 1,
+					"template": map[string]any{
+						"schema_version": 1, "intent": skillIntentOpenPage,
+						"app_package": "com.jingdong.app.mall", "display_mode": "virtual", "page_key": "orders_list",
+						"steps": []map[string]any{
+							{"op": "tap_nav", "target": map[string]any{"res_id": "nav_mine", "role": "nav_item"}},
+							{"op": "tap_nav", "target": map[string]any{"res_id": "icon_recv", "role": "button"}},
+						},
+					},
+				}},
+			}
+		case "skill_probe":
+			return map[string]any{
+				"ok": true, "display_id": 5, "display_mode": "virtual", "virtual_active": true,
+				"package": "com.jingdong.app.mall", "frame_nanos": frameNanos,
+				"screen": map[string]any{
+					"package": "com.jingdong.app.mall",
+					"tree":    "[1] TextView \"我的\" #nav_mine clickable [780,2180,1080,2320]\n[2] TextView \"首页\" #nav_home clickable [0,2180,260,2320]",
+				},
+			}
+		case "click":
+			stepStage++
+			frameNanos += 100
+			if stepStage == 1 {
+				return map[string]any{
+					"outcome": outcomeSent, "frame_nanos": frameNanos,
+					"screen": map[string]any{
+						"package": "com.jingdong.app.mall",
+						"tree":    "[3] TextView \"待收货\" #icon_recv clickable [240,500,400,600]\n[4] TextView \"首页\" #nav_home clickable [0,2180,260,2320]\n[5] TextView \"购物车\" #nav_cart clickable [520,2180,780,2320]",
+					},
+				}
+			}
+			return map[string]any{"outcome": outcomeSent, "frame_nanos": frameNanos, "screen": jdReceivingOrders}
+		case "screenshot":
+			frameNanos += 500
+			return map[string]any{"base64": dummyPNGBase64(), "mime_type": "image/jpeg", "frame_nanos": frameNanos, "display_id": 5}
+		default:
+			return map[string]any{"ok": true, "state": "enabled"}
+		}
+	})
+	blocks, isErr := callToolFull(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "查看京东待收货订单", "app": "com.jingdong.app.mall",
+		"skill_intent": skillIntentNavCapture,
+		"skill_params": map[string]any{"page_key": "orders_list", "display_mode": "virtual"},
+	})
+	if isErr || countImageBlocks(blocks) != 1 {
+		t.Fatalf("expected 1 image via reused open_readonly_page route, isErr=%v blocks=%v", isErr, blocks)
+	}
+	out := firstTextJSON(t, blocks)
+	metrics, _ := out["skill_metrics"].(map[string]any)
+	if metrics["skill_state"] != "enabled" || metrics["skill_id"] != "sk_open_orders" {
+		t.Fatalf("expected skill_metrics state=enabled skill_id=sk_open_orders, got %v", metrics)
+	}
+}

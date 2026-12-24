@@ -192,9 +192,12 @@ func (a *App) runNavigateAndCapture(
 	}
 
 	alreadyReached := false
+	verifyFailWhy := ""
 	if curScreen != nil && strings.EqualFold(screenPackage(curScreen), expectedPkg) {
-		if ok, _ := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, false); ok {
+		if ok, why := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, false); ok {
 			alreadyReached = true
+		} else {
+			verifyFailWhy = why
 		}
 	}
 
@@ -214,7 +217,14 @@ func (a *App) runNavigateAndCapture(
 			}
 		}
 		if activeSkill == nil {
-			return fail("need_user", "no_route", "当前不在已核验目标页且无已启用导航路线，请由调用端按原有受控导航到达目标页后重试取图，或由机主先试运行/教学", "")
+			detail := ""
+			if verifyFailWhy != "" {
+				detail = fmt.Sprintf("（目标页未通过核验=%s）", verifyFailWhy)
+			}
+			if match.ShadowCand != nil {
+				detail += fmt.Sprintf("（已有待验证候选 %s，影子进度=%d/2）", match.ShadowCand.SkillID, match.ShadowCand.ShadowMatches)
+			}
+			return fail("need_user", "no_route", "当前不在已核验目标页且无已启用导航路线"+detail+"，请由调用端按原有受控导航到达目标页后重试取图，或由机主先试运行/教学", "")
 		}
 
 		// 若目标应用未在前台且确实有启用路线，才调用 open_app
@@ -436,6 +446,12 @@ func (a *App) runNavigateAndCapture(
 			hitLabel = "skill_capture"
 		}
 	}
+	skillState := "direct_capture"
+	skillID := ""
+	if activeSkill != nil {
+		skillState = "enabled"
+		skillID = activeSkill.SkillID
+	}
 	out := outcomeOK
 	if anySent {
 		out = outcomeSent
@@ -461,6 +477,8 @@ func (a *App) runNavigateAndCapture(
 		"trace":       trace,
 		"skill_metrics": skillRunMetrics{
 			SkillHit:   hitLabel,
+			SkillState: skillState,
+			SkillID:    skillID,
 			SkillSteps: skillSteps,
 			LLMCalls:   0,
 			LLMWaitMs:  0,
@@ -478,7 +496,7 @@ func pickEnabledSkillForAppLaunch(lookup skillLookupResp, pkg string, req *skill
 	}
 	for i := range lookup.Skills {
 		s := lookup.Skills[i]
-		if s.State != "enabled" || s.Intent != req.Intent || s.DisplayMode != req.DisplayMode {
+		if s.State != "enabled" || !skillIntentCompatible(s.Intent, req.Intent) || s.DisplayMode != req.DisplayMode {
 			continue
 		}
 		if pkg != "" && !strings.EqualFold(s.AppPackage, pkg) {
@@ -490,7 +508,7 @@ func pickEnabledSkillForAppLaunch(lookup skillLookupResp, pkg string, req *skill
 		if lookup.AppVersion != "" && s.AppVersion != "" && s.AppVersion != lookup.AppVersion {
 			continue
 		}
-		if len(s.Template.Steps) <= 1 && s.Template.Steps[0].Op == "capture_current_view" {
+		if len(s.Template.Steps) == 0 || (len(s.Template.Steps) == 1 && s.Template.Steps[0].Op == "capture_current_view") {
 			// 纯“当前页截图”模板没有导航步骤，不能在非目标页当成全流程技能
 			continue
 		}

@@ -165,6 +165,7 @@ type skillRecord struct {
 	Intent          string        `json:"intent"`
 	PageKey         string        `json:"page_key"`
 	Epoch           int64         `json:"epoch"`
+	ShadowMatches   int           `json:"shadow_matches,omitempty"`
 	StructureDigest string        `json:"structure_digest"`
 	Borrowed        bool          `json:"borrowed,omitempty"`
 	ShareID         string        `json:"share_id,omitempty"`
@@ -210,6 +211,11 @@ type skillProbeResp struct {
 
 type skillRunMetrics struct {
 	SkillHit       string `json:"skill_hit"`
+	SkillState     string `json:"skill_state,omitempty"`
+	SkillID        string `json:"skill_id,omitempty"`
+	ShadowMatches  int    `json:"shadow_matches,omitempty"`
+	LearnOutcome   string `json:"learn_outcome,omitempty"`
+	PrunedSteps    int    `json:"pruned_steps,omitempty"`
 	SkillSteps     int    `json:"skill_steps,omitempty"`
 	FallbackReason string `json:"fallback_reason,omitempty"`
 	LLMCalls       int    `json:"llm_calls"`
@@ -217,6 +223,22 @@ type skillRunMetrics struct {
 	RPCCalls       int    `json:"rpc_calls"`
 	DurationMs     int64  `json:"duration_ms"`
 	Verified       bool   `json:"verified"`
+}
+
+type skillProposeResp struct {
+	OK        bool   `json:"ok"`
+	SkillID   string `json:"skill_id,omitempty"`
+	Revision  int    `json:"revision,omitempty"`
+	State     string `json:"state,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+}
+
+type skillReportResp struct {
+	OK            bool   `json:"ok"`
+	State         string `json:"state,omitempty"`
+	ShadowMatches int    `json:"shadow_matches,omitempty"`
+	Deduplicated  bool   `json:"deduplicated,omitempty"`
+	ErrorCode     string `json:"error_code,omitempty"`
 }
 
 func newSkillRunID() string {
@@ -523,11 +545,16 @@ func parseSkillRequest(args map[string]any, goal, targetApp string, onMainScreen
 	return req, ""
 }
 
-// inferReadonlyNaturalSkillRequest 仅对省略结构化参数的普通调用，做有限的只读搜索意图识别，绝不触发截图分支。
+// inferReadonlyNaturalSkillRequest 仅对省略结构化参数的普通调用，做有限的只读搜索或只读页面查看推断，
+// 绝不触发 navigate_and_capture 截图分支（满足 M14 边界）。
 func inferReadonlyNaturalSkillRequest(goal, targetApp string, onMainScreen bool) *skillRequest {
 	g := strings.TrimSpace(goal)
 	if g == "" || strings.TrimSpace(targetApp) == "" || isHighRiskSkillGoal(g) {
 		return nil
+	}
+	dm := skillDisplayVirtual
+	if onMainScreen {
+		dm = skillDisplayMain
 	}
 	var kw string
 	if m := reNLSearchZH.FindStringSubmatch(g); len(m) == 2 {
@@ -535,35 +562,55 @@ func inferReadonlyNaturalSkillRequest(goal, targetApp string, onMainScreen bool)
 	} else if m := reNLSearchEN.FindStringSubmatch(g); len(m) == 2 {
 		kw = strings.TrimSpace(m[1])
 	}
-	if kw == "" || utf8.RuneCountInString(kw) > skillMaxKeywordRunes {
-		return nil
-	}
-	limit := 5
-	if m := reNLTopNZH.FindStringSubmatch(g); len(m) == 2 {
-		if n := parseSmallCNOrArabicInt(m[1]); n >= skillMinListLimit && n <= skillMaxListLimit {
-			limit = n
+	if kw != "" && utf8.RuneCountInString(kw) <= skillMaxKeywordRunes {
+		limit := 5
+		if m := reNLTopNZH.FindStringSubmatch(g); len(m) == 2 {
+			if n := parseSmallCNOrArabicInt(m[1]); n >= skillMinListLimit && n <= skillMaxListLimit {
+				limit = n
+			}
+		} else if m := reNLTopNEN.FindStringSubmatch(g); len(m) == 2 {
+			if n := parseSmallCNOrArabicInt(m[1]); n >= skillMinListLimit && n <= skillMaxListLimit {
+				limit = n
+			}
 		}
-	} else if m := reNLTopNEN.FindStringSubmatch(g); len(m) == 2 {
-		if n := parseSmallCNOrArabicInt(m[1]); n >= skillMinListLimit && n <= skillMaxListLimit {
-			limit = n
+		return &skillRequest{
+			Explicit:            false,
+			Intent:              skillIntentSearchList,
+			PageKey:             "search_results",
+			DisplayMode:         dm,
+			Keyword:             kw,
+			Limit:               limit,
+			HasLimit:            true,
+			HasExtraConstraints: goalHasExtraFilterOrSortConstraints(g),
+			EffectiveApp:        strings.TrimSpace(targetApp),
+			RootRunID:           newSkillRunID(),
 		}
 	}
-	dm := skillDisplayVirtual
-	if onMainScreen {
-		dm = skillDisplayMain
+	// 受限只读页面推断（仅 open_readonly_page，绝不触发截图回传）
+	lower := strings.ToLower(g)
+	if strings.Contains(lower, "订单") || strings.Contains(lower, "待收货") || strings.Contains(lower, "待发货") ||
+		strings.Contains(lower, "my orders") || strings.Contains(lower, "order list") {
+		return &skillRequest{
+			Explicit:     false,
+			Intent:       skillIntentOpenPage,
+			PageKey:      "orders_list",
+			DisplayMode:  dm,
+			EffectiveApp: strings.TrimSpace(targetApp),
+			RootRunID:    newSkillRunID(),
+		}
 	}
-	return &skillRequest{
-		Explicit:            false,
-		Intent:              skillIntentSearchList,
-		PageKey:             "search_results",
-		DisplayMode:         dm,
-		Keyword:             kw,
-		Limit:               limit,
-		HasLimit:            true,
-		HasExtraConstraints: goalHasExtraFilterOrSortConstraints(g),
-		EffectiveApp:        strings.TrimSpace(targetApp),
-		RootRunID:           newSkillRunID(),
+	if strings.Contains(lower, "收件箱") || strings.Contains(lower, "邮件列表") || strings.Contains(lower, "新邮件") ||
+		strings.Contains(lower, "inbox") {
+		return &skillRequest{
+			Explicit:     false,
+			Intent:       skillIntentOpenPage,
+			PageKey:      "inbox_list",
+			DisplayMode:  dm,
+			EffectiveApp: strings.TrimSpace(targetApp),
+			RootRunID:    newSkillRunID(),
+		}
 	}
+	return nil
 }
 
 func parseSmallCNOrArabicInt(s string) int {
@@ -792,13 +839,13 @@ func (a *App) callSkillProbe(ctx context.Context, caller rpcCaller, ttl int64, d
 }
 
 // callSkillPropose 提交经过脱敏与校验的候选模板；Android 端只会合并候选，绝不替机主授权或启用。
-func (a *App) callSkillPropose(ctx context.Context, caller rpcCaller, ttl int64, tpl skillTemplate, source, runID string, grantEpoch, globalEpoch int64, appVersion string) {
+func (a *App) callSkillPropose(ctx context.Context, caller rpcCaller, ttl int64, tpl skillTemplate, source, runID string, grantEpoch, globalEpoch int64, appVersion string) skillProposeResp {
 	if err := validateSkillTemplate(tpl); err != nil {
-		return
+		return skillProposeResp{OK: false, ErrorCode: "invalid_template"}
 	}
 	tplBytes, err := json.Marshal(tpl)
 	if err != nil || len(tplBytes) > skillMaxTemplateBytes {
-		return
+		return skillProposeResp{OK: false, ErrorCode: "template_too_large"}
 	}
 	params := map[string]any{
 		"template_json":    string(tplBytes),
@@ -809,13 +856,21 @@ func (a *App) callSkillPropose(ctx context.Context, caller rpcCaller, ttl int64,
 		"global_epoch":     globalEpoch,
 		"app_version":      appVersion,
 	}
-	_, _ = a.callPhoneRPCBudget(ctx, "skill_propose", params, caller, ttl, 4000)
+	raw, err := a.callPhoneRPCBudget(ctx, "skill_propose", params, caller, ttl, 4000)
+	if err != nil {
+		return skillProposeResp{OK: false, ErrorCode: "rpc_error"}
+	}
+	var resp skillProposeResp
+	if json.Unmarshal(raw, &resp) != nil {
+		return skillProposeResp{OK: false, ErrorCode: "bad_response"}
+	}
+	return resp
 }
 
 // callSkillReport 向 Android 端原子上报本次技能执行或影子验证结果（按 run_id 去重，过期 epoch/已删技能绝不重建）。
-func (a *App) callSkillReport(ctx context.Context, caller rpcCaller, ttl int64, rec skillRecord, runID, resultCode string, failedStep int, durationMs int64, llmCalls int, grantEpoch, globalEpoch int64) {
+func (a *App) callSkillReport(ctx context.Context, caller rpcCaller, ttl int64, rec skillRecord, runID, resultCode string, failedStep int, durationMs int64, llmCalls int, grantEpoch, globalEpoch int64) skillReportResp {
 	if rec.SkillID == "" || runID == "" {
-		return
+		return skillReportResp{OK: false, ErrorCode: "invalid_args"}
 	}
 	params := map[string]any{
 		"skill_id":     rec.SkillID,
@@ -831,7 +886,15 @@ func (a *App) callSkillReport(ctx context.Context, caller rpcCaller, ttl int64, 
 		"borrowed":     rec.Borrowed,
 		"share_id":     rec.ShareID,
 	}
-	_, _ = a.callPhoneRPCBudget(ctx, "skill_report", params, caller, ttl, 4000)
+	raw, err := a.callPhoneRPCBudget(ctx, "skill_report", params, caller, ttl, 4000)
+	if err != nil {
+		return skillReportResp{OK: false, ErrorCode: "rpc_error"}
+	}
+	var resp skillReportResp
+	if json.Unmarshal(raw, &resp) != nil {
+		return skillReportResp{OK: false, ErrorCode: "bad_response"}
+	}
+	return resp
 }
 
 // attachSkillMeta 将受信任的内部技能校验元数据注入发往 Android 的动作参数中，Android 在动作前复核代次与授权。

@@ -116,6 +116,7 @@ func locateSkillTarget(nodes []treeNode, target skillTarget) (matched treeNode, 
 		roleOK := role == target.Role ||
 			(target.Role == "search_entry" && (role == "button" || role == "search_editor")) ||
 			(target.Role == "nav_item" && (role == "button" || role == "tab")) ||
+			(target.Role == "tab" && (role == "nav_item" || role == "button")) ||
 			(target.Role == "button" && (role == "nav_item" || role == "tab"))
 		if !roleOK {
 			continue
@@ -308,10 +309,15 @@ func verifyTargetPageReached(screen map[string]any, expectedPkg, pageKey string,
 			return true, "anchors_verified"
 		}
 	}
-	// 2. 语义页标题/稳定容器锚点核对（对自绘正文仅剩标题或特定容器的订单页/收件箱页，必须存在明确的页面标题/ID 锚点，
-	//    绝不把纯空容器或任意 RecyclerView 当作到达证明）
+	// 2. 语义页标题/稳定容器锚点与组合结构证据核对
+	//    硬底线：空树、仅任意滚动容器、首页/个人中心底栏均绝不放行。
 	hasSpecificPageAnchor := false
 	hasTargetContainer := false
+	hasBottomHomeTab := false
+	hasBottomCartTab := false
+	hasProductBuyBtn := false
+	orderSignals := map[string]bool{}
+	inboxSignals := map[string]bool{}
 	for _, n := range nodes {
 		res := strings.ToLower(sanitizeSkillResID(n.ResID))
 		lbl := strings.ToLower(strings.TrimSpace(n.label()))
@@ -320,16 +326,62 @@ func verifyTargetPageReached(screen map[string]any, expectedPkg, pageKey string,
 			strings.Contains(res, "order") || strings.Contains(res, "inbox") || strings.Contains(res, "mail") {
 			hasTargetContainer = true
 		}
+		// 识别电商主底栏与商品详情页，避免把首页/个人中心/商详误判为订单列表页
+		if lbl == "首页" || lbl == "home" {
+			hasBottomHomeTab = true
+		}
+		if lbl == "购物车" || lbl == "cart" {
+			hasBottomCartTab = true
+		}
+		if lbl == "加入购物车" || lbl == "立即购买" || lbl == "领券购买" || lbl == "add to cart" || lbl == "buy now" {
+			hasProductBuyBtn = true
+		}
 		switch pageKey {
 		case "orders_list":
-			if strings.Contains(res, "order_list") || strings.Contains(res, "my_orders") || strings.Contains(res, "orders_container") ||
-				lbl == "我的订单" || lbl == "全部订单" || lbl == "订单列表" || lbl == "订单" || lbl == "my orders" || lbl == "orders" {
+			if strings.Contains(res, "order_list") || strings.Contains(res, "my_orders") ||
+				strings.Contains(res, "orders_container") || strings.Contains(res, "order_tab") ||
+				strings.Contains(res, "order_search") || strings.Contains(res, "order_page") ||
+				lbl == "我的订单" || lbl == "全部订单" || lbl == "订单列表" || lbl == "订单" ||
+				lbl == "my orders" || lbl == "orders" || lbl == "订单中心" ||
+				strings.Contains(lbl, "搜索我的订单") || strings.Contains(lbl, "搜索订单") || strings.Contains(lbl, "搜订单") {
 				hasSpecificPageAnchor = true
+			}
+			// 订单列表页组合语义信号（适配京东/淘宝/小象等自绘列表仅剩顶部状态栏或操作按钮的场景）
+			switch {
+			case lbl == "待付款" || lbl == "待支付":
+				orderSignals["unpaid"] = true
+			case lbl == "待发货":
+				orderSignals["unshipped"] = true
+			case lbl == "待收货" || lbl == "待收货/使用":
+				orderSignals["receiving"] = true
+			case lbl == "待使用":
+				orderSignals["to_use"] = true
+			case lbl == "待评价" || lbl == "评价":
+				orderSignals["to_review"] = true
+			case lbl == "退换/售后" || lbl == "退款/售后" || lbl == "售后":
+				orderSignals["after_sale"] = true
+			case strings.Contains(lbl, "查看物流") || strings.Contains(lbl, "确认收货") ||
+				strings.Contains(lbl, "再次购买") || strings.Contains(lbl, "催发货") ||
+				strings.Contains(lbl, "订单编号") || strings.Contains(lbl, "实付款"):
+				orderSignals["order_action:"+lbl] = true
 			}
 		case "inbox_list":
 			if strings.Contains(res, "inbox") || strings.Contains(res, "mail_list") || strings.Contains(res, "message_list") ||
-				lbl == "收件箱" || lbl == "inbox" || lbl == "重点" || lbl == "focused" {
+				lbl == "收件箱" || lbl == "inbox" || lbl == "重点" || lbl == "focused" ||
+				lbl == "全部邮件" || lbl == "未读邮件" || strings.Contains(lbl, "搜索邮件") {
 				hasSpecificPageAnchor = true
+			}
+			switch {
+			case lbl == "未读" || lbl == "unread":
+				inboxSignals["unread"] = true
+			case lbl == "其他" || lbl == "other":
+				inboxSignals["other"] = true
+			case lbl == "已发送" || lbl == "sent":
+				inboxSignals["sent"] = true
+			case lbl == "草稿" || lbl == "drafts":
+				inboxSignals["drafts"] = true
+			case lbl == "已标记" || lbl == "flagged":
+				inboxSignals["flagged"] = true
 			}
 		case "search_results":
 			if strings.Contains(res, "search_result") || strings.Contains(res, "result_list") {
@@ -341,11 +393,19 @@ func verifyTargetPageReached(screen map[string]any, expectedPkg, pageKey string,
 			}
 		}
 	}
-	if hasSpecificPageAnchor {
+	isMainHomeOrProfile := hasBottomHomeTab && hasBottomCartTab
+	if hasSpecificPageAnchor && !(pageKey == "orders_list" && isMainHomeOrProfile) {
 		return true, "page_anchor_verified"
 	}
+	// 组合证据核验：排除主底栏（首页/个人中心）和商品详情页后，命中 >=2 个独立订单/收件箱语义信号即确认到达
+	if pageKey == "orders_list" && !isMainHomeOrProfile && !hasProductBuyBtn && len(orderSignals) >= 2 {
+		return true, "orders_signals_verified"
+	}
+	if pageKey == "inbox_list" && len(inboxSignals) >= 2 {
+		return true, "inbox_signals_verified"
+	}
 	// 经过已核实入口导航 + 窗口切换 + 目标页特有容器结构（不能只是裸 ScrollView/RecyclerView）
-	if navigatedFromVerifiedEntry && hasTargetContainer {
+	if navigatedFromVerifiedEntry && hasTargetContainer && !isMainHomeOrProfile {
 		for _, n := range nodes {
 			res := strings.ToLower(sanitizeSkillResID(n.ResID))
 			if (pageKey == "orders_list" && strings.Contains(res, "order")) ||

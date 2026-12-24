@@ -60,7 +60,7 @@ func selectSkillCandidate(lookup skillLookupResp, screen map[string]any, req *sk
 		if effectivePkg != "" && !strings.EqualFold(rec.AppPackage, effectivePkg) {
 			continue
 		}
-		if rec.DisplayMode != req.DisplayMode || rec.Intent != req.Intent {
+		if rec.DisplayMode != req.DisplayMode || !skillIntentCompatible(rec.Intent, req.Intent) {
 			continue
 		}
 		if req.PageKey != "" && rec.PageKey != "" && rec.PageKey != req.PageKey {
@@ -120,11 +120,20 @@ func selectSkillCandidate(lookup skillLookupResp, screen map[string]any, req *sk
 	return res
 }
 
+// skillIntentCompatible 允许 navigate_and_capture 复用同页面已验证的 open_readonly_page 导航路线
+// （截图权限仍严格由机主 capture_allowed、目标页核验与帧新鲜度守卫单独校验）。
+func skillIntentCompatible(recIntent, reqIntent string) bool {
+	if recIntent == reqIntent {
+		return true
+	}
+	return reqIntent == skillIntentNavCapture && recIntent == skillIntentOpenPage
+}
+
 func skillMetadataMatches(rec skillRecord, pkg string, req *skillRequest, appVersion, locale string) bool {
 	if pkg != "" && !strings.EqualFold(rec.AppPackage, pkg) {
 		return false
 	}
-	if rec.DisplayMode != req.DisplayMode || rec.Intent != req.Intent {
+	if rec.DisplayMode != req.DisplayMode || !skillIntentCompatible(rec.Intent, req.Intent) {
 		return false
 	}
 	if req.PageKey != "" && rec.PageKey != "" && rec.PageKey != req.PageKey {

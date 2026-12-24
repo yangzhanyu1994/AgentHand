@@ -11,20 +11,30 @@ type observedSkillStep struct {
 	Target *skillTarget
 }
 
+// skillLearnSummary 记录本次运行结束后的学习与影子验证进展（脱敏状态枚举，供 skill_metrics 透出给调用端）。
+type skillLearnSummary struct {
+	State         string
+	SkillID       string
+	ShadowMatches int
+	Outcome       string
+	PrunedSteps   int
+}
+
 // skillObserver 内存级自主学习与影子验证观察器。
 // 生命周期严格绑定单次运行，绝不序列化到 agentSession、日志或 trace。
 type skillObserver struct {
-	enabled      bool
-	lookup       skillLookupResp
-	req          *skillRequest
-	appPackage   string
-	steps        []observedSkillStep
-	tainted      bool
-	taintReason  string
-	shadowCand   *skillRecord
-	shadowStep   int
-	shadowFailed bool
-	verifiedDone bool
+	enabled       bool
+	lookup        skillLookupResp
+	req           *skillRequest
+	appPackage    string
+	steps         []observedSkillStep
+	reachedSteps  []observedSkillStep
+	reachedScreen map[string]any
+	prunedSteps   int
+	tainted       bool
+	taintReason   string
+	shadowCand    *skillRecord
+	verifiedDone  bool
 }
 
 func newSkillObserver(lookup skillLookupResp, req *skillRequest, appPkg string, shadow *skillRecord) *skillObserver {
@@ -47,16 +57,54 @@ func (o *skillObserver) markTainted(reason string) {
 	if o == nil {
 		return
 	}
+	// 若已通过干净导航主干到达目标页，后续在目标页上的视觉看图/翻页/详情弹窗不污染已定格的导航主干
+	if len(o.reachedSteps) > 0 && (reason == "vision_coords" || reason == "too_many_steps") {
+		return
+	}
 	o.tainted = true
 	if o.taintReason == "" {
 		o.taintReason = reason
 	}
-	o.shadowFailed = true
 }
 
-// observeClick 观察一次已通过校验的点击动作，仅提取脱敏结构并推进影子验证（绝不产生额外操作）。
+// hasReachedBackbone 返回是否已定格到达目标页的干净导航主干。
+func (o *skillObserver) hasReachedBackbone() bool {
+	return o != nil && len(o.reachedSteps) > 0
+}
+
+// isPopupDismissLabel 识别常见的广告/物流/提示弹窗关闭按钮，避免混入导航主干。
+func isPopupDismissLabel(lbl string) bool {
+	l := strings.ToLower(strings.TrimSpace(lbl))
+	if l == "" {
+		return false
+	}
+	switch l {
+	case "关闭", "取消", "跳过", "暂不", "以后再说", "我知道了", "知道了", "不再提示", "忽略", "稍后再说", "收起",
+		"close", "cancel", "skip", "dismiss", "got it", "later", "not now":
+		return true
+	}
+	return false
+}
+
+// observeBack 当模型走错分支后执行 back 返回时，裁剪栈顶的误入导航步（主干去噪）。
+func (o *skillObserver) observeBack() {
+	if o == nil || !o.enabled || o.tainted || len(o.reachedSteps) > 0 {
+		return
+	}
+	if len(o.steps) > 0 && o.steps[len(o.steps)-1].Op == "tap_nav" {
+		o.steps = o.steps[:len(o.steps)-1]
+		o.prunedSteps++
+	}
+}
+
+// observeClick 观察一次已通过校验的点击动作，提取脱敏导航主干并过滤弹窗/重复噪声（绝不产生额外操作）。
 func (o *skillObserver) observeClick(beforeScreen map[string]any, node treeNode, allNodes []treeNode, pkgAfter string) {
 	if o == nil || !o.enabled || o.tainted {
+		return
+	}
+	if len(o.reachedSteps) > 0 {
+		// 到达目标页后的页内操作（如点开物流弹窗再关闭）不再追加到导航主干
+		o.prunedSteps++
 		return
 	}
 	if pkgAfter != "" && o.appPackage != "" && !strings.EqualFold(pkgAfter, o.appPackage) {
@@ -67,7 +115,11 @@ func (o *skillObserver) observeClick(beforeScreen map[string]any, node treeNode,
 		o.markTainted("sensitive_node")
 		return
 	}
-	lbl := strings.ToLower(node.label())
+	lbl := strings.ToLower(strings.TrimSpace(node.label()))
+	if isPopupDismissLabel(lbl) {
+		o.prunedSteps++
+		return
+	}
 	if isHighRiskSkillGoal(lbl) || isSendMessageButton(node) {
 		o.markTainted("high_risk_click")
 		return
@@ -79,11 +131,38 @@ func (o *skillObserver) observeClick(beforeScreen map[string]any, node treeNode,
 	} else if target.Role == "button" && (lbl == "搜索" || lbl == "search" || lbl == "找一找") {
 		op = "submit_search"
 	}
-	// 合并连续重复点击同一搜索入口
-	if len(o.steps) > 0 && o.steps[len(o.steps)-1].Op == op && op == "open_search" {
-		return
+	// 合并连续重复点击同一控件（去抖）
+	if len(o.steps) > 0 {
+		last := o.steps[len(o.steps)-1]
+		if last.Op == op && (op == "open_search" || sameObservedTarget(last.Target, &target)) {
+			o.prunedSteps++
+			return
+		}
 	}
 	o.recordStep(observedSkillStep{Op: op, Target: &target})
+}
+
+// observeScreenAfterStep 在步骤执行后检查是否已首次到达目标只读页；若是则定格纯净导航主干。
+func (o *skillObserver) observeScreenAfterStep(afterScreen map[string]any) {
+	if o == nil || !o.enabled || o.tainted || len(o.reachedSteps) > 0 || o.req == nil || len(o.steps) == 0 {
+		return
+	}
+	if o.req.Intent != skillIntentOpenPage && o.req.Intent != skillIntentNavCapture {
+		return
+	}
+	if reached, _ := verifyTargetPageReached(afterScreen, o.appPackage, o.req.PageKey, nil, true); reached {
+		cp := make([]observedSkillStep, len(o.steps))
+		copy(cp, o.steps)
+		o.reachedSteps = cp
+		o.reachedScreen = afterScreen
+	}
+}
+
+func sameObservedTarget(a, b *skillTarget) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Role == b.Role && a.ResID != "" && strings.EqualFold(a.ResID, b.ResID)
 }
 
 // observeSearchInput 观察一次搜索关键词输入：把实际关键词替换为参数引用，合并连续输入更新。
@@ -130,39 +209,66 @@ func (o *skillObserver) recordStep(st observedSkillStep) {
 		return
 	}
 	o.steps = append(o.steps, st)
-	// 影子验证：仅比对预测步骤与实际步骤是否一致，绝不额外点击
-	if o.shadowCand != nil && !o.shadowFailed {
-		if o.shadowStep >= len(o.shadowCand.Template.Steps) {
-			o.shadowFailed = true
-			return
+}
+
+// matchShadowCandidate 在轨迹去噪提纯完成后，用干净主干比对影子候选模板，避免中途误点再回退破坏影子匹配。
+func matchShadowCandidate(cand *skillRecord, cleanSteps []observedSkillStep) bool {
+	if cand == nil || len(cleanSteps) == 0 {
+		return false
+	}
+	wantSteps := cand.Template.Steps
+	si := 0
+	for _, st := range cleanSteps {
+		if si >= len(wantSteps) {
+			return false
 		}
-		want := o.shadowCand.Template.Steps[o.shadowStep]
+		want := wantSteps[si]
 		if want.Op != st.Op {
-			// 允许候选含 submit_search 而本次输入法直接提交跳过了 submit_search
-			if want.Op == "submit_search" && o.shadowStep+1 < len(o.shadowCand.Template.Steps) &&
-				o.shadowCand.Template.Steps[o.shadowStep+1].Op == st.Op {
-				o.shadowStep++
-				want = o.shadowCand.Template.Steps[o.shadowStep]
+			if want.Op == "submit_search" && si+1 < len(wantSteps) && wantSteps[si+1].Op == st.Op {
+				si++
+				want = wantSteps[si]
 			} else {
-				o.shadowFailed = true
-				return
+				return false
 			}
 		}
 		if want.Target != nil && st.Target != nil {
 			if want.Target.ResID != "" && st.Target.ResID != "" && !strings.EqualFold(want.Target.ResID, st.Target.ResID) {
-				o.shadowFailed = true
-				return
+				return false
 			}
 			if want.Target.Role != st.Target.Role {
-				o.shadowFailed = true
-				return
+				return false
 			}
 		}
-		o.shadowStep++
+		si++
+	}
+	remaining := len(wantSteps) - si
+	return remaining == 0 || (remaining == 1 && wantSteps[si].Op == "capture_current_view")
+}
+
+func formatSkillProgressState(state string, shadowMatches int) string {
+	switch state {
+	case "enabled":
+		return "enabled"
+	case "ready_to_enable":
+		return "ready_to_enable"
+	case "candidate", "pending_verify":
+		if shadowMatches >= 2 {
+			return "shadow_2"
+		}
+		if shadowMatches == 1 {
+			return "shadow_1"
+		}
+		return "candidate"
+	default:
+		if state == "" {
+			return "none"
+		}
+		return state
 	}
 }
 
-// finalize 在普通 phone_agent 运行结束且具备明确验证成功证据时，完成影子验证上报或提交脱敏候选模板。
+// finalize 在普通 phone_agent 运行结束且具备明确验证成功证据时，完成影子验证上报或提交脱敏候选模板，
+// 并返回脱敏学习进度摘要供 skill_metrics 透出给调用端。
 func (o *skillObserver) finalize(
 	ctx context.Context,
 	app *App,
@@ -173,33 +279,91 @@ func (o *skillObserver) finalize(
 	durationMs int64,
 	llmCalls int,
 	finalScreen map[string]any,
-) {
-	if o == nil || !o.enabled || o.tainted || status != "done" || !hasVerifiedEvidence || o.req == nil {
-		return
+) skillLearnSummary {
+	if o == nil {
+		return skillLearnSummary{State: "none", Outcome: "no_observer"}
+	}
+	sum := skillLearnSummary{
+		State:       "none",
+		PrunedSteps: o.prunedSteps,
+	}
+	if o.shadowCand != nil {
+		sum.SkillID = o.shadowCand.SkillID
+		sum.ShadowMatches = o.shadowCand.ShadowMatches
+		sum.State = formatSkillProgressState(o.shadowCand.State, o.shadowCand.ShadowMatches)
+	}
+	if !o.enabled {
+		sum.Outcome = "learn_disabled"
+		return sum
+	}
+	if o.tainted {
+		sum.State = "tainted"
+		sum.Outcome = "tainted:" + firstNonEmpty(o.taintReason, "dirty_trace")
+		return sum
+	}
+	if status != "done" || !hasVerifiedEvidence || o.req == nil {
+		sum.Outcome = "unverified_result"
+		return sum
 	}
 	if app.isPaused() || app.callerRevoked(caller) {
-		return
+		sum.Outcome = "revoked"
+		return sum
 	}
-	// 1. 影子验证通过上报（按根任务 run_id 去重）
-	if o.shadowCand != nil && !o.shadowFailed && o.shadowStep > 0 {
-		remaining := len(o.shadowCand.Template.Steps) - o.shadowStep
-		// 允许末尾 capture_current_view 或可省略 submit_search
-		if remaining == 0 || (remaining == 1 && o.shadowCand.Template.Steps[o.shadowStep].Op == "capture_current_view") {
-			app.callSkillReport(ctx, caller, ttl, *o.shadowCand, o.req.RootRunID, "shadow_match", -1, durationMs, llmCalls, o.lookup.GrantEpoch, o.lookup.GlobalEpoch)
-			return
+	cleanSteps := o.effectiveSteps()
+	targetScreen := o.effectiveFinalScreen(finalScreen)
+
+	// 1. 影子验证通过上报（使用去噪后的纯净主干比对，按根任务 run_id 去重）
+	if o.shadowCand != nil && matchShadowCandidate(o.shadowCand, cleanSteps) {
+		rep := app.callSkillReport(ctx, caller, ttl, *o.shadowCand, o.req.RootRunID, "shadow_match", -1, durationMs, llmCalls, o.lookup.GrantEpoch, o.lookup.GlobalEpoch)
+		if rep.OK {
+			sum.SkillID = o.shadowCand.SkillID
+			sum.ShadowMatches = rep.ShadowMatches
+			sum.State = formatSkillProgressState(rep.State, rep.ShadowMatches)
+			sum.Outcome = "shadow_match"
+			return sum
 		}
+		sum.Outcome = "shadow_report_failed:" + firstNonEmpty(rep.ErrorCode, "unknown")
+		return sum
 	}
 
 	// 2. 提取全新脱敏候选模板提交给 Android（只合并候选，绝不替机主授权或启用）
-	tpl, ok := o.buildCandidateTemplate(finalScreen)
+	tpl, ok := o.buildCandidateTemplate(targetScreen)
 	if !ok {
-		return
+		sum.Outcome = "no_clean_backbone"
+		return sum
 	}
-	app.callSkillPropose(ctx, caller, ttl, tpl, "auto_learn", o.req.RootRunID, o.lookup.GrantEpoch, o.lookup.GlobalEpoch, o.lookup.AppVersion)
+	prop := app.callSkillPropose(ctx, caller, ttl, tpl, "auto_learn", o.req.RootRunID, o.lookup.GrantEpoch, o.lookup.GlobalEpoch, o.lookup.AppVersion)
+	if prop.OK {
+		sum.SkillID = prop.SkillID
+		sum.State = formatSkillProgressState(firstNonEmpty(prop.State, "candidate"), sum.ShadowMatches)
+		if prop.Revision > 1 {
+			sum.Outcome = "merged"
+		} else {
+			sum.Outcome = "proposed"
+		}
+		return sum
+	}
+	sum.Outcome = "propose_rejected:" + firstNonEmpty(prop.ErrorCode, "unknown")
+	return sum
+}
+
+func (o *skillObserver) effectiveSteps() []observedSkillStep {
+	if len(o.reachedSteps) > 0 {
+		return o.reachedSteps
+	}
+	return o.steps
+}
+
+func (o *skillObserver) effectiveFinalScreen(finalScreen map[string]any) map[string]any {
+	if o.reachedScreen != nil {
+		return o.reachedScreen
+	}
+	return finalScreen
 }
 
 func (o *skillObserver) buildCandidateTemplate(finalScreen map[string]any) (skillTemplate, bool) {
-	if o.tainted || len(o.steps) == 0 || o.req == nil {
+	steps := o.effectiveSteps()
+	if o.tainted || len(steps) == 0 || o.req == nil {
 		return skillTemplate{}, false
 	}
 	tpl := skillTemplate{
@@ -214,7 +378,7 @@ func (o *skillObserver) buildCandidateTemplate(finalScreen map[string]any) (skil
 	case skillIntentSearchList:
 		hasFill := false
 		hasRead := false
-		for _, s := range o.steps {
+		for _, s := range steps {
 			step := skillStep{Op: s.Op, Target: s.Target}
 			switch s.Op {
 			case "open_search":
@@ -240,18 +404,21 @@ func (o *skillObserver) buildCandidateTemplate(finalScreen map[string]any) (skil
 			"limit":   {Type: "integer", Min: skillMinListLimit, Max: skillMaxListLimit},
 		}
 	case skillIntentOpenPage:
-		for _, s := range o.steps {
+		for _, s := range steps {
 			if s.Op != "tap_nav" {
 				return skillTemplate{}, false
 			}
 			tpl.Steps = append(tpl.Steps, skillStep{Op: s.Op, Target: s.Target})
 		}
 		tpl.Anchors = extractPageAnchors(finalScreen)
+		// 自绘页若确实无静态 res_id 锚点但已通过语义组合验证，也允许保存无静态 res_id 的干净导航主干
 		if len(tpl.Anchors) == 0 {
-			return skillTemplate{}, false
+			if reached, _ := verifyTargetPageReached(finalScreen, o.appPackage, o.req.PageKey, nil, true); !reached {
+				return skillTemplate{}, false
+			}
 		}
 	case skillIntentNavCapture:
-		for _, s := range o.steps {
+		for _, s := range steps {
 			if s.Op != "tap_nav" {
 				return skillTemplate{}, false
 			}
@@ -260,7 +427,9 @@ func (o *skillObserver) buildCandidateTemplate(finalScreen map[string]any) (skil
 		tpl.Steps = append(tpl.Steps, skillStep{Op: "capture_current_view", Expect: "verified_target_viewport"})
 		tpl.Anchors = extractPageAnchors(finalScreen)
 		if len(tpl.Anchors) == 0 {
-			return skillTemplate{}, false
+			if reached, _ := verifyTargetPageReached(finalScreen, o.appPackage, o.req.PageKey, nil, true); !reached {
+				return skillTemplate{}, false
+			}
 		}
 	default:
 		return skillTemplate{}, false
@@ -277,7 +446,7 @@ func extractPageAnchors(screen map[string]any) []skillTarget {
 		return nil
 	}
 	nodes := parseTreeNodes(screenTreeText(screen))
-	var out []skillTarget
+	var primary, fallback []skillTarget
 	seen := map[string]bool{}
 	for _, n := range nodes {
 		rid := sanitizeSkillResID(n.ResID)
@@ -285,18 +454,27 @@ func extractPageAnchors(screen map[string]any) []skillTarget {
 			continue
 		}
 		role := classifySkillNodeRole(n)
-		if role != "header" && role != "list" && role != "tab" && role != "nav_item" {
-			continue
-		}
 		key := role + ":" + rid
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		out = append(out, skillTarget{ResID: rid, Role: role})
-		if len(out) >= 2 {
-			break
+		if role == "header" || role == "list" || role == "tab" || role == "nav_item" {
+			primary = append(primary, skillTarget{ResID: rid, Role: role})
+			if len(primary) >= 2 {
+				return primary
+			}
+		} else if role == "button" || role == "container" {
+			if len(fallback) < 2 {
+				fallback = append(fallback, skillTarget{ResID: rid, Role: role})
+			}
 		}
 	}
-	return out
+	for _, f := range fallback {
+		if len(primary) >= 2 {
+			break
+		}
+		primary = append(primary, f)
+	}
+	return primary
 }
