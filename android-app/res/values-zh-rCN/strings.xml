@@ -874,4 +874,8 @@
     <string name="skill_err_invalid">参数无效或该应用不允许授权</string>
     <string name="skill_err_not_ready">尚未完成录制，请先操作目标应用后点「完成教学」</string>
     <string name="skill_err_no_steps">未记录到有效点击步骤，请重新演示</string>
+    <string name="skill_pick_apps_multi_btn">点此勾选手机应用（可多选）</string>
+    <string name="skill_pick_apps_selected_fmt">已选 %1$d 个应用：%2$s</string>
+    <string name="skill_pick_apps_count_fmt">已勾选 %1$d 个应用</string>
+    <string name="skill_grant_saved_batch_toast">已为 %1$d 个应用保存授权</string>
 </resources>

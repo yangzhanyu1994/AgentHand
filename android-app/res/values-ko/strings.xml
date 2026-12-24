@@ -873,4 +873,8 @@
     <string name="skill_err_invalid">잘못된 설정이거나 허용되지 않는 앱입니다</string>
     <string name="skill_err_not_ready">녹화가 아직 완료되지 않았습니다</string>
     <string name="skill_err_no_steps">유효한 동작이 기록되지 않았습니다. 다시 시연해 주세요</string>
+    <string name="skill_pick_apps_multi_btn">앱 선택하기 (다중 선택 가능)</string>
+    <string name="skill_pick_apps_selected_fmt">%1$d개 선택됨: %2$s</string>
+    <string name="skill_pick_apps_count_fmt">앱 %1$d개 선택됨</string>
+    <string name="skill_grant_saved_batch_toast">앱 %1$d개의 권한을 저장했습니다</string>
 </resources>

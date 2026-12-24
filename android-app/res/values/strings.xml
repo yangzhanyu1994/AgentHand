@@ -883,4 +883,8 @@
     <string name="skill_err_invalid">Invalid settings or app not permitted</string>
     <string name="skill_err_not_ready">Recording not finished yet. Tap Finish teaching first.</string>
     <string name="skill_err_no_steps">No valid taps recorded, please try again</string>
+    <string name="skill_pick_apps_multi_btn">Tap to check apps (multi-select)</string>
+    <string name="skill_pick_apps_selected_fmt">%1$d selected: %2$s</string>
+    <string name="skill_pick_apps_count_fmt">%1$d apps checked</string>
+    <string name="skill_grant_saved_batch_toast">Saved grants for %1$d apps</string>
 </resources>

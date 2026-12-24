@@ -546,7 +546,7 @@ public final class SkillMemoryUi {
         });
     }
 
-    /** 新增或编辑应用授权弹窗：点选手机应用 + 下拉选助手 + 默认勾好学习与复用。 */
+    /** 新增或编辑应用授权弹窗：新增时支持复选框多选批量授权，编辑时修改单条权限。 */
     private static void showGrantDialog(Activity activity, List<ClientOption> clients,
                                         JSONObject existingGrant, Runnable refresh) {
         List<ClientOption> effectiveClients = new ArrayList<>();
@@ -572,15 +572,29 @@ public final class SkillMemoryUi {
         int p = dp(activity, 16);
         form.setPadding(p, p, p, p);
 
-        final String[] selectedPkg = {existingGrant != null ? existingGrant.optString("app_package", "") : ""};
-        String initBtnText = selectedPkg[0].isEmpty()
-                ? activity.getString(R.string.skill_pick_app_btn)
-                : (resolveAppLabel(activity, selectedPkg[0]) + " (" + selectedPkg[0] + ")");
-        Button pickAppBtn = pickerButton(activity, initBtnText);
-        pickAppBtn.setOnClickListener(v -> showAppPickerDialog(activity, item -> {
-            selectedPkg[0] = item.packageName;
-            pickAppBtn.setText(item.label + " (" + item.packageName + ")");
-        }));
+        final boolean isEdit = existingGrant != null;
+        final Set<String> selectedPkgs = new java.util.LinkedHashSet<>();
+        if (isEdit) {
+            String existPkg = existingGrant.optString("app_package", "");
+            if (!existPkg.isEmpty()) selectedPkgs.add(existPkg);
+        }
+
+        Button pickAppBtn = pickerButton(activity, formatSelectedAppsSummary(activity, selectedPkgs));
+        pickAppBtn.setOnClickListener(v -> {
+            if (isEdit) {
+                showAppPickerDialog(activity, item -> {
+                    selectedPkgs.clear();
+                    selectedPkgs.add(item.packageName);
+                    pickAppBtn.setText(formatSelectedAppsSummary(activity, selectedPkgs));
+                });
+            } else {
+                showMultiAppPickerDialog(activity, selectedPkgs, updated -> {
+                    selectedPkgs.clear();
+                    selectedPkgs.addAll(updated);
+                    pickAppBtn.setText(formatSelectedAppsSummary(activity, selectedPkgs));
+                });
+            }
+        });
         form.addView(pickAppBtn);
 
         form.addView(label(activity, activity.getString(R.string.skill_pick_client_label), 12, TEXT_DIM, true), topMargin(activity, 12));
@@ -631,8 +645,7 @@ public final class SkillMemoryUi {
                 .create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String pkg = selectedPkg[0];
-            if (pkg.isEmpty()) {
+            if (selectedPkgs.isEmpty()) {
                 Toast.makeText(activity, R.string.skill_pick_app_none, Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -645,15 +658,132 @@ public final class SkillMemoryUi {
             List<String> pages = new ArrayList<>();
             if (ordersCapture.isChecked()) pages.add("orders_list");
             if (inboxCapture.isChecked()) pages.add("inbox_list");
-            long ep = SkillStore.get(activity).setGrant(chosen.id, pkg, dm, learnBox.isChecked(), replayBox.isChecked(), pages);
-            if (ep <= 0) {
-                showFriendlyError(activity, SkillStore.get(activity).isAppBlocked(pkg) ? "protected_app" : "invalid_or_blocked");
+
+            SkillStore store = SkillStore.get(activity);
+            int savedCount = 0;
+            String lastErr = "";
+            for (String pkg : selectedPkgs) {
+                long ep = store.setGrant(chosen.id, pkg, dm, learnBox.isChecked(), replayBox.isChecked(), pages);
+                if (ep > 0) {
+                    savedCount++;
+                } else {
+                    lastErr = store.isAppBlocked(pkg) ? "protected_app" : "invalid_or_blocked";
+                }
+            }
+            if (savedCount == 0) {
+                showFriendlyError(activity, lastErr.isEmpty() ? "invalid_or_blocked" : lastErr);
                 return;
             }
-            Toast.makeText(activity, R.string.skill_grant_saved_toast, Toast.LENGTH_SHORT).show();
+            if (savedCount == 1) {
+                Toast.makeText(activity, R.string.skill_grant_saved_toast, Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(activity, activity.getString(R.string.skill_grant_saved_batch_toast, savedCount), Toast.LENGTH_SHORT).show();
+            }
             dialog.dismiss();
             refresh.run();
         });
+    }
+
+    private static String formatSelectedAppsSummary(Context ctx, Set<String> pkgs) {
+        if (pkgs == null || pkgs.isEmpty()) {
+            return ctx.getString(R.string.skill_pick_apps_multi_btn);
+        }
+        List<String> names = new ArrayList<>();
+        for (String pkg : pkgs) {
+            names.add(resolveAppLabel(ctx, pkg));
+            if (names.size() >= 3) break;
+        }
+        String joined = TextUtils.join("、", names);
+        if (pkgs.size() > 3) joined += "…";
+        return ctx.getString(R.string.skill_pick_apps_selected_fmt, pkgs.size(), joined);
+    }
+
+    private interface OnMultiAppsPicked {
+        void onPicked(Set<String> packages);
+    }
+
+    /** 复选框多选应用弹窗：支持实时搜索且不丢失已勾选项，自动过滤敏感禁区应用。 */
+    private static void showMultiAppPickerDialog(Activity activity, Set<String> initialSelected,
+                                                 OnMultiAppsPicked callback) {
+        List<AppItem> allApps = loadSelectableApps(activity);
+        Set<String> working = new java.util.LinkedHashSet<>();
+        if (initialSelected != null) working.addAll(initialSelected);
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(activity, 12);
+        box.setPadding(p, p, p, p);
+
+        EditText search = new EditText(activity);
+        search.setHint(R.string.skill_pick_app_search_hint);
+        search.setSingleLine(true);
+        box.addView(search);
+
+        TextView countLabel = label(activity, activity.getString(R.string.skill_pick_apps_count_fmt, working.size()), 12, TEXT_DIM, true);
+        box.addView(countLabel, topMargin(activity, 6));
+
+        List<AppItem> filtered = new ArrayList<>(allApps);
+        ArrayAdapter<AppItem> adapter = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_multiple_choice, filtered);
+        ListView listView = new ListView(activity);
+        listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        listView.setAdapter(adapter);
+
+        Runnable syncChecks = () -> {
+            for (int i = 0; i < filtered.size(); i++) {
+                listView.setItemChecked(i, working.contains(filtered.get(i).packageName));
+            }
+            countLabel.setText(activity.getString(R.string.skill_pick_apps_count_fmt, working.size()));
+        };
+        syncChecks.run();
+
+        TextView emptyView = label(activity, activity.getString(R.string.skill_pick_app_empty), 13, TEXT_DIM, false);
+        emptyView.setPadding(p, p, p, p);
+        emptyView.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
+        box.addView(emptyView);
+        box.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 340)));
+
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= filtered.size()) return;
+            String pkg = filtered.get(position).packageName;
+            if (listView.isItemChecked(position)) {
+                working.add(pkg);
+            } else {
+                working.remove(pkg);
+            }
+            countLabel.setText(activity.getString(R.string.skill_pick_apps_count_fmt, working.size()));
+        });
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                String q = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                filtered.clear();
+                for (AppItem it : allApps) {
+                    if (q.isEmpty()
+                            || it.label.toLowerCase(Locale.ROOT).contains(q)
+                            || it.packageName.toLowerCase(Locale.ROOT).contains(q)) {
+                        filtered.add(it);
+                    }
+                }
+                emptyView.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
+                adapter.notifyDataSetChanged();
+                syncChecks.run();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
+
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.skill_pick_app_title)
+                .setView(box)
+                .setPositiveButton(android.R.string.ok, (d, w) -> callback.onPicked(working))
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
     }
 
     private interface OnAppPicked {

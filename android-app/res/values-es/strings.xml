@@ -880,4 +880,8 @@
     <string name="skill_err_invalid">Configuración inválida o app no permitida</string>
     <string name="skill_err_not_ready">Aún no se ha finalizado la grabación</string>
     <string name="skill_err_no_steps">No se registraron pasos válidos, vuelve a intentarlo</string>
+    <string name="skill_pick_apps_multi_btn">Pulsa para marcar apps (selección múltiple)</string>
+    <string name="skill_pick_apps_selected_fmt">%1$d seleccionadas: %2$s</string>
+    <string name="skill_pick_apps_count_fmt">%1$d apps marcadas</string>
+    <string name="skill_grant_saved_batch_toast">Permisos guardados para %1$d apps</string>
 </resources>
