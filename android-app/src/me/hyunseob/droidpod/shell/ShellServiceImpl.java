@@ -17,7 +17,9 @@ import android.hardware.display.VirtualDisplay;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.Process;
 import android.os.SystemClock;
@@ -107,6 +109,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     private final ShellCallAudio callAudio;
     private final Map<String, String> mutedPackages = new LinkedHashMap<>();
 
+    private ClipboardManager clipboardManager;
     private ClipData savedClip;
     private boolean clipSaved;
     private String ourClipText;
@@ -660,11 +663,12 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
         KeyEvent up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP);
-        if (!inject(down, displayId, INJECT_MODE_WAIT_FOR_RESULT)) {
+        int mode = keyCode == KeyEvent.KEYCODE_PASTE ? INJECT_MODE_WAIT_FOR_FINISH : INJECT_MODE_WAIT_FOR_RESULT;
+        if (!inject(down, displayId, mode)) {
             return exec("input", "-d", String.valueOf(displayId), "keyevent", String.valueOf(keyCode)) == 0;
         }
-        return inject(up, displayId, INJECT_MODE_WAIT_FOR_RESULT)
-                || inject(up, displayId, INJECT_MODE_WAIT_FOR_RESULT);
+        return inject(up, displayId, mode)
+                || inject(up, displayId, mode);
     }
 
     @Override
@@ -813,15 +817,43 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         return exec("settings", "put", "global", key, value) == 0;
     }
 
+    /**
+     * 显式以 ShellContext（opPackageName="com.android.shell"）构造 ClipboardManager，
+     * 避免通过 systemContext 获取时因 opPackage="android" 与 uid 2000 不匹配被 AppOps 拒绝。
+     */
+    @SuppressLint("PrivateApi")
+    private ClipboardManager clipboardManager() {
+        if (clipboardManager != null) return clipboardManager;
+        Looper main = Looper.getMainLooper();
+        if (main != null) {
+            try {
+                Constructor<ClipboardManager> ctor =
+                        ClipboardManager.class.getDeclaredConstructor(Context.class, Handler.class);
+                ctor.setAccessible(true);
+                clipboardManager = ctor.newInstance(this.context, new Handler(main));
+                return clipboardManager;
+            } catch (Throwable t) {
+                Log.w(TAG, "Shell ClipboardManager reflection failed, falling back", t);
+            }
+        }
+        clipboardManager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        return clipboardManager;
+    }
+
     @Override
     public int setClipText(String text) {
         if (text == null) return CLIP_FAILED;
         synchronized (clipLock) {
             try {
-                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipboardManager cm = clipboardManager();
                 if (cm == null) return CLIP_FAILED;
                 if (!clipSaved) {
-                    savedClip = cm.getPrimaryClip();
+                    try {
+                        savedClip = cm.getPrimaryClip();
+                    } catch (Throwable ignored) {
+                        // 后台读取旧剪贴板受限时仅跳过保存，绝不阻断写入新文本
+                        savedClip = null;
+                    }
                     clipSaved = true;
                 }
                 ClipData clip = ClipData.newPlainText("DroidPod", text);
@@ -846,16 +878,17 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
         synchronized (clipLock) {
             if (!clipSaved) return true;
             try {
-                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipboardManager cm = clipboardManager();
                 if (cm == null) return false;
-                ClipData current = cm.getPrimaryClip();
+                ClipData current = null;
+                try {
+                    current = cm.getPrimaryClip();
+                } catch (Throwable ignored) {
+                }
                 if (ourClipText != null && current != null && current.getItemCount() > 0) {
                     CharSequence cur = current.getItemAt(0).getText();
                     if (cur != null && !ourClipText.equals(cur.toString())) {
                         // 用户中途复制了新内容，不覆盖用户剪贴板
-                        savedClip = null;
-                        clipSaved = false;
-                        ourClipText = null;
                         return true;
                     }
                 }
@@ -864,13 +897,14 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
                 } else if (Build.VERSION.SDK_INT >= 28) {
                     cm.clearPrimaryClip();
                 }
-                savedClip = null;
-                clipSaved = false;
-                ourClipText = null;
                 return true;
             } catch (Throwable t) {
                 Log.w(TAG, "restoreClip failed", t);
                 return false;
+            } finally {
+                savedClip = null;
+                clipSaved = false;
+                ourClipText = null;
             }
         }
     }
@@ -1564,12 +1598,7 @@ public final class ShellServiceImpl extends ShellBridge.Stub {
     }
 
     private static boolean isAllowedKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_BACK
-                || keyCode == KeyEvent.KEYCODE_HOME
-                || keyCode == KeyEvent.KEYCODE_ENTER
-                || keyCode == KeyEvent.KEYCODE_DEL
-                || keyCode == KeyEvent.KEYCODE_TAB
-                || keyCode == KeyEvent.KEYCODE_ESCAPE;
+        return keyCode == KeyEvent.KEYCODE_PASTE || ShellPolicy.isAllowedInjectKey(keyCode);
     }
 
     private static boolean isPrintableAscii(String s) {

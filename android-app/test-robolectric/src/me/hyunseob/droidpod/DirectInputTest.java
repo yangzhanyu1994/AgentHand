@@ -3,6 +3,9 @@ package me.hyunseob.droidpod;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.text.InputType;
@@ -395,5 +398,101 @@ public class DirectInputTest {
     @Test @Config(sdk = {28, 32}) public void legacyAndroidNeverUsesTheConnection() throws Exception {
         refused("no_focused_field");
         assertEquals(0, connection.reads);
+    }
+
+    @Test public void multilineChinesePasteFallbackAndRestoreClipboard() throws Exception {
+        ClipboardManager cm = (ClipboardManager) a.service.getSystemService(Context.CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("user", "original-clip"));
+        String poem = "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡";
+        Node field = Node.of("com.samsung.android.app.notes", "EditText", 0, 0, 320, 400).edit().focus();
+        a.clear().app("Samsung Notes", field);
+        a.service.captureScreen(new JSONObject());
+        ReflectionHelpers.setField(a.service, "currentEditor", null);
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("submit", false).put("text", poem);
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> {
+            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) return false;
+            if (action == AccessibilityNodeInfo.ACTION_PASTE) {
+                ClipData clip = cm.getPrimaryClip();
+                assertNotNull(clip);
+                assertTrue(clip.getItemCount() > 0);
+                field.text(clip.getItemAt(0).getText().toString());
+                return true;
+            }
+            return false;
+        });
+        JSONObject result = typeWithClock();
+        assertEquals(result.toString(), "sent", result.optString("outcome"));
+        assertEquals(result.toString(), "clipboard_paste", result.optString("method"));
+        assertTrue(result.getBoolean("value_matches"));
+        assertEquals(poem, result.getString("value"));
+        // 粘贴完成后应恢复用户原有剪贴板
+        assertEquals("original-clip", cm.getPrimaryClip().getItemAt(0).getText().toString());
+    }
+
+    @Test public void pasteFallbackAppendOnlyPastesDeltaWithoutDuplicating() throws Exception {
+        ClipboardManager cm = (ClipboardManager) a.service.getSystemService(Context.CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("user", "keep-clip"));
+        Node field = Node.of("com.samsung.android.app.notes", "EditText", 0, 0, 320, 400)
+                .edit().focus().text("第一首\n");
+        a.clear().app("Samsung Notes", field);
+        a.service.captureScreen(new JSONObject());
+        ReflectionHelpers.setField(a.service, "currentEditor", null);
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("submit", false).put("append", true).put("text", "第二首\n");
+        int[] selStart = {-1}, selEnd = {-1};
+        String[] pastedClip = {null};
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> {
+            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) return false;
+            if (action == AccessibilityNodeInfo.ACTION_SET_SELECTION) {
+                selStart[0] = args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT);
+                selEnd[0] = args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT);
+                return true;
+            }
+            if (action == AccessibilityNodeInfo.ACTION_PASTE) {
+                pastedClip[0] = cm.getPrimaryClip().getItemAt(0).getText().toString();
+                field.text(field.info.getText().toString() + pastedClip[0]);
+                return true;
+            }
+            return false;
+        });
+        JSONObject result = typeWithClock();
+        assertEquals(result.toString(), "sent", result.optString("outcome"));
+        assertEquals("clipboard_paste", result.optString("method"));
+        assertEquals(4, selStart[0]);
+        assertEquals(4, selEnd[0]);
+        assertEquals("第二首\n", pastedClip[0]);
+        assertEquals("第一首\n第二首\n", result.getString("value"));
+        assertTrue(result.getBoolean("value_matches"));
+        assertEquals("keep-clip", cm.getPrimaryClip().getItemAt(0).getText().toString());
+    }
+
+    @Test public void pasteFallbackFailureDistinguishesPasteRejectedFromPasswordField() throws Exception {
+        ClipboardManager cm = (ClipboardManager) a.service.getSystemService(Context.CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("user", "untouched"));
+        Node field = Node.of("com.samsung.android.app.notes", "EditText", 0, 0, 320, 400).edit().focus();
+        a.clear().app("Samsung Notes", field);
+        a.service.captureScreen(new JSONObject());
+        ReflectionHelpers.setField(a.service, "currentEditor", null);
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("submit", false).put("text", "测试正文");
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> false);
+        JSONObject pasteErr = typeWithClock();
+        assertEquals(pasteErr.toString(), "not_sent", pasteErr.optString("outcome"));
+        assertEquals(pasteErr.toString(), "paste_failed", pasteErr.optString("error_code"));
+        assertTrue(pasteErr.optBoolean("paste_attempted"));
+        assertEquals("action_paste_rejected", pasteErr.optString("paste_stage"));
+        assertEquals("untouched", cm.getPrimaryClip().getItemAt(0).getText().toString());
+
+        // 密码框绝不尝试剪贴板降级，仍返回 set_text_failed
+        Node pwd = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password().text("hidden");
+        a.clear().app("Login", pwd);
+        a.service.captureScreen(new JSONObject());
+        request.put("node_id", 1001).put("text", "secret");
+        shadowOf(pwd.info).setOnPerformActionListener((action, args) -> false);
+        JSONObject pwdErr = typeWithClock();
+        assertEquals(pwdErr.toString(), "set_text_failed", pwdErr.optString("error_code"));
+        assertFalse(pwdErr.optBoolean("paste_attempted", true));
+        assertEquals("untouched", cm.getPrimaryClip().getItemAt(0).getText().toString());
     }
 }

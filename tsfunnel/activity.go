@@ -140,7 +140,7 @@ var activityCodes = func() map[string]bool {
 		"no_focused_field", "no_handler", "no_ime_action", "no_incall", "no_list", "no_match", "no_screenshot",
 		"no_scroll_area", "node_disabled", "not_editable", "not_found", "not_replyable", "not_ringing", "not_scrollable", "not_visible",
 		"notification_changed", "notification_gone", "notification_listener_disabled", "obscured",
-		"operation_id_conflict", "out_of_bounds", "past_time", "paused", "permission", "protected_app", "protected_ui", "reached_end", "request_cancelled", "revoked",
+		"operation_id_conflict", "out_of_bounds", "paste_failed", "paste_unverified", "past_time", "paused", "permission", "protected_app", "protected_ui", "reached_end", "request_cancelled", "revoked",
 		"screen_off", "screenshot_failed", "screenshot_timeout", "script_changed", "script_delete_failed",
 		"script_disabled", "script_not_approved", "script_not_found", "script_policy_blocked",
 		"script_save_failed", "set_text_failed", "shell_required", "stale_node", "stale_screenshot", "telecom", "unknown_action", "unknown_call", "unknown_tool",

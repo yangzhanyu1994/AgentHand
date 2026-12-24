@@ -456,4 +456,35 @@ public final class ShellPolicy {
             }
         }
     }
+
+    /** 虚拟屏键码白名单（数值与 android.view.KeyEvent 一致，便于纯 JVM 单测）。 */
+    public static final int KEYCODE_HOME = 3;
+    public static final int KEYCODE_BACK = 4;
+    public static final int KEYCODE_TAB = 61;
+    public static final int KEYCODE_ENTER = 66;
+    public static final int KEYCODE_DEL = 67;
+    public static final int KEYCODE_ESCAPE = 111;
+    public static final int KEYCODE_PASTE = 279;
+
+    /** 是否为允许向虚拟屏注入的安全按键。 */
+    public static boolean isAllowedInjectKey(int keyCode) {
+        return keyCode == KEYCODE_BACK
+                || keyCode == KEYCODE_HOME
+                || keyCode == KEYCODE_ENTER
+                || keyCode == KEYCODE_DEL
+                || keyCode == KEYCODE_TAB
+                || keyCode == KEYCODE_ESCAPE
+                || keyCode == KEYCODE_PASTE;
+    }
+
+    /**
+     * 计算剪贴板粘贴降级前的选区范围。
+     * 无已有文本时无需选区（返回 null）；append=true 时将光标移至末尾；append=false 时全选替换。
+     */
+    public static int[] pasteSelectionRange(boolean append, int existingLength) {
+        if (existingLength <= 0) return null;
+        return append
+                ? new int[]{existingLength, existingLength}
+                : new int[]{0, existingLength};
+    }
 }

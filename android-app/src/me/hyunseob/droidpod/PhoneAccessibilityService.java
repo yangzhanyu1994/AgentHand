@@ -13,6 +13,8 @@ import android.accessibilityservice.GestureDescription;
 import android.accessibilityservice.InputMethod;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -29,6 +31,9 @@ import android.hardware.HardwareBuffer;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -98,6 +103,104 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final int SETTLE_MAX_MS = 1400;
     private static final int LAYOUT_SAMPLE_NODES = 80;
     private static final int QUICK_SAMPLE_NODES = 8;
+    private static final String EXTRA_SUPPRESS_CLIPBOARD_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY";
+    private static final String EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE";
+
+    private final Object localClipLock = new Object();
+    private ClipData savedLocalClip;
+    private boolean localClipSaved;
+    private String ourLocalClipText;
+
+    private boolean runOnMainSync(Runnable task, long timeoutMs) {
+        Looper main = Looper.getMainLooper();
+        if (main == null) return false;
+        if (Looper.myLooper() == main) {
+            task.run();
+            return true;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        new Handler(main).post(() -> {
+            try {
+                task.run();
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            return latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** 本进程剪贴板写入兜底（ShellBridge 不可用或写入失败时使用），保留旧剪贴板以便粘贴后还原。 */
+    private boolean setLocalClipText(String text) {
+        if (text == null) return false;
+        synchronized (localClipLock) {
+            boolean[] ok = {false};
+            boolean done = runOnMainSync(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm == null) return;
+                    if (!localClipSaved) {
+                        try {
+                            savedLocalClip = cm.getPrimaryClip();
+                        } catch (Throwable ignored) {
+                            savedLocalClip = null;
+                        }
+                        localClipSaved = true;
+                    }
+                    ClipData clip = ClipData.newPlainText("AgentHand", text);
+                    PersistableBundle extras = new PersistableBundle();
+                    extras.putBoolean(EXTRA_SUPPRESS_CLIPBOARD_OVERLAY, true);
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        extras.putBoolean(EXTRA_IS_SENSITIVE, true);
+                    }
+                    clip.getDescription().setExtras(extras);
+                    cm.setPrimaryClip(clip);
+                    ourLocalClipText = text;
+                    ok[0] = true;
+                } catch (Throwable ignored) {
+                }
+            }, 1000L);
+            return done && ok[0];
+        }
+    }
+
+    /** 还原由本进程临时写入的剪贴板；若期间用户复制了新内容则不覆盖。 */
+    private void restoreLocalClip() {
+        synchronized (localClipLock) {
+            if (!localClipSaved) return;
+            runOnMainSync(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm == null) return;
+                    ClipData current = null;
+                    try {
+                        current = cm.getPrimaryClip();
+                    } catch (Throwable ignored) {
+                    }
+                    if (ourLocalClipText != null && current != null && current.getItemCount() > 0) {
+                        CharSequence cur = current.getItemAt(0).getText();
+                        if (cur != null && !ourLocalClipText.equals(cur.toString())) {
+                            return;
+                        }
+                    }
+                    if (savedLocalClip != null) {
+                        cm.setPrimaryClip(savedLocalClip);
+                    } else if (Build.VERSION.SDK_INT >= 28) {
+                        cm.clearPrimaryClip();
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    savedLocalClip = null;
+                    localClipSaved = false;
+                    ourLocalClipText = null;
+                }
+            }, 1000L);
+        }
+    }
     private static final int FINISH_TOTAL_BUDGET_MS = 2200;
     /** A performAction() that fails only after this long may still have been delivered. */
     private static final int SLOW_ACTION_MS = 2000;
@@ -3333,82 +3436,182 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     method = "ime_commit";
                 }
             }
-            if (!ok && isVirtualMode() && !password) {
-                ShellBridge b = ShellManager.get().bridge();
-                int did = targetDisplayId();
-                if (b != null && did > Display.DEFAULT_DISPLAY) {
-                    String targetPkg = str(target.getPackageName());
-                    if (!append) {
-                        try {
-                            int taskId = b.topTaskId(did);
-                            if (b.injectAsciiText(did, taskId, targetPkg, finalText) == ShellBridge.TEXT_DISPATCHED) {
-                                ok = true;
-                                method = "shell_ascii";
-                            }
-                        } catch (Throwable ignored) {
+            ShellBridge shellBridge = isVirtualMode() ? ShellManager.get().bridge() : null;
+            int virtualDid = isVirtualMode() ? targetDisplayId() : Display.DEFAULT_DISPLAY;
+            if (!ok && isVirtualMode() && !password && shellBridge != null && virtualDid > Display.DEFAULT_DISPLAY) {
+                String targetPkg = str(target.getPackageName());
+                if (!append) {
+                    try {
+                        int taskId = shellBridge.topTaskId(virtualDid);
+                        if (shellBridge.injectAsciiText(virtualDid, taskId, targetPkg, finalText) == ShellBridge.TEXT_DISPATCHED) {
+                            ok = true;
+                            method = "shell_ascii";
                         }
-                    }
-                    if (!ok) {
-                        try {
-                            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-                            if (b.setClipText(finalText) == ShellBridge.CLIP_SET) {
-                                boolean pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
-                                b.restoreClip();
-                                if (pasted) {
-                                    ok = true;
-                                    method = "shell_paste";
-                                }
-                            }
-                        } catch (Throwable ignored) {
-                        }
+                    } catch (Throwable ignored) {
                     }
                 }
             }
-            if (!ok) {
-                throw BridgeException.notSent("set_text_failed",
-                        "The field accepted neither ACTION_SET_TEXT nor an input-connection commit.")
-                        .withScreen();
-            }
-            out.put("method", method);
 
-            // The field updates asynchronously; give it a moment before judging.
-            String expected = normalize(finalText);
-            String value = null;
-            boolean gone = false;
-            long end = now() + 500;
-            while (true) {
-                if (!target.refresh()) {
-                    gone = true;
-                    break;
+            // 普通注入被拒时，非密码且非空文本自动降级剪贴板粘贴（适配三星笔记等自绘富文本编辑器）
+            boolean clipUsedShell = false;
+            boolean clipSet = false;
+            boolean pasteAttempted = false;
+            String pasteStage = null;
+            long pasteAt = 0L;
+            try {
+                if (!ok && !password && !text.isEmpty()) {
+                    pasteAttempted = true;
+                    if (!target.isFocused()) {
+                        if (isVirtualMode()) {
+                            focusVirtualTargetForTyping(target);
+                        } else {
+                            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                            if (!waitFocused(target, 200)) {
+                                target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                                waitFocused(target, 250);
+                            }
+                        }
+                    }
+                    int[] sel = ShellPolicy.pasteSelectionRange(append, valueBefore.length());
+                    if (sel != null) {
+                        Bundle selArgs = new Bundle();
+                        selArgs.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, sel[0]);
+                        selArgs.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, sel[1]);
+                        target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs);
+                    }
+                    if (shellBridge != null) {
+                        try {
+                            if (shellBridge.setClipText(text) == ShellBridge.CLIP_SET) {
+                                clipSet = true;
+                                clipUsedShell = true;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (!clipSet && setLocalClipText(text)) {
+                        clipSet = true;
+                        clipUsedShell = false;
+                    }
+                    if (!clipSet) {
+                        pasteStage = "clipboard_write_failed";
+                    } else {
+                        pasteAt = now();
+                        if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                            ok = true;
+                            method = clipUsedShell ? "shell_paste" : "clipboard_paste";
+                        } else if (isVirtualMode() && shellBridge != null && virtualDid > Display.DEFAULT_DISPLAY) {
+                            boolean keySent = false;
+                            try {
+                                keySent = shellBridge.injectKey(virtualDid, KeyEvent.KEYCODE_PASTE);
+                            } catch (Throwable ignored) {
+                            }
+                            if (keySent) {
+                                String expectedPaste = normalize(finalText);
+                                String normBefore = normalize(valueBefore);
+                                String normDelta = normalize(text);
+                                long keyEnd = now() + 400L;
+                                boolean verified = false;
+                                while (true) {
+                                    if (!target.refresh()) break;
+                                    String cur = normalize(realText(target));
+                                    if (cur.equals(expectedPaste)
+                                            || (!normDelta.isEmpty() && !cur.equals(normBefore) && cur.contains(normDelta))) {
+                                        verified = true;
+                                        break;
+                                    }
+                                    if (now() >= keyEnd) break;
+                                    sleep(25L);
+                                }
+                                if (verified) {
+                                    ok = true;
+                                    method = "shell_paste_key";
+                                } else {
+                                    throw BridgeException.unknown("paste_unverified",
+                                            "ACTION_PASTE was rejected; KEYCODE_PASTE was dispatched but the node text did not update. Check with phone_screenshot before retrying.")
+                                            .put("paste_attempted", true)
+                                            .put("paste_stage", "key_dispatched_unverified")
+                                            .withScreen();
+                                }
+                            } else {
+                                pasteStage = "action_paste_rejected";
+                            }
+                        } else {
+                            pasteStage = "action_paste_rejected";
+                        }
+                    }
                 }
-                ImeEditor active = editorFor(target, previous, 0);
-                if (password || isPasswordNode(target) || (active != null && active.password)) {
-                    password = true;
-                    // Preserve the node contract: compare only displayed length. Never
-                    // copy, return or query surrounding text for a password.
-                    CharSequence shown = target.getText();
-                    int displayedLength = shown == null || target.isShowingHintText() ? 0
-                            : Character.codePointCount(shown, 0, shown.length());
-                    matches = displayedLength == finalText.codePointCount(0, finalText.length());
+                if (!ok) {
+                    if (pasteAttempted) {
+                        String msg = "clipboard_write_failed".equals(pasteStage)
+                                ? "Direct input failed and clipboard fallback could not write the text to the system clipboard."
+                                : "Direct input failed and the field rejected clipboard paste (ACTION_PASTE).";
+                        throw BridgeException.notSent("paste_failed", msg)
+                                .put("paste_attempted", true)
+                                .put("paste_stage", pasteStage)
+                                .withScreen();
+                    }
+                    throw BridgeException.notSent("set_text_failed",
+                            "The field accepted neither ACTION_SET_TEXT nor an input-connection commit.")
+                            .put("paste_attempted", false)
+                            .withScreen();
+                }
+                out.put("method", method);
+
+                // The field updates asynchronously; give it a moment before judging.
+                String expected = normalize(finalText);
+                String value = null;
+                boolean gone = false;
+                long end = now() + 500;
+                while (true) {
+                    if (!target.refresh()) {
+                        gone = true;
+                        break;
+                    }
+                    ImeEditor active = editorFor(target, previous, 0);
+                    if (password || isPasswordNode(target) || (active != null && active.password)) {
+                        password = true;
+                        // Preserve the node contract: compare only displayed length. Never
+                        // copy, return or query surrounding text for a password.
+                        CharSequence shown = target.getText();
+                        int displayedLength = shown == null || target.isShowingHintText() ? 0
+                                : Character.codePointCount(shown, 0, shown.length());
+                        matches = displayedLength == finalText.codePointCount(0, finalText.length());
+                    } else {
+                        value = realText(target);
+                        matches = normalize(value).equals(expected);
+                    }
+                    if (matches || now() >= end) break;
+                    sleep(isVirtualMode() ? 20L : 50L);
+                }
+                // 粘贴后若文本尚未回显或节点消失，保留短窗口避免抢先清空剪贴板
+                if (clipSet && !matches) {
+                    long remain = (pasteAt + 250L) - now();
+                    if (remain > 0L) sleep(remain);
+                }
+                if (gone) {
+                    matches = false;
+                    out.put("value_matches", JSONObject.NULL);
+                    out.put("field_gone", true);
                 } else {
-                    value = realText(target);
-                    matches = normalize(value).equals(expected);
+                    if (password) out.put("value_masked", true).put("value_matches", matches);
+                    else out.put("value", clip(value, 500)).put("value_matches", matches);
                 }
-                if (matches || now() >= end) break;
-                sleep(isVirtualMode() ? 20L : 50L);
+                if (!password && !valueBefore.trim().isEmpty()) {
+                    out.put("value_before", clip(valueBefore, 2000));
+                }
+                out.put("outcome", BridgeException.SENT);
+            } finally {
+                if (clipSet) {
+                    if (clipUsedShell && shellBridge != null) {
+                        try {
+                            shellBridge.restoreClip();
+                        } catch (Throwable ignored) {
+                        }
+                    } else {
+                        restoreLocalClip();
+                    }
+                }
             }
-            if (gone) {
-                matches = false;
-                out.put("value_matches", JSONObject.NULL);
-                out.put("field_gone", true);
-            } else {
-                if (password) out.put("value_masked", true).put("value_matches", matches);
-                else out.put("value", clip(value, 500)).put("value_matches", matches);
-            }
-            if (!password && !valueBefore.trim().isEmpty()) {
-                out.put("value_before", clip(valueBefore, 2000));
-            }
-            out.put("outcome", BridgeException.SENT);
         }
 
         if (submit) {

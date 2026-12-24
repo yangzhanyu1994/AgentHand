@@ -58,6 +58,9 @@ var errorHints = map[string]string{
 	"local_agent_not_configured":     "Enable and configure Local Fast Agent (DeepSeek, MiniCPM, Ollama, etc.) in AgentHand Settings > Local Fast Agent, or use step-by-step tools instead.",
 	"local_agent_llm_error":          "The configured fast model returned an error or was unreachable. Check the Base URL, model name, API key, and network connectivity in AgentHand Settings.",
 	"local_agent_bad_response":       "The configured fast model did not return valid JSON actions. Try a stronger instruction-following model (e.g. deepseek-chat) or use step-by-step tools.",
+	"set_text_failed":                "The field rejected direct text injection (ACTION_SET_TEXT and IME commit). For password fields, ask the user to type locally.",
+	"paste_failed":                   "Both direct text injection and clipboard paste fallback failed (see paste_stage). Focus the editor manually or inspect with phone_screenshot.",
+	"paste_unverified":               "Clipboard paste key was dispatched after ACTION_PASTE was rejected, but node text did not update. Inspect with phone_screenshot before retrying to avoid duplicate paste.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a
@@ -99,6 +102,8 @@ func addHint(m map[string]any, code string) {
 	}
 	if code == "ime_unverified" && m["outcome"] == outcomeUnknown {
 		m["hint"] = "Text or selection may have changed. Inspect the field with phone_screenshot before any retry. Repeating append can duplicate text."
+	} else if code == "paste_unverified" && m["outcome"] == outcomeUnknown {
+		m["hint"] = errorHints["paste_unverified"]
 	} else if m["outcome"] == outcomeUnknown && code != "in_flight" {
 		m["hint"] = unknownHint
 	} else if h := hintFor(code, m); h != "" {

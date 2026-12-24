@@ -325,5 +325,23 @@ final class ShellPolicyTest {
                 "closing active virtual display app closes virtual display");
         Check.that(!ShellPolicy.shouldAutoCloseVirtualDisplay(true, "com.wudaokou.hippo", closedList, false, null),
                 "closing a different background app keeps active virtual display");
+
+        // 17. 虚拟屏按键白名单与剪贴板粘贴选区策略
+        Check.that(ShellPolicy.isAllowedInjectKey(ShellPolicy.KEYCODE_PASTE),
+                "KEYCODE_PASTE (279) is allowed for virtual display paste fallback");
+        Check.that(ShellPolicy.isAllowedInjectKey(ShellPolicy.KEYCODE_ENTER),
+                "KEYCODE_ENTER remains allowed");
+        Check.that(!ShellPolicy.isAllowedInjectKey(26),
+                "KEYCODE_POWER (26) is rejected");
+        Check.that(ShellPolicy.pasteSelectionRange(false, 0) == null,
+                "empty field skips selection before paste");
+        Check.that(ShellPolicy.pasteSelectionRange(true, 0) == null,
+                "empty field append skips selection before paste");
+        int[] replaceRange = ShellPolicy.pasteSelectionRange(false, 12);
+        Check.that(replaceRange != null && replaceRange[0] == 0 && replaceRange[1] == 12,
+                "replace paste selects full existing range");
+        int[] appendRange = ShellPolicy.pasteSelectionRange(true, 12);
+        Check.that(appendRange != null && appendRange[0] == 12 && appendRange[1] == 12,
+                "append paste moves caret to end");
     }
 }
