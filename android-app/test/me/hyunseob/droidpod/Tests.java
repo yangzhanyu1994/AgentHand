@@ -18,6 +18,7 @@ public final class Tests {
         ChangeWaitTest.run();
         ShellPolicyTest.run();
         CallModuleTest.run();
+        SkillPolicyTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

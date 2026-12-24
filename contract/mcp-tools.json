@@ -1051,11 +1051,11 @@
         "name": "phone_set_execution_mode"
       },
       {
-        "description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching, adding multiple verified items to cart, deleting wrong items, checking logistics) using the owner-configured fast OpenAI-compatible model. Supports structured tasks with target binding (name/spec/price/quantity), idempotency ledger, post-write verification gate, runtime macros (search/add_to_cart/set_quantity/delete_item/verify_items), Dynamic Island live progress, and resume_id continuation.",
+        "description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching, adding multiple verified items to cart, deleting wrong items, checking logistics, or owner-authorized skill replay / navigate_and_capture) using the owner-configured fast OpenAI-compatible model. Supports structured tasks with target binding (name/spec/price/quantity), optional structured skill_intent/skill_params, idempotency ledger, post-write verification gate, runtime macros (search/add_to_cart/set_quantity/delete_item/verify_items), Dynamic Island live progress, and resume_id continuation.",
         "inputSchema": {
           "properties": {
             "app": {
-              "description": "Optional app name or package to launch first (skipped when resuming with resume_id).",
+              "description": "Optional app name or package to launch first (required when skill_intent is specified; skipped when resuming with resume_id).",
               "type": "string"
             },
             "close_app": {
@@ -1087,6 +1087,50 @@
             "resume_id": {
               "description": "Optional resume_id returned by an earlier max_steps/timeout/stalled/unverified call to continue remaining tasks without redoing completed ones.",
               "type": "string"
+            },
+            "skill_intent": {
+              "description": "Optional structured read-only skill intent (must be paired with skill_params and app; cannot be combined with resume_id or tasks).",
+              "enum": [
+                "navigate_and_capture",
+                "open_readonly_page",
+                "search_list"
+              ],
+              "type": "string"
+            },
+            "skill_params": {
+              "description": "Typed parameters for skill_intent (navigate_and_capture/open_readonly_page: page_key, optional display_mode; search_list: keyword, optional limit 1-20, optional display_mode).",
+              "properties": {
+                "display_mode": {
+                  "description": "Target display mode (default virtual for navigate_and_capture; main requires on_main_screen=true).",
+                  "enum": [
+                    "virtual",
+                    "main"
+                  ],
+                  "type": "string"
+                },
+                "keyword": {
+                  "description": "Search query text for search_list (1-80 chars).",
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Maximum number of list items to read for search_list (1-20).",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "page_key": {
+                  "description": "Target read-only page key.",
+                  "enum": [
+                    "orders_list",
+                    "inbox_list",
+                    "search_results",
+                    "readonly_detail",
+                    "catalog_home"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
             },
             "tasks": {
               "description": "Optional structured checklist of target items with constraints and verification rules.",

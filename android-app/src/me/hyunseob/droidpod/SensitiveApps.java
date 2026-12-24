@@ -15,7 +15,7 @@ import java.util.Set;
  * safety net for well-known apps, not a guarantee: an app that is missing
  * here is not protected. Add entries in the group they belong to.
  */
-final class SensitiveApps {
+public final class SensitiveApps {
     private SensitiveApps() {
     }
 
@@ -113,7 +113,7 @@ final class SensitiveApps {
     }
 
     /** Whether pkg is on the list. Matching is exact: "com.venmo" does not cover "com.venmoney". */
-    static boolean isSensitive(String pkg) {
+    public static boolean isSensitive(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
         if (EXACT.contains(pkg)) return true;
         for (String prefix : PREFIXES) {

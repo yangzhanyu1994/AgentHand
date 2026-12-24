@@ -32,11 +32,13 @@ import me.hyunseob.droidpod.display.VirtualDisplayController;
 import me.hyunseob.droidpod.shell.ShellBridge;
 import me.hyunseob.droidpod.shell.ShellManager;
 import me.hyunseob.droidpod.shell.ShellPolicy;
+import me.hyunseob.droidpod.skills.SkillStore;
+import me.hyunseob.droidpod.skills.TeachingSession;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Runs the actions tsfunnel asks for over the local RPC link, one input at a time. */
-final class RpcDispatcher {
+public final class RpcDispatcher {
     private static final String TAG = "DroidPod";
     private final Context ctx;
 
@@ -71,6 +73,11 @@ final class RpcDispatcher {
     private static final ReentrantLock inputLock = new ReentrantLock();
     private static volatile String busyWith = "";
 
+    /** 供手机端教学会话判断当前是否有远程输入正在执行，防止远控与人工教学并发争抢。 */
+    public static boolean isRemoteInputBusy() {
+        return inputLock.isLocked();
+    }
+
     private static final class JournalEntry {
         String tool;
         long ts;
@@ -82,6 +89,35 @@ final class RpcDispatcher {
 
     /** The last few inputs, so a client that got "unknown" can see what really happened. */
     private static final ArrayDeque<JournalEntry> journal = new ArrayDeque<>();
+
+    /**
+     * 无副作用起点探测：只被动读取当前目标屏幕状态与只读界面树，绝不自动新建虚拟屏或拉起应用。
+     */
+    private JSONObject probeSkillScreen(JSONObject p) {
+        JSONObject out = new JSONObject();
+        try {
+            String displayMode = p != null ? p.optString("display_mode", "virtual") : "virtual";
+            boolean wantVirtual = !"main".equalsIgnoreCase(displayMode);
+            PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+            if (ax == null) {
+                out.put("ok", false);
+                out.put("screen_available", false);
+                out.put("accessibility_enabled", false);
+                out.put("display_mode", wantVirtual ? "virtual" : "main");
+                out.put("virtual_display_active", VirtualDisplayController.get().isActive());
+                return out;
+            }
+            return ax.probeScreenPassive(wantVirtual);
+        } catch (Throwable t) {
+            try {
+                out.put("ok", false);
+                out.put("screen_available", false);
+                out.put("error", String.valueOf(t));
+            } catch (Exception ignored) {
+            }
+            return out;
+        }
+    }
 
     /**
      * Runs one RPC and always answers with a result object: failures are
@@ -108,8 +144,38 @@ final class RpcDispatcher {
             }
             return ok;
         }
+        // 内部技能记忆纯本地 RPC：不占输入锁、不建虚拟屏、不拉浮层
+        if ("skill_lookup".equals(action) || "skill_propose".equals(action) || "skill_report".equals(action)) {
+            String callerId = p != null ? p.optString(PARAM_CALLER_ID, "") : "";
+            try {
+                if ("skill_lookup".equals(action)) return SkillStore.get(ctx).rpcLookup(callerId, p);
+                if ("skill_propose".equals(action)) return SkillStore.get(ctx).rpcPropose(callerId, p);
+                return SkillStore.get(ctx).rpcReport(callerId, p);
+            } catch (Throwable t) {
+                Log.e(TAG, "Skill RPC " + action + " failed", t);
+                return BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
+            }
+        }
+        if ("skill_probe".equals(action)) {
+            return probeSkillScreen(p);
+        }
         boolean mutating = MUTATING.contains(action);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
+        // 人工教学进行中互斥远控屏幕操作，防止教学与远控争抢屏幕
+        if ((mutating || showOverlay) && TeachingSession.get().isActive()) {
+            return BridgeException.notSent("teaching_active",
+                    "Owner is currently teaching a skill on the phone.").toJson(mutating);
+        }
+        // 技能回放步骤与回图动作执行前实时复核授权代次、技能状态与回图权限
+        if (p != null && p.has("_skill_meta")) {
+            JSONObject meta = p.optJSONObject("_skill_meta");
+            String callerId = p.optString(PARAM_CALLER_ID, "");
+            String metaErr = SkillStore.get(ctx).verifyActionMeta(callerId, meta, "screenshot".equals(action));
+            if (!metaErr.isEmpty()) {
+                return BridgeException.notSent(metaErr,
+                        "Skill action refused by phone policy: " + metaErr).toJson(mutating);
+            }
+        }
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
         if (showOverlay && ax == null) {
             boolean settingEnabled = ShellManager.isAccessibilitySettingEnabled(ctx);

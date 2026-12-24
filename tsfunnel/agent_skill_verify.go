@@ -1,0 +1,468 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// classifySkillNodeRole 将无障碍树节点归类为封闭枚举角色，绝不保存具体动态文本。
+func classifySkillNodeRole(n treeNode) string {
+	cls := strings.ToLower(n.Class)
+	res := strings.ToLower(sanitizeSkillResID(n.ResID))
+	label := strings.ToLower(strings.TrimSpace(n.label()))
+
+	if n.Editable || strings.Contains(cls, "edittext") || strings.Contains(cls, "autocompletetextview") {
+		if strings.Contains(res, "search") || strings.Contains(res, "query") ||
+			strings.Contains(label, "搜索") || strings.Contains(label, "search") ||
+			strings.Contains(strings.ToLower(n.Hint), "搜索") || strings.Contains(strings.ToLower(n.Hint), "search") {
+			return "search_editor"
+		}
+		return "search_editor"
+	}
+	if strings.Contains(res, "search") && !n.Editable {
+		if strings.Contains(res, "btn") || strings.Contains(res, "submit") || strings.Contains(res, "go") ||
+			label == "搜索" || label == "search" || label == "找一找" {
+			return "button"
+		}
+		return "search_entry"
+	}
+	if strings.Contains(cls, "recyclerview") || strings.Contains(cls, "listview") ||
+		strings.Contains(cls, "scrollview") || strings.Contains(res, "list") {
+		return "list"
+	}
+	if strings.Contains(res, "tab") || strings.Contains(cls, "tab") {
+		return "tab"
+	}
+	if strings.Contains(res, "nav") || strings.Contains(res, "menu") || strings.Contains(res, "mine") ||
+		strings.Contains(res, "order") || strings.Contains(res, "inbox") {
+		if n.Clickable {
+			return "nav_item"
+		}
+		return "header"
+	}
+	if strings.Contains(res, "title") || strings.Contains(res, "header") || strings.Contains(res, "toolbar") {
+		return "header"
+	}
+	if n.Clickable || strings.Contains(cls, "button") || strings.Contains(cls, "imagebutton") {
+		if strings.Contains(label, "搜索") || strings.Contains(label, "search") {
+			if strings.HasPrefix(label, "搜索") && len([]rune(label)) > 3 {
+				return "search_entry"
+			}
+			return "button"
+		}
+		return "button"
+	}
+	return "container"
+}
+
+// buildSkillTargetFromNode 从无障碍节点提取完全脱敏的结构目标（不含坐标、node_id、动态文本）。
+func buildSkillTargetFromNode(n treeNode, all []treeNode) skillTarget {
+	role := classifySkillNodeRole(n)
+	t := skillTarget{
+		ResID:    sanitizeSkillResID(n.ResID),
+		Role:     role,
+		Editable: n.Editable,
+	}
+	// 推断最小包含父容器角色与稳定资源 ID
+	var parent *treeNode
+	bestArea := int(^uint(0) >> 1)
+	for i := range all {
+		cand := &all[i]
+		if cand.ID == n.ID || cand.area() <= n.area() {
+			continue
+		}
+		if cand.contains(n) && cand.area() < bestArea {
+			bestArea = cand.area()
+			parent = cand
+		}
+	}
+	if parent != nil {
+		t.ParentRole = classifySkillNodeRole(*parent)
+		t.ParentResID = sanitizeSkillResID(parent.ResID)
+		sibSeen := map[string]bool{}
+		for _, other := range all {
+			if other.ID == n.ID || other.ID == parent.ID || !parent.contains(other) {
+				continue
+			}
+			r := classifySkillNodeRole(other)
+			if r != "" && !sibSeen[r] && len(t.SiblingRoles) < 4 {
+				sibSeen[r] = true
+				t.SiblingRoles = append(t.SiblingRoles, r)
+			}
+		}
+	}
+	return t
+}
+
+// locateSkillTarget 在最新无障碍树中按稳定结构特征唯一定位目标节点。
+// 硬规则：必须可见、角色相符、且存在唯一明确胜者；任何歧义（多候选同分或无稳定区分）都返回 ambiguous=true。
+func locateSkillTarget(nodes []treeNode, target skillTarget) (matched treeNode, found bool, ambiguous bool) {
+	if len(nodes) == 0 || target.Role == "" {
+		return treeNode{}, false, false
+	}
+	wantRes := strings.ToLower(sanitizeSkillResID(target.ResID))
+	wantParentRes := strings.ToLower(sanitizeSkillResID(target.ParentResID))
+
+	type scored struct {
+		node  treeNode
+		score int
+	}
+	var cands []scored
+	for _, n := range nodes {
+		if n.width() <= 0 || n.height() <= 0 {
+			continue
+		}
+		role := classifySkillNodeRole(n)
+		roleOK := role == target.Role ||
+			(target.Role == "search_entry" && (role == "button" || role == "search_editor")) ||
+			(target.Role == "nav_item" && (role == "button" || role == "tab")) ||
+			(target.Role == "button" && (role == "nav_item" || role == "tab"))
+		if !roleOK {
+			continue
+		}
+		if target.Editable && !n.Editable {
+			continue
+		}
+		nodeRes := strings.ToLower(sanitizeSkillResID(n.ResID))
+		score := 0
+		if wantRes != "" {
+			if nodeRes == "" || nodeRes != wantRes {
+				continue
+			}
+			score += 100
+		} else {
+			// 无稳定资源 ID 时要求角色完全一致，且仅在整屏同角色唯一或父容器锚定唯一时允许匹配
+			if role != target.Role {
+				continue
+			}
+			score += 20
+		}
+		if target.Role == role {
+			score += 15
+		}
+		if target.ParentRole != "" || wantParentRes != "" {
+			parentMatched := false
+			for _, p := range nodes {
+				if p.ID == n.ID || p.area() <= n.area() || !p.contains(n) {
+					continue
+				}
+				pRole := classifySkillNodeRole(p)
+				pRes := strings.ToLower(sanitizeSkillResID(p.ResID))
+				if wantParentRes != "" && pRes == wantParentRes {
+					score += 40
+					parentMatched = true
+					break
+				}
+				if target.ParentRole != "" && pRole == target.ParentRole {
+					score += 15
+					parentMatched = true
+				}
+			}
+			if wantParentRes != "" && !parentMatched {
+				continue
+			}
+		}
+		cands = append(cands, scored{node: n, score: score})
+	}
+	if len(cands) == 0 {
+		return treeNode{}, false, false
+	}
+	if len(cands) == 1 {
+		return cands[0].node, true, false
+	}
+	// 找最高分，必须有唯一胜者（最高分严格高于次高分）
+	bestIdx := 0
+	secondBest := -1
+	for i := 1; i < len(cands); i++ {
+		if cands[i].score > cands[bestIdx].score {
+			secondBest = cands[bestIdx].score
+			bestIdx = i
+		} else if cands[i].score > secondBest {
+			secondBest = cands[i].score
+		}
+	}
+	if cands[bestIdx].score == secondBest {
+		return treeNode{}, false, true
+	}
+	return cands[bestIdx].node, true, false
+}
+
+// detectCaptureObstruction 检测目标页是否被调查弹窗、广告、权限框、登录/身份验证或受保护窗口遮挡。
+// 返回 (captureState, detail)；captureState 为空表示无阻断遮挡。
+func detectCaptureObstruction(screen map[string]any, expectedPkg string) (string, string) {
+	if screen == nil {
+		return "target_unverified", "missing_screen"
+	}
+	if errCode, _ := screen["error_code"].(string); errCode != "" {
+		switch errCode {
+		case "protected_app", "protected_ui", "blocked_app":
+			return "protected", errCode
+		case "display_mismatch", "virtual_display_not_active", "virtual_display_unavailable":
+			return "display_mismatch", errCode
+		case "paused", "revoked":
+			return "revoked", errCode
+		case "permission", "insufficient_scope":
+			return "denied", errCode
+		}
+	}
+	curPkg := screenPackage(screen)
+	if curPkg != "" && isForbiddenSkillPackage(curPkg) {
+		return "protected", "forbidden_package"
+	}
+	if expectedPkg != "" && curPkg != "" && !strings.EqualFold(curPkg, expectedPkg) {
+		// 切到权限弹窗/系统认证/其他应用
+		if strings.Contains(strings.ToLower(curPkg), "permission") ||
+			strings.Contains(strings.ToLower(curPkg), "biometric") ||
+			strings.Contains(strings.ToLower(curPkg), "auth") {
+			return "obstructed", "system_auth_or_permission_overlay"
+		}
+		return "obstructed", "window_switched_away"
+	}
+	tree := screenTreeText(screen)
+	nodes := parseTreeNodes(tree)
+	for _, n := range nodes {
+		if isPasswordLikeNode(n) {
+			return "protected", "password_or_auth_field"
+		}
+	}
+	lowerTree := strings.ToLower(tree)
+	// 调查问卷/满意度弹窗/广告弹窗/登录认证页遮挡特征
+	obstructMarkers := []string{
+		"满意度调查", "问卷调查", "用户体验调研", "参与调研", "评价我们的服务", "邀请您参与",
+		"survey", "questionnaire", "feedback dialog", "rate our app",
+		"请先登录", "短信验证码登录", "密码登录", "一键登录", "安全验证", "人机验证", "滑动验证",
+		"sign in", "verify your identity", "two-factor", "captcha",
+	}
+	for _, m := range obstructMarkers {
+		if strings.Contains(lowerTree, m) {
+			return "obstructed", "dialog_or_auth_obstruction"
+		}
+	}
+	// 检查是否明显是半屏/全屏弹窗（带“跳过/暂不/关闭问卷”且同时含弹窗特征）
+	for _, n := range nodes {
+		res := strings.ToLower(n.ResID)
+		if strings.Contains(res, "survey") || strings.Contains(res, "questionnaire") ||
+			strings.Contains(res, "popup_ad") || strings.Contains(res, "dialog_auth") {
+			return "obstructed", "overlay_dialog_detected"
+		}
+	}
+	return "", ""
+}
+
+func isPasswordLikeNode(n treeNode) bool {
+	res := strings.ToLower(n.ResID)
+	lbl := strings.ToLower(n.label() + " " + n.Hint)
+	if n.Editable && (strings.Contains(res, "password") || strings.Contains(res, "passwd") ||
+		strings.Contains(res, "otp") || strings.Contains(res, "verify_code") ||
+		strings.Contains(lbl, "密码") || strings.Contains(lbl, "验证码") ||
+		strings.Contains(lbl, "password") || strings.Contains(lbl, "passcode")) {
+		return true
+	}
+	return false
+}
+
+// isScreenStillLoading 判断页面是否仍处于明确的加载中状态（仅允许一次有界等待）。
+func isScreenStillLoading(screen map[string]any) bool {
+	if screen == nil {
+		return false
+	}
+	lower := strings.ToLower(screenTreeText(screen))
+	markers := []string{"加载中", "正在加载", "loading...", "please wait", "努力加载"}
+	for _, m := range markers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyTargetPageReached 核实当前屏幕是否确为目标只读/截图页。
+// 硬底线：空树、仅任意滚动容器、仅包名相同均绝不能单独证明到达目标！
+func verifyTargetPageReached(screen map[string]any, expectedPkg, pageKey string, anchors []skillTarget, navigatedFromVerifiedEntry bool) (bool, string) {
+	if screen == nil {
+		return false, "missing_screen"
+	}
+	if state, detail := detectCaptureObstruction(screen, expectedPkg); state != "" {
+		return false, state + ":" + detail
+	}
+	curPkg := screenPackage(screen)
+	if expectedPkg != "" && (curPkg == "" || !strings.EqualFold(curPkg, expectedPkg)) {
+		return false, "package_mismatch"
+	}
+	tree := strings.TrimSpace(screenTreeText(screen))
+	nodes := parseTreeNodes(tree)
+	if len(nodes) == 0 {
+		return false, "empty_tree_unverified"
+	}
+	// 1. 优先用模板提供的结构化页面锚点核对（必须全部唯一命中）
+	if len(anchors) > 0 {
+		allMatched := true
+		for _, a := range anchors {
+			_, ok, amb := locateSkillTarget(nodes, a)
+			if !ok || amb {
+				allMatched = false
+				break
+			}
+		}
+		if allMatched {
+			return true, "anchors_verified"
+		}
+	}
+	// 2. 语义页标题/稳定容器锚点核对（对自绘正文仅剩标题或特定容器的订单页/收件箱页，必须存在明确的页面标题/ID 锚点，
+	//    绝不把纯空容器或任意 RecyclerView 当作到达证明）
+	hasSpecificPageAnchor := false
+	hasTargetContainer := false
+	for _, n := range nodes {
+		res := strings.ToLower(sanitizeSkillResID(n.ResID))
+		lbl := strings.ToLower(strings.TrimSpace(n.label()))
+		role := classifySkillNodeRole(n)
+		if role == "list" || strings.Contains(strings.ToLower(n.Class), "webview") ||
+			strings.Contains(res, "order") || strings.Contains(res, "inbox") || strings.Contains(res, "mail") {
+			hasTargetContainer = true
+		}
+		switch pageKey {
+		case "orders_list":
+			if strings.Contains(res, "order_list") || strings.Contains(res, "my_orders") || strings.Contains(res, "orders_container") ||
+				lbl == "我的订单" || lbl == "全部订单" || lbl == "订单列表" || lbl == "订单" || lbl == "my orders" || lbl == "orders" {
+				hasSpecificPageAnchor = true
+			}
+		case "inbox_list":
+			if strings.Contains(res, "inbox") || strings.Contains(res, "mail_list") || strings.Contains(res, "message_list") ||
+				lbl == "收件箱" || lbl == "inbox" || lbl == "重点" || lbl == "focused" {
+				hasSpecificPageAnchor = true
+			}
+		case "search_results":
+			if strings.Contains(res, "search_result") || strings.Contains(res, "result_list") {
+				hasSpecificPageAnchor = true
+			}
+		default:
+			if strings.Contains(res, pageKey) && pageKey != "" {
+				hasSpecificPageAnchor = true
+			}
+		}
+	}
+	if hasSpecificPageAnchor {
+		return true, "page_anchor_verified"
+	}
+	// 经过已核实入口导航 + 窗口切换 + 目标页特有容器结构（不能只是裸 ScrollView/RecyclerView）
+	if navigatedFromVerifiedEntry && hasTargetContainer {
+		for _, n := range nodes {
+			res := strings.ToLower(sanitizeSkillResID(n.ResID))
+			if (pageKey == "orders_list" && strings.Contains(res, "order")) ||
+				(pageKey == "inbox_list" && (strings.Contains(res, "inbox") || strings.Contains(res, "mail"))) {
+				return true, "navigated_container_verified"
+			}
+		}
+	}
+	return false, "no_target_anchor"
+}
+
+// verifyCapturedFrame 校验截图 RPC 返回是否为合法、非空白、非过期的单张当前帧。
+// 返回 (imageBlock, meta, captureState, errMsg)。
+func verifyCapturedFrame(raw json.RawMessage, minFrameNanos int64, navigated bool) (map[string]any, map[string]any, string, string) {
+	var shot map[string]any
+	if err := json.Unmarshal(raw, &shot); err != nil || shot == nil {
+		return nil, nil, "capture_failed", "unreadable screenshot response"
+	}
+	if ec, _ := shot["error_code"].(string); ec != "" {
+		msg, _ := shot["error"].(string)
+		switch ec {
+		case "protected_ui", "protected_app", "blocked_app", "secure_flag", "enterprise_blocked":
+			return nil, nil, "protected", firstNonEmpty(msg, ec)
+		case "paused", "revoked":
+			return nil, nil, "revoked", firstNonEmpty(msg, ec)
+		case "permission", "denied", "insufficient_scope":
+			return nil, nil, "denied", firstNonEmpty(msg, ec)
+		case "display_mismatch", "virtual_display_not_active", "virtual_display_unavailable":
+			return nil, nil, "display_mismatch", firstNonEmpty(msg, ec)
+		case "screenshot_timeout", "timeout", "action_timeout":
+			return nil, nil, "timeout", firstNonEmpty(msg, ec)
+		case "stale_screenshot":
+			return nil, nil, "capture_failed", firstNonEmpty(msg, "stale frame rejected")
+		default:
+			return nil, nil, "capture_failed", firstNonEmpty(msg, ec)
+		}
+	}
+	if blank, _ := shot["blank_frame"].(bool); blank {
+		return nil, nil, "blank", "captured frame is blank"
+	}
+	// 导航后强制核对帧时间戳，防止把上一页缓存帧误传给调用端
+	frameNanos, hasFrameNanos := asInt64(shot["frame_nanos"])
+	if navigated && minFrameNanos > 0 && hasFrameNanos && frameNanos > 0 && frameNanos <= minFrameNanos {
+		return nil, nil, "capture_failed", "frame predates last navigation"
+	}
+	if stale, _ := shot["stale_frame"].(bool); stale {
+		return nil, nil, "capture_failed", "frame marked stale"
+	}
+	img, meta := screenshotContent(raw)
+	if img == nil {
+		return nil, nil, "capture_failed", "missing decodable image payload"
+	}
+	return img, meta, "captured", ""
+}
+
+// isExplicitEmptySearchResults 检验页面是否明确提示无搜索结果（与加载中、截断、空树严格区分）。
+func isExplicitEmptySearchResults(screen map[string]any) bool {
+	if screen == nil || isScreenStillLoading(screen) {
+		return false
+	}
+	if truncated, _ := screen["truncated"].(bool); truncated {
+		return false
+	}
+	lower := strings.ToLower(screenTreeText(screen))
+	emptyPhrases := []string{
+		"没有找到", "未找到相关", "暂无相关", "无搜索结果", "没有相关结果", "换个关键词试试",
+		"no results found", "no matching results", "nothing found", "0 results",
+	}
+	for _, p := range emptyPhrases {
+		if strings.Contains(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifySearchFieldValueMatches 校验当前输入框文本是否与本次 keyword 一致，且不覆盖无关草稿。
+func verifySearchFieldValueMatches(screen map[string]any, keyword string) bool {
+	kw := strings.ToLower(strings.TrimSpace(keyword))
+	if kw == "" || screen == nil {
+		return false
+	}
+	nodes := parseTreeNodes(screenTreeText(screen))
+	for _, n := range nodes {
+		if !n.Editable {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(n.Text)) == kw {
+			return true
+		}
+	}
+	return false
+}
+
+// hasUnrelatedNonEmptyDraft 检查目标搜索框是否正被用户填写其他非空内容，防止擅自覆盖。
+func hasUnrelatedNonEmptyDraft(target treeNode, wantKeyword string) bool {
+	cur := strings.TrimSpace(target.Text)
+	if cur == "" {
+		return false
+	}
+	if strings.EqualFold(cur, strings.TrimSpace(target.Hint)) {
+		return false
+	}
+	if strings.EqualFold(cur, strings.TrimSpace(wantKeyword)) {
+		return false
+	}
+	// 非空且非占位符且非本次关键词：视为已有非空草稿
+	return target.Editable
+}
+
+// resultsAppearStaleOrUnrelated 校验搜索结果树是否仍停留在上一查询词的旧列表。
+func resultsAppearStaleOrUnrelated(beforeTree, afterTree, keyword string) bool {
+	if strings.TrimSpace(afterTree) == "" {
+		return true
+	}
+	if beforeTree != "" && beforeTree == afterTree && !strings.Contains(strings.ToLower(afterTree), strings.ToLower(strings.TrimSpace(keyword))) {
+		return true
+	}
+	return false
+}

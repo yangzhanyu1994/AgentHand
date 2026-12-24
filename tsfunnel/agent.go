@@ -1208,14 +1208,21 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		closeOnDone = b
 	}
 	onMainScreen := false
+	hasOnMainScreen := false
 	if v, has := args["on_main_screen"]; has {
 		b, ok := v.(bool)
 		if !ok {
 			return agentToolError(id, outcomeNotSent, "invalid_args", "on_main_screen must be a boolean")
 		}
 		onMainScreen = b
+		hasOnMainScreen = true
 	} else if resumedSession != nil && resumedSession.OnMainScreen {
 		onMainScreen = true
+	}
+
+	skillReq, skillArgErr := parseSkillRequest(args, goal, targetApp, onMainScreen, hasOnMainScreen, resumeID, len(initialTasks) > 0)
+	if skillArgErr != "" {
+		return agentToolError(id, outcomeNotSent, "invalid_args", skillArgErr)
 	}
 
 	cfg := a.localAgent.config()
@@ -1248,6 +1255,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		anyUnknown         bool
 		stepsTaken         int
 		llmCalls           int
+		llmWaitMs          int64
+		rpcCalls           int
+		skillSteps         int
+		skillHit           = "miss"
+		skillFallback      string
+		skillObs           *skillObserver
 		auxUsed            int
 		consecutiveBlocked int
 		doneGateBlocks     int
@@ -1390,6 +1403,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 	// callScreenRPC 统一透传单次主屏前台参数（on_main_screen=true），保证整轮任务都在手机主屏前台执行且不改全局模式
 	callScreenRPC := func(c context.Context, action string, params map[string]any, budgetMs int64) (json.RawMessage, error) {
+		rpcCalls++
 		if onMainScreen {
 			cloned := make(map[string]any, len(params)+1)
 			for k, v := range params {
@@ -1500,6 +1514,30 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			"duration_ms": a.now().Sub(started).Milliseconds(),
 			"model":       cfg.Model,
 			"trace":       trace,
+		}
+		if skillObs != nil {
+			if anyUnknown || visionSteps > 0 || status != "done" {
+				skillObs.markTainted("run_not_clean")
+			}
+			hasVerifiedEvidence := len(collectedItems) > 0 || len(items) > 0 || isExplicitEmptySearchResults(lastScreen)
+			if skillReq != nil && skillReq.Intent == skillIntentOpenPage {
+				if reached, _ := verifyTargetPageReached(lastScreen, openedPkg, skillReq.PageKey, nil, anySent); reached {
+					hasVerifiedEvidence = true
+				}
+			}
+			skillObs.finalize(context.Background(), a, caller, ttl, status, hasVerifiedEvidence, a.now().Sub(started).Milliseconds(), llmCalls, lastScreen)
+		}
+		if skillReq != nil || skillSteps > 0 || skillFallback != "" {
+			res["skill_metrics"] = skillRunMetrics{
+				SkillHit:       skillHit,
+				SkillSteps:     skillSteps,
+				FallbackReason: skillFallback,
+				LLMCalls:       llmCalls,
+				LLMWaitMs:      llmWaitMs,
+				RPCCalls:       rpcCalls,
+				DurationMs:     a.now().Sub(started).Milliseconds(),
+				Verified:       status == "done",
+			}
 		}
 		if auxUsed > 0 {
 			res["aux_steps"] = auxUsed
@@ -1653,6 +1691,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		return agentToolResult(id, res)
 	}
 
+	// 结构化 navigate_and_capture 走最短路径：不先盲开应用、不进入通用视觉循环或 read_list。
+	if skillReq != nil && skillReq.Explicit && skillReq.Intent == skillIntentNavCapture {
+		return a.runNavigateAndCapture(runCtx, id, caller, ttl, skillReq, cfg, started, closeOnDone, callScreenRPC, refetchFullTreeIfNeeded)
+	}
+
 	// 初始化屏幕：断点续跑时跳过重新打开应用直接读屏；首次运行且指定了 app 则先打开目标应用。
 	if targetApp != "" && resumedSession == nil {
 		raw, err := callScreenRPC(runCtx, "open_app", map[string]any{
@@ -1749,6 +1792,56 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 	}
 
+	// 首次运行且无待发草稿/写任务/续跑会话时，在进入模型循环前尝试技能匹配、复用或挂载自主学习/影子验证观察器
+	if skillReq != nil && resumedSession == nil && len(tasks) == 0 && len(ledger) == 0 && pendingSendDraft == "" && !isHighRiskSkillGoal(goal) {
+		lookupPkg := firstNonEmpty(openedPkg, screenPackage(lastScreen), targetApp)
+		rpcCalls++
+		lookup := a.callSkillLookup(runCtx, caller, ttl, lookupPkg, skillReq.DisplayMode, skillReq.Intent, skillReq.PageKey)
+		if lookup.Available {
+			match := selectSkillCandidate(lookup, lastScreen, skillReq)
+			if match.StaleSkill != nil && match.MismatchReason != "" {
+				a.callSkillReport(runCtx, caller, ttl, *match.StaleSkill, skillReq.RootRunID, match.MismatchReason, 0, a.now().Sub(started).Milliseconds(), 0, lookup.GrantEpoch, lookup.GlobalEpoch)
+			}
+			if match.Selected != nil {
+				replayOut := a.runReadonlySkillReplay(
+					runCtx, id, caller, ttl, skillReq, lookup, *match.Selected,
+					lastScreen, openedPkg, cfg, started, closeOnDone, callScreenRPC, refetchFullTreeIfNeeded,
+				)
+				if replayOut.Handled {
+					return replayOut.Response
+				}
+				if replayOut.FallbackToAgent {
+					skillHit = "fallback"
+					skillFallback = replayOut.FallbackReason
+					skillSteps += replayOut.SkillSteps
+					stepsTaken += replayOut.StepsTaken
+					if replayOut.AnySent {
+						anySent = true
+					}
+					if replayOut.AnyUnknown {
+						anyUnknown = true
+					}
+					if replayOut.LastScreen != nil {
+						lastScreen = replayOut.LastScreen
+					}
+					if len(replayOut.CollectedItems) > 0 {
+						collectedItems = mergeCollectedItems(collectedItems, replayOut.CollectedItems, agentMaxCollected)
+						collectedJSON = clipRunes(string(compactJSON(collectedItems)), agentMaxItemsChars)
+					}
+					for _, note := range replayOut.CompletedNotes {
+						appendHistory(note)
+					}
+					if replayOut.RemainingHint != "" {
+						guardFeedback = replayOut.RemainingHint
+					}
+				}
+			} else if match.ShadowCand != nil {
+				skillHit = "shadow"
+			}
+			skillObs = newSkillObserver(lookup, skillReq, firstNonEmpty(lookup.AppPackage, openedPkg, screenPackage(lastScreen)), match.ShadowCand)
+		}
+	}
+
 	macroState := &agentRunState{
 		app:           a,
 		ctx:           runCtx,
@@ -1759,6 +1852,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		onMainScreen:  onMainScreen,
 		refetchFn:     refetchFullTreeIfNeeded,
 		recordFinding: recordFinding,
+		skillObs:      skillObs,
 	}
 	if onMainScreen {
 		appendHistory("本次运行在手机主屏前台（完成后请保留应用在前台）")
@@ -1864,7 +1958,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 			llmCtx, llmCancel := context.WithTimeout(runCtx, stepTO)
 			llmCalls++
+			llmStart := a.now()
 			reply, statusCode, err := a.localAgent.chatCompletion(llmCtx, cfg, messages, maxTokens)
+			llmWaitMs += a.now().Sub(llmStart).Milliseconds()
 			llmCancel()
 			if err != nil && usedVisionInThisCall && isVisionUnsupportedError(statusCode, err) {
 				visionUnsupported = true
@@ -1881,7 +1977,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				messages[1] = agentMessage{Role: "user", Content: userPrompt}
 				llmCtx2, llmCancel2 := context.WithTimeout(runCtx, stepTO)
 				llmCalls++
+				llmStart2 := a.now()
 				reply, _, err = a.localAgent.chatCompletion(llmCtx2, cfg, messages, maxTokens)
+				llmWaitMs += a.now().Sub(llmStart2).Milliseconds()
 				llmCancel2()
 			}
 			if err != nil {
@@ -3050,6 +3148,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				collectedJSON = clipRunes(string(compactJSON(collectedItems)), agentMaxItemsChars)
 				stepTrace["collected"] = len(rawItems)
 				appendHistory(fmt.Sprintf("read_list 采集到 %d 条内容", len(rawItems)))
+				if skillObs != nil {
+					skillObs.observeReadList(len(rawItems))
+				}
 			} else {
 				readListEmptyHere = true
 				appendHistory("read_list 未采集到条目")
@@ -3057,7 +3158,29 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		} else if errCode != "" {
 			stepTrace["error_code"] = errCode
 			appendHistory(fmt.Sprintf("%s 失败(%s)", act.Action, errCode))
+			if skillObs != nil && (errCode == "manual_takeover" || errCode == "protected_app" || errCode == "ime_password") {
+				skillObs.markTainted(errCode)
+			}
 		} else {
+			if skillObs != nil {
+				if usedVisionInThisCall || (act.Action == "click" && act.HasCoords) {
+					skillObs.markTainted("vision_coords")
+				} else if act.Action == "click" && hasBeforeClickNode {
+					skillObs.observeClick(lastScreen, beforeClickNode, parseTreeNodes(curTree), screenPackage(lastScreen))
+				} else if act.Action == "type" && strings.TrimSpace(act.Text) != "" {
+					beforeNodes := parseTreeNodes(curTree)
+					var tn treeNode
+					if act.HasNodeID {
+						if foundNode, ok := findTreeNodeByID(beforeNodes, act.NodeID); ok {
+							tn = foundNode
+						}
+					} else if foundNode, _, ok := findSearchInputNode(beforeNodes); ok {
+						tn = foundNode
+					}
+					subSent, _ := m["submit_sent"].(bool)
+					skillObs.observeSearchInput(tn, beforeNodes, act.Text, subSent)
+				}
+			}
 			if act.Action == "scroll" && (scrollDir == "down" || scrollDir == "up") {
 				consecutiveScrollsNoCollect++
 			} else if act.Action == "click" || act.Action == "type" || act.Action == "back" || act.Action == "open_app" {
@@ -3102,10 +3225,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				screenRendered, collectedJSON,
 			)
 			llmCtx, llmCancel := context.WithTimeout(runCtx, agentStepLLMTimeout)
+			llmCalls++
+			llmStartFinal := a.now()
 			reply, _, err := a.localAgent.chatCompletion(llmCtx, cfg, []agentMessage{
 				{Role: "system", Content: agentSystemPrompt},
 				{Role: "user", Content: finalPrompt},
 			}, 1536)
+			llmWaitMs += a.now().Sub(llmStartFinal).Milliseconds()
 			llmCancel()
 			if err == nil {
 				if act, perr := parseAgentAction(reply); perr == nil {

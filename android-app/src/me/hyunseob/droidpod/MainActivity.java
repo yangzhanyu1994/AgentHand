@@ -1781,6 +1781,7 @@ public class MainActivity extends Activity {
             String message;
             try {
                 boolean revoked = ControlClient.revokeClient(c.clientId);
+                me.hyunseob.droidpod.skills.SkillStore.get(this).revokeClient(c.clientId);
                 message = getString(revoked ? R.string.toast_client_revoked : R.string.toast_client_already_revoked,
                         c.clientName);
             } catch (Exception e) {
@@ -3778,6 +3779,7 @@ public class MainActivity extends Activity {
             String message;
             try {
                 int revoked = ControlClient.revokeAll();
+                me.hyunseob.droidpod.skills.SkillStore.get(this).revokeAllClients();
                 message = getResources().getQuantityString(R.plurals.toast_revoked_all, revoked, revoked);
             } catch (Exception e) {
                 message = getString(R.string.toast_revoke_unreachable);
@@ -3924,6 +3926,19 @@ public class MainActivity extends Activity {
         localAgentStatusText = text("", 12, TEXT_DIM, false);
         localAgentStatusText.setLineSpacing(dp(2), 1f);
         body.addView(localAgentStatusText, topMargin(10));
+
+        // 技能记忆独立管理入口：紧邻本地极速代理，所有开关、列表与教学均在受保护弹窗内完成
+        Button skillMemBtn = button(getString(R.string.skill_memory_manage_btn), false);
+        skillMemBtn.setOnClickListener(v -> {
+            List<String> clientIds = new java.util.ArrayList<>();
+            for (BridgeState.ConnectedClient cc : BridgeState.get().connectedClients) {
+                if (cc != null && cc.clientId != null && !cc.clientId.isEmpty()) {
+                    clientIds.add(cc.clientId);
+                }
+            }
+            me.hyunseob.droidpod.skills.SkillMemoryUi.showManagerDialog(this, clientIds);
+        });
+        body.addView(skillMemBtn, topMargin(12));
     }
 
     private TextView agentPresetChip(String label, String url, String model) {

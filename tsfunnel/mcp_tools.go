@@ -389,11 +389,22 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_agent",
-		"description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching, adding multiple verified items to cart, deleting wrong items, checking logistics) using the owner-configured fast OpenAI-compatible model. Supports structured tasks with target binding (name/spec/price/quantity), idempotency ledger, post-write verification gate, runtime macros (search/add_to_cart/set_quantity/delete_item/verify_items), Dynamic Island live progress, and resume_id continuation.",
+		"description": "Run an open-ended multi-step phone task locally inside AgentHand (e.g. searching, adding multiple verified items to cart, deleting wrong items, checking logistics, or owner-authorized skill replay / navigate_and_capture) using the owner-configured fast OpenAI-compatible model. Supports structured tasks with target binding (name/spec/price/quantity), optional structured skill_intent/skill_params, idempotency ledger, post-write verification gate, runtime macros (search/add_to_cart/set_quantity/delete_item/verify_items), Dynamic Island live progress, and resume_id continuation.",
 		"inputSchema": schema(nil, map[string]any{
 			"goal":         prop("string", "Task goal in natural language (max 2000 chars; required unless resume_id is provided)."),
-			"app":          prop("string", "Optional app name or package to launch first (skipped when resuming with resume_id)."),
+			"app":          prop("string", "Optional app name or package to launch first (required when skill_intent is specified; skipped when resuming with resume_id)."),
 			"resume_id":    prop("string", "Optional resume_id returned by an earlier max_steps/timeout/stalled/unverified call to continue remaining tasks without redoing completed ones."),
+			"skill_intent": enumProp("Optional structured read-only skill intent (must be paired with skill_params and app; cannot be combined with resume_id or tasks).", "navigate_and_capture", "open_readonly_page", "search_list"),
+			"skill_params": map[string]any{
+				"type":        "object",
+				"description": "Typed parameters for skill_intent (navigate_and_capture/open_readonly_page: page_key, optional display_mode; search_list: keyword, optional limit 1-20, optional display_mode).",
+				"properties": map[string]any{
+					"page_key":     enumProp("Target read-only page key.", "orders_list", "inbox_list", "search_results", "readonly_detail", "catalog_home"),
+					"display_mode": enumProp("Target display mode (default virtual for navigate_and_capture; main requires on_main_screen=true).", "virtual", "main"),
+					"keyword":      prop("string", "Search query text for search_list (1-80 chars)."),
+					"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Maximum number of list items to read for search_list (1-20)."},
+				},
+			},
 			"tasks": map[string]any{
 				"type":        "array",
 				"description": "Optional structured checklist of target items with constraints and verification rules.",

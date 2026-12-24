@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="me.hyunseob.droidpod"
-    android:versionCode="94"
-    android:versionName="1.7.18">
+    android:versionCode="95"
+    android:versionName="1.8.0">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
 

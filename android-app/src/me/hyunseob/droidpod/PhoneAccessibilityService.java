@@ -417,6 +417,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (event == null) return;
         int type = event.getEventType();
         int eventDisplay = resolveEventDisplayId(event);
+        if (me.hyunseob.droidpod.skills.TeachingSession.get().isActive()) {
+            me.hyunseob.droidpod.skills.TeachingSession.get().onAccessibilityEvent(event, eventDisplay, isLocked());
+        }
         int vDisplayId = targetDisplayId();
         boolean isVirtualEvent = vDisplayId > Display.DEFAULT_DISPLAY && eventDisplay == vDisplayId;
         if ((type & UI_EVENT_MASK) != 0) {
@@ -442,11 +445,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
+        me.hyunseob.droidpod.skills.TeachingSession.get().onAccessibilityDisconnected();
         screenHold.cancel();
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
+        me.hyunseob.droidpod.skills.TeachingSession.get().onAccessibilityDisconnected();
         currentEditor = null;
         if (instance == this) instance = null;
         screenHold.cancel();
@@ -465,6 +470,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        me.hyunseob.droidpod.skills.TeachingSession.get().onAccessibilityDisconnected();
         currentEditor = null;
         if (instance == this) instance = null;
         VirtualDisplayController vd = VirtualDisplayController.get();
@@ -1324,6 +1330,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static volatile Set<String> hiddenTexts = Collections.emptySet();
 
     private static final String ACTIVITY_LOG_ID = BridgeService.PACKAGE + ":id/activity_log";
+    private static final String SKILL_MEMORY_PANEL_ID = BridgeService.PACKAGE + ":id/skill_memory_panel";
 
     /** A view of DroidPod's own that shows the activity log: what one client did is not for another to read. */
     static boolean isActivityLogNode(AccessibilityNodeInfo n) {
@@ -1332,12 +1339,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 && ACTIVITY_LOG_ID.equals(n.getViewIdResourceName());
     }
 
+    /** 手机端技能记忆管理面板视图：禁止远程读屏、搜索与截图接触。 */
+    static boolean isSkillMemoryPanelNode(AccessibilityNodeInfo n) {
+        CharSequence pkg = n.getPackageName();
+        return pkg != null && BridgeService.PACKAGE.contentEquals(pkg)
+                && SKILL_MEMORY_PANEL_ID.equals(n.getViewIdResourceName());
+    }
+
     /**
      * A node that is left out of every tree and search with everything in it:
-     * one a protected app put into somebody else's window, or the activity log.
+     * one a protected app put into somebody else's window, the activity log, or the skill memory panel.
      */
     static boolean isProtectedNode(AccessibilityNodeInfo n) {
-        if (isActivityLogNode(n)) return true;
+        if (isActivityLogNode(n) || isSkillMemoryPanelNode(n)) return true;
         if (!guardOn) return false;
         CharSequence pkg = n.getPackageName();
         return pkg != null && SensitiveApps.isSensitive(pkg.toString());
@@ -1957,6 +1971,64 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public JSONObject getTree(JSONObject p) throws Exception {
         steadyScreen();
         return new JSONObject().put("screen", captureScreen(p));
+    }
+
+    /**
+     * 无副作用只读起点探测：绝不自动新建虚拟屏或启动应用，仅读取当前指定屏幕的受保护状态、帧时间戳与轻量界面树。
+     */
+    public JSONObject probeScreenPassive(boolean wantVirtual) throws Exception {
+        JSONObject out = new JSONObject();
+        VirtualDisplayController vd = VirtualDisplayController.get();
+        boolean vActive = vd.isActive();
+        out.put("ok", true);
+        out.put("display_mode", wantVirtual ? "virtual" : "main");
+        out.put("virtual_active", vActive);
+        out.put("virtual_display_active", vActive);
+        out.put("virtual_enabled", Prefs.virtualDisplayEnabled(this));
+        out.put("screen_on", isScreenOn());
+        out.put("is_locked", isLocked());
+        if (wantVirtual) {
+            if (!vActive) {
+                out.put("screen_available", false);
+                out.put("display_id", -1);
+                out.put("package", "");
+                out.put("frame_nanos", 0L);
+                return out;
+            }
+            out.put("display_id", vd.getDisplayId());
+            out.put("frame_nanos", vd.lastFrameNanos());
+            if (sensitiveOnScreen() != null) {
+                out.put("screen_available", false);
+                out.put("protected", true);
+                out.put("package", "");
+                return out;
+            }
+            JSONObject treeParams = new JSONObject().put("compact", true).put("max_nodes", 160);
+            JSONObject scr = captureScreen(treeParams);
+            out.put("screen_available", true);
+            out.put("package", scr.optString("package", vd.getActivePackage()));
+            out.put("screen", scr);
+            return out;
+        }
+        beginMainScreenOverride();
+        try {
+            out.put("display_id", Display.DEFAULT_DISPLAY);
+            out.put("frame_nanos", System.nanoTime());
+            if (sensitiveOnScreen() != null) {
+                out.put("screen_available", false);
+                out.put("protected", true);
+                out.put("package", "");
+                return out;
+            }
+            JSONObject treeParams = new JSONObject().put("compact", true).put("max_nodes", 160);
+            JSONObject scr = captureScreen(treeParams);
+            out.put("screen_available", true);
+            out.put("package", scr.optString("package", lastPackage == null ? "" : lastPackage));
+            out.put("screen", scr);
+            return out;
+        } finally {
+            endMainScreenOverride();
+        }
     }
 
     /**
@@ -2706,7 +2778,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         guardPixels();
         lastScreenshot = shot;
         lastScreenshotDisplayId = Display.DEFAULT_DISPLAY;
-        return outRef.get();
+        JSONObject out = outRef.get();
+        if (out != null) {
+            out.put("frame_nanos", System.nanoTime());
+            out.put("display_id", Display.DEFAULT_DISPLAY);
+        }
+        return out;
     }
 
     private static boolean isBitmapBlank(Bitmap bmp) {
@@ -2801,6 +2878,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private JSONObject takeVirtualScreenshotBase64(JSONObject p) throws Exception {
         VirtualDisplayController vd = VirtualDisplayController.get();
         int did = targetDisplayId();
+        long afterFrameNanos = p != null ? p.optLong("after_frame_nanos", 0L) : 0L;
+        boolean requireFresh = p != null && p.optBoolean("require_fresh", false);
+        if (afterFrameNanos > 0L && vd.lastFrameNanos() <= afterFrameNanos) {
+            long freshEnd = now() + (requireFresh ? 900L : 500L);
+            while (vd.lastFrameNanos() <= afterFrameNanos && now() < freshEnd) {
+                sleep(40);
+            }
+        }
         Bitmap soft = vd.latestFrameBitmap();
         if (soft == null) {
             long end = now() + 1200L;
@@ -2810,11 +2895,36 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
         String captureMethod = "image_reader";
+        long capturedFrameNanos = vd.lastFrameNanos();
         String axStatus = "";
         String shellStatus = "";
         boolean wakeAttempted = false;
         boolean wakeOk = false;
         int[] size = screenSize();
+        // 要求新帧但 ImageReader 仍是旧帧时，主动触发一次实时系统采帧，避免把上一页缓存帧当目标页返回
+        if (did > Display.DEFAULT_DISPLAY && afterFrameNanos > 0L && capturedFrameNanos <= afterFrameNanos) {
+            AxCaptureResult axFresh = captureVirtualByAccessibility(did);
+            Bitmap altFresh = normalizeVirtualBitmapSize(axFresh.bitmap, size[0], size[1]);
+            axStatus = axFresh.status;
+            if (altFresh != null && !isBitmapBlank(altFresh)) {
+                if (soft != null) soft.recycle();
+                soft = altFresh;
+                captureMethod = "accessibility_display";
+                capturedFrameNanos = System.nanoTime();
+            } else {
+                if (altFresh != null) altFresh.recycle();
+                ShellCaptureResult shFresh = captureVirtualByShell(ShellManager.get().bridge(), did, size[0], size[1]);
+                shellStatus = shFresh.status;
+                if (shFresh.bitmap != null && !isBitmapBlank(shFresh.bitmap)) {
+                    if (soft != null) soft.recycle();
+                    soft = shFresh.bitmap;
+                    captureMethod = "shell_screencap";
+                    capturedFrameNanos = System.nanoTime();
+                } else if (shFresh.bitmap != null) {
+                    shFresh.bitmap.recycle();
+                }
+            }
+        }
         if (did > Display.DEFAULT_DISPLAY && (soft == null || isBitmapBlank(soft))) {
             // 先短等一轮，消化刚重建虚拟屏或刚切 App 的首帧黑屏过渡
             long settleEnd = now() + 500L;
@@ -2923,7 +3033,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
             guardPixels();
             lastScreenshot = shot;
             lastScreenshotDisplayId = did;
+            long finalFrameNanos = ("image_reader".equals(captureMethod) || "image_reader_woken".equals(captureMethod))
+                    ? Math.max(capturedFrameNanos, vd.lastFrameNanos())
+                    : System.nanoTime();
             out.put("capture_method", captureMethod);
+            out.put("display_id", did);
+            out.put("frame_nanos", finalFrameNanos);
+            if (afterFrameNanos > 0L && finalFrameNanos <= afterFrameNanos) {
+                out.put("stale_frame", true);
+            }
             if (blank) {
                 out.put("blank_frame", true);
                 out.put("display_id", did);

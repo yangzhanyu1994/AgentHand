@@ -21,11 +21,14 @@ type agentRunState struct {
 	onMainScreen   bool
 	anySent        bool
 	anyUnknown     bool
+	rpcCalls       int
 	refetchFn      func(map[string]any) map[string]any
 	recordFinding  func(string)
+	skillObs       *skillObserver
 }
 
 func (st *agentRunState) rpcCall(action string, params map[string]any) (map[string]any, error) {
+	st.rpcCalls++
 	callParams := params
 	if st.onMainScreen {
 		callParams = make(map[string]any, len(params)+1)
@@ -110,6 +113,8 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 	}
 	// 非 EditText（例如首页伪搜索栏）：先点击展开真实搜索输入页
 	if !isEdit {
+		beforeNodes := nodes
+		beforeSc := st.lastScreen
 		m, err := st.rpcCall("click", map[string]any{
 			"node_id":        target.ID,
 			"prefer_gesture": true,
@@ -122,6 +127,9 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 		}
 		if sc := extractScreenFromRPC(m); sc != nil {
 			st.lastScreen = st.refetchFn(sc)
+		}
+		if st.skillObs != nil {
+			st.skillObs.observeClick(beforeSc, target, beforeNodes, screenPackage(st.lastScreen))
 		}
 		nodes = parseTreeNodes(screenTreeText(st.lastScreen))
 		if next, nextEdit, found := findSearchInputNode(nodes); found {
@@ -141,6 +149,7 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 	if isEdit {
 		typeParams["node_id"] = target.ID
 	}
+	beforeTypeNodes := nodes
 	m, err := st.rpcCall("type", typeParams)
 	if err != nil {
 		return macroOutcome{err: err}
@@ -150,11 +159,15 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 	}
 	winChanged, _ := m["window_changed"].(bool)
 	submitSent, hasSubmit := m["submit_sent"].(bool)
+	if st.skillObs != nil {
+		st.skillObs.observeSearchInput(target, beforeTypeNodes, query, hasSubmit && submitSent)
+	}
 	// 若输入法提交未触发跳转，自动查找屏幕中文字为「搜索/Search」的最小按钮点击一次
 	if !winChanged || (hasSubmit && !submitSent) {
 		afterNodes := parseTreeNodes(screenTreeText(st.lastScreen))
 		fullRegion := [4]int{0, 0, 10000, 10000}
 		if btn, found := findSmallestExactButton(afterNodes, fullRegion, []string{"搜索", "search", "找一找"}, []string{"search_btn", "btn_search"}); found {
+			beforeBtnSc := st.lastScreen
 			cm, cerr := st.rpcCall("click", map[string]any{
 				"node_id":        btn.ID,
 				"prefer_gesture": true,
@@ -167,6 +180,9 @@ func (st *agentRunState) execSearchMacro(query, islandStep string) macroOutcome 
 			}
 			if sc := extractScreenFromRPC(cm); sc != nil {
 				st.lastScreen = st.refetchFn(sc)
+			}
+			if st.skillObs != nil {
+				st.skillObs.observeClick(beforeBtnSc, btn, afterNodes, screenPackage(st.lastScreen))
 			}
 		}
 	}

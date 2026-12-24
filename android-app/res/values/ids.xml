@@ -3,4 +3,6 @@
     <!-- Views that show the activity log. PhoneAccessibilityService leaves them,
          and everything in them, out of what remote clients can read. -->
     <item name="activity_log" type="id" />
+    <!-- 技能记忆管理面板：与活动日志同等保护，从远程读屏、查找与截图中彻底排除。 -->
+    <item name="skill_memory_panel" type="id" />
 </resources>

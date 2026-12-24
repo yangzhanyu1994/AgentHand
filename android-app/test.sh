@@ -59,6 +59,7 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/calls/CallCredentialCipher.java" \
   "$PKG/calls/VolcRealtimeProtocol.java" \
   "$PKG/calls/CallTelecomCommandOutcome.java" \
+  "$PKG/skills/SkillPolicy.java" \
   $(find "$DIR/test" -name "*.java")
 java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.Tests
 
