@@ -1135,3 +1135,92 @@ func TestSkill_V185_FiveRealDeviceFixesRegression(t *testing.T) {
 		t.Fatalf("ambiguous duplicate labels must NOT rebound blindly")
 	}
 }
+
+// TestSkill_V186_AlreadyOnOrdersPageSkipsNavAndCaptures 验证本来就停在京东订单页时：
+// 1. 带角标数字的状态栏 + 底部猜你喜欢「加入购物车」仍准确通过 orders_list 核验（纯商详页与首页/个人中心仍拒绝）；
+// 2. probe 返回截断/稀疏树时自动只读补拉完整树复核，0 次点击、0 次 LLM 直接跳步出图。
+func TestSkill_V186_AlreadyOnOrdersPageSkipsNavAndCaptures(t *testing.T) {
+	// 1. 订单页带角标状态栏 + 底部推荐卡片「加入购物车」应通过核验
+	jdOrdersWithPromo := map[string]any{
+		"package": "com.jingdong.app.mall",
+		"tree": "[1] FrameLayout #root [0,0,1080,2340]\n" +
+			"[2] TextView \"待付款 1\" [40,200,200,280]\n" +
+			"[3] TextView \"待收货(2)\" [240,200,400,280]\n" +
+			"[4] TextView \"待评价\" [440,200,600,280]\n" +
+			"[5] TextView \"猜你喜欢\" [40,1600,300,1660]\n" +
+			"[6] Button \"加入购物车\" clickable [700,1800,1020,1900]",
+	}
+	if ok, why := verifyTargetPageReached(jdOrdersWithPromo, "com.jingdong.app.mall", "orders_list", nil, false); !ok {
+		t.Fatalf("orders page with badge tabs and bottom promo add-to-cart must verify, got why=%s", why)
+	}
+	// 纯商品详情页绝不能误判为订单页
+	productDetail := map[string]any{
+		"package": "com.jingdong.app.mall",
+		"tree": "[1] FrameLayout #root [0,0,1080,2340]\n" +
+			"[2] TextView \"Apple AirPods\" [40,400,800,500]\n" +
+			"[3] Button \"加入购物车\" clickable [400,2180,720,2320]\n" +
+			"[4] Button \"立即购买\" clickable [740,2180,1060,2320]",
+	}
+	if ok, why := verifyTargetPageReached(productDetail, "com.jingdong.app.mall", "orders_list", nil, false); ok {
+		t.Fatalf("product detail must NOT pass orders_list verification, got why=%s", why)
+	}
+
+	// 2. 本来就停在订单页（probe 树稀疏/截断）-> 自动补拉完整树核验 -> 0 click, 0 LLM 直接出图
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "xiaomei", ClientName: "XiaoMei", Scope: scopeControl})
+	var clicks int
+	var frameNanos int64 = 9000
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "LLM must not be called", 500)
+	}, func(req bridgeRequest) any {
+		switch req.Action {
+		case "skill_lookup":
+			return map[string]any{
+				"available": true, "auto_replay": true, "replay_enabled": true,
+				"capture_allowed": true, "capture_pages": []string{"orders_list"},
+				"grant_epoch": 5, "global_epoch": 2,
+				"app_package": "com.jingdong.app.mall", "app_version": "12.0.0", "locale": "zh-CN",
+				"skills": []map[string]any{{
+					"skill_id": "sk_jd_orders", "revision": 1, "state": "enabled", "source": "auto_learn",
+					"app_package": "com.jingdong.app.mall", "app_version": "12.0.0", "display_mode": "virtual",
+					"locale": "zh-CN", "intent": skillIntentOpenPage, "page_key": "orders_list", "epoch": 1,
+					"template": map[string]any{
+						"schema_version": 1, "intent": skillIntentOpenPage,
+						"app_package": "com.jingdong.app.mall", "display_mode": "virtual", "page_key": "orders_list",
+						"steps": []map[string]any{
+							{"op": "tap_nav", "target": map[string]any{"role": "nav_item", "nav_slot": "mine"}},
+							{"op": "tap_nav", "target": map[string]any{"role": "nav_item", "nav_slot": "orders_receiving"}},
+						},
+					},
+				}},
+			}
+		case "skill_probe":
+			return map[string]any{
+				"ok": true, "display_id": 5, "display_mode": "virtual", "virtual_active": true,
+				"package": "com.jingdong.app.mall", "frame_nanos": frameNanos,
+				"screen": map[string]any{
+					"package":    "com.jingdong.app.mall",
+					"node_count": 2,
+					"tree":       "[1] ImageView \"返回\" clickable [0,80,120,180]\n[2] RecyclerView scrollable [0,200,1080,2340]",
+				},
+			}
+		case "get_tree":
+			return map[string]any{"screen": jdOrdersWithPromo}
+		case "click":
+			clicks++
+			return map[string]any{"outcome": outcomeSent}
+		case "screenshot":
+			frameNanos += 200
+			return map[string]any{"base64": dummyPNGBase64(), "mime_type": "image/jpeg", "frame_nanos": frameNanos, "display_id": 5}
+		default:
+			return map[string]any{"ok": true, "state": "enabled"}
+		}
+	})
+	blocks, isErr := callToolFull(t, app, ctx, "phone_agent", map[string]any{
+		"goal": "截取京东订单页", "app": "com.jingdong.app.mall",
+		"skill_intent": skillIntentNavCapture,
+		"skill_params": map[string]any{"page_key": "orders_list", "display_mode": "virtual"},
+	})
+	if isErr || countImageBlocks(blocks) != 1 || clicks != 0 {
+		t.Fatalf("already-on-orders-page must skip nav and return 1 image directly, isErr=%v imgs=%d clicks=%d blocks=%v", isErr, countImageBlocks(blocks), clicks, blocks)
+	}
+}

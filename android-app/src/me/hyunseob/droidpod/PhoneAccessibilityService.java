@@ -2068,7 +2068,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("package", "");
                 return out;
             }
-            JSONObject treeParams = new JSONObject().put("compact", true).put("max_nodes", 160);
+            JSONObject treeParams = new JSONObject()
+                    .put("compact", true)
+                    .put("only_interactive", false)
+                    .put("max_nodes", 240);
             JSONObject scr = captureScreen(treeParams);
             out.put("screen_available", true);
             out.put("package", scr.optString("package", vd.getActivePackage()));
@@ -2085,7 +2088,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("package", "");
                 return out;
             }
-            JSONObject treeParams = new JSONObject().put("compact", true).put("max_nodes", 160);
+            JSONObject treeParams = new JSONObject()
+                    .put("compact", true)
+                    .put("only_interactive", false)
+                    .put("max_nodes", 240);
             JSONObject scr = captureScreen(treeParams);
             out.put("screen_available", true);
             out.put("package", scr.optString("package", lastPackage == null ? "" : lastPackage));

@@ -200,6 +200,23 @@ func (a *App) runNavigateAndCapture(
 			alreadyReached = true
 		} else {
 			verifyFailWhy = why
+			// 若被动探测返回的树被截断或过于稀疏，补拉一次完整无障碍树（纯只读）复核，避免已在目标页误报 no_target_anchor
+			if truncated, sparse := screenNeedsFullRefetch(curScreen); truncated || sparse {
+				curScreen = refetchFn(curScreen)
+				if match.Selected == nil {
+					match = selectSkillCandidate(lookup, curScreen, req)
+					if match.Selected != nil {
+						activeSkill = match.Selected
+						activeAnchors = match.Selected.Template.Anchors
+					}
+				}
+				if ok2, why2 := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, false); ok2 {
+					alreadyReached = true
+					verifyFailWhy = ""
+				} else {
+					verifyFailWhy = why2
+				}
+			}
 		}
 	}
 
