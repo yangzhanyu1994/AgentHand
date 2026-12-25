@@ -9,20 +9,22 @@ import (
 )
 
 type skillReplayOutcome struct {
-	Handled         bool
-	Response        map[string]any // 当 Handled==true 时直接返回该 MCP 响应
-	FallbackToAgent bool           // true 表示安全回退到原模型循环（最多一次）
-	FallbackReason  string
-	CompletedNotes  []string
-	RemainingHint   string
-	LastScreen      map[string]any
-	OpenedPkg       string
-	StepsTaken      int
-	SkillSteps      int
-	RPCCalls        int
-	AnySent         bool
-	AnyUnknown      bool
-	CollectedItems  []any
+	Handled          bool
+	Response         map[string]any // 当 Handled==true 时直接返回该 MCP 响应
+	NavigatedBySkill bool           // true 表示已用启用技能成功导航到目标页，交由原模型继续读单/查内容（非失败回退）
+	SkillID          string
+	FallbackToAgent  bool // true 表示安全回退到原模型循环（最多一次）
+	FallbackReason   string
+	CompletedNotes   []string
+	RemainingHint    string
+	LastScreen       map[string]any
+	OpenedPkg        string
+	StepsTaken       int
+	SkillSteps       int
+	RPCCalls         int
+	AnySent          bool
+	AnyUnknown       bool
+	CollectedItems   []any
 }
 
 type skillRPCCallFn func(ctx context.Context, action string, params map[string]any, budgetMs int64) (json.RawMessage, error)
@@ -204,8 +206,8 @@ func (a *App) runNavigateAndCapture(
 	// 4. 若不在目标页：需要已启用的可验证路线；无路线直接返回 no_route（零导航、零视觉循环）
 	if !alreadyReached {
 		if activeSkill == nil {
-			// 若版本变化导致旧技能失效，回报 Android 端暂停旧版
-			if match.StaleSkill != nil && match.MismatchReason != "" {
+			// 仅当 App 版本变化导致旧技能失效时才在匹配阶段回报暂停；当前起点页不同绝不计技能质量失败
+			if match.StaleSkill != nil && match.VersionChanged && match.MismatchReason != "" {
 				a.callSkillReport(runCtx, caller, ttl, *match.StaleSkill, req.RootRunID, match.MismatchReason, 0, nowMs(), 0, lookup.GrantEpoch, lookup.GlobalEpoch)
 			}
 			// 检查是否因前台不是目标应用且根本没有启用技能：若有启用技能只是还没打开目标应用，允许打开后从首页起步
@@ -262,10 +264,33 @@ func (a *App) runNavigateAndCapture(
 			stepsTaken++
 			skillSteps++
 			trace = append(trace, map[string]any{"step": stepsTaken, "action": "skill_open_app", "outcome": outcomeSent})
+			// 拉回前台后若原本就停在已核验的目标页，直接跳过导航去截图，避免在目标页硬找首页底栏控件报 target_unverified
+			if okReached, _ := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, false); okReached {
+				alreadyReached = true
+			}
+		}
+
+		// 若尚未到达目标页，定位可接续的起始步骤（支持从中间页如「我的」页继续，不必强求从第 0 步起步）
+		startStepIdx := 0
+		if !alreadyReached && len(activeSkill.Template.Steps) > 1 {
+			curNodes := parseTreeNodes(screenTreeText(curScreen))
+			for idx, st := range activeSkill.Template.Steps {
+				if st.Op == "capture_current_view" {
+					break
+				}
+				if st.Target == nil {
+					continue
+				}
+				if _, ok, amb := locateSkillTarget(curNodes, *st.Target); ok && !amb {
+					startStepIdx = idx
+					break
+				}
+			}
 		}
 
 		// 逐步执行脱敏导航步骤（不包含末尾 capture_current_view）
-		for stepIdx, st := range activeSkill.Template.Steps {
+		for stepIdx := startStepIdx; !alreadyReached && stepIdx < len(activeSkill.Template.Steps); stepIdx++ {
+			st := activeSkill.Template.Steps[stepIdx]
 			if st.Op == "capture_current_view" {
 				break
 			}
@@ -303,15 +328,43 @@ func (a *App) runNavigateAndCapture(
 			}
 			nodes := parseTreeNodes(screenTreeText(curScreen))
 			node, ok, amb := locateSkillTarget(nodes, *st.Target)
+			// 刚打开应用或刚切页可能仍在动画/骨架渲染期：首次未找到且非歧义时，做 1 次有界短等待重抓树
+			if !ok && !amb {
+				if sleepBatchDelay(runCtx, 600) == nil {
+					rpcCalls++
+					if traw, terr := callScreenRPC(runCtx, "get_tree", attachSkillMeta(map[string]any{
+						"only_interactive": false,
+						"max_nodes":        agentFullTreeMaxNodes,
+					}, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey), phoneBudgetFor("get_tree")); terr == nil {
+						var tm map[string]any
+						if json.Unmarshal(traw, &tm) == nil && tm != nil {
+							curScreen = extractScreenFromRPC(tm)
+							// 刷新后若已自然到达目标页则直接跳过剩余导航
+							if okReached, _ := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, navigated); okReached {
+								alreadyReached = true
+								break
+							}
+							nodes = parseTreeNodes(screenTreeText(curScreen))
+							node, ok, amb = locateSkillTarget(nodes, *st.Target)
+						}
+					}
+				}
+			}
 			if amb || !ok {
 				reason := "target_unverified"
+				kind := "not_found"
 				if amb {
 					reason = "ambiguous_target"
+					kind = "ambiguous"
 				}
 				if !activeSkill.Borrowed {
 					a.callSkillReport(runCtx, caller, ttl, *activeSkill, req.RootRunID, reason, stepIdx, nowMs(), 0, lookup.GrantEpoch, lookup.GlobalEpoch)
 				}
-				return fail("need_user", "target_unverified", "无法唯一定位导航控件，已停止不盲点", "")
+				targetDesc := st.Target.Role
+				if st.Target.NavSlot != "" {
+					targetDesc += "/" + st.Target.NavSlot
+				}
+				return fail("need_user", "target_unverified", fmt.Sprintf("无法唯一定位导航控件（第%d步 %s %s），已停止不盲点", stepIdx+1, targetDesc, kind), "")
 			}
 			if isPasswordLikeNode(node) {
 				return fail("need_user", "protected", "命中敏感密码输入框，立即停止", "")
@@ -352,6 +405,11 @@ func (a *App) runNavigateAndCapture(
 			stepsTaken++
 			skillSteps++
 			trace = append(trace, map[string]any{"step": stepsTaken, "action": "skill_" + st.Op, "outcome": stepOut})
+			// 每步导航后若已确认到达目标页，直接进入终点核验与取图（兼容模板尾部多余步骤）
+			if okReached, _ := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, navigated); okReached {
+				alreadyReached = true
+				break
+			}
 		}
 	}
 
@@ -665,12 +723,22 @@ func (a *App) runReadonlySkillReplay(
 
 	steps := rec.Template.Steps
 	startIdx := 0
-	// 支持“已在中间页”接续：若第 0 步是 open_search，但当前页面已经存在唯一 fill_search 输入框，则跳过 open_search
-	if len(steps) >= 2 && steps[0].Op == "open_search" && steps[1].Op == "fill_search" && steps[1].Target != nil {
+	// 若本就处于目标只读页，跳过全部前置导航步骤
+	if req.Intent == skillIntentOpenPage {
+		if reached, _ := verifyTargetPageReached(res.LastScreen, rec.AppPackage, req.PageKey, rec.Template.Anchors, false); reached {
+			startIdx = len(steps)
+		}
+	}
+	// 支持“已在中间页”接续：若第 0 步未命中但后续步骤在当前页唯一命中，则从该步骤继续
+	if startIdx < len(steps) {
 		nodes := parseTreeNodes(screenTreeText(res.LastScreen))
-		if _, fOpen, _ := locateSkillTarget(nodes, *steps[0].Target); !fOpen {
-			if _, fEdit, aEdit := locateSkillTarget(nodes, *steps[1].Target); fEdit && !aEdit {
-				startIdx = 1
+		for idx := 0; idx < len(steps); idx++ {
+			if steps[idx].Target == nil {
+				continue
+			}
+			if _, ok, amb := locateSkillTarget(nodes, *steps[idx].Target); ok && !amb {
+				startIdx = idx
+				break
 			}
 		}
 	}
@@ -700,6 +768,22 @@ func (a *App) runReadonlySkillReplay(
 			}
 			nodes := parseTreeNodes(screenTreeText(res.LastScreen))
 			node, found, amb := locateSkillTarget(nodes, *st.Target)
+			if !found && !amb {
+				if sleepBatchDelay(runCtx, 600) == nil {
+					res.RPCCalls++
+					if traw, terr := callScreenRPC(runCtx, "get_tree", attachSkillMeta(map[string]any{
+						"only_interactive": false,
+						"max_nodes":        agentFullTreeMaxNodes,
+					}, &rec, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey), phoneBudgetFor("get_tree")); terr == nil {
+						var tm map[string]any
+						if json.Unmarshal(traw, &tm) == nil && tm != nil {
+							res.LastScreen = extractScreenFromRPC(tm)
+							nodes = parseTreeNodes(screenTreeText(res.LastScreen))
+							node, found, amb = locateSkillTarget(nodes, *st.Target)
+						}
+					}
+				}
+			}
 			if amb || !found {
 				code := "fallback"
 				if amb {
@@ -955,6 +1039,14 @@ func (a *App) runReadonlySkillReplay(
 			return buildFallback("target_unverified_"+why, "未确认到达目标只读页，转交原流程继续")
 		}
 		a.callSkillReport(runCtx, caller, ttl, rec, req.RootRunID, "success", -1, nowMs(), 0, lookup.GrantEpoch, lookup.GlobalEpoch)
+		// 自然语言查单/查收件箱任务：技能负责 0-LLM 导航到达目标页，随后交由 phone_agent 在当前目标页直接读取订单/物流内容
+		if !req.Explicit {
+			res.NavigatedBySkill = true
+			res.SkillID = rec.SkillID
+			res.CompletedNotes = append(res.CompletedNotes, fmt.Sprintf("已由启用技能 0 次模型调用直达目标页 %s", req.PageKey))
+			res.RemainingHint = fmt.Sprintf("已通过已启用技能直达目标页（%s），请直接读取当前页目标信息并在确认后输出 done，不要重复导航。", req.PageKey)
+			return res
+		}
 		return buildStop("done", fmt.Sprintf("已到达并核验只读页面 %s。", req.PageKey), "", nil, map[string]any{
 			"skill_intent": skillIntentOpenPage,
 			"page_key":     req.PageKey,

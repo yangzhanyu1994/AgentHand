@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "1.8.4"
+const serverVersion = "1.8.5"
 
 func textResult(id any, text string, isError bool) map[string]any {
 	result := map[string]any{

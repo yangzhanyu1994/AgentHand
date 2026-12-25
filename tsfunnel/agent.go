@@ -877,26 +877,70 @@ func extractNodeFingerprint(treeText string, nodeID int) string {
 	return clipRunes(s, 80)
 }
 
-// isNavigationalLabel 排除纯返回/筛选/Tab 等通用导航按钮，避免误判为“已访问的列表条目”。
+// isNavigationalLabel 排除纯返回/筛选/Tab 等通用导航按钮（含带角标数字的如「我买到的 12」「待收货(2)」），
+// 避免误判为“已访问的列表条目”而拦截正常导航路线。
 func isNavigationalLabel(fp string) bool {
 	if fp == "" {
 		return true
 	}
 	lower := strings.ToLower(strings.TrimSpace(fp))
+	cleaned := stripNavBadgeLabel(lower)
 	common := []string{
 		"返回", "关闭", "跳过", "确定", "确认", "取消", "完成", "重置", "搜索", "筛选", "全部",
-		"我的", "首页", "订单", "全部订单", "订单详情", "待收货", "待发货", "已买到", "我买到的",
+		"我的", "个人中心", "我的淘宝", "我的京东", "我的闲鱼", "首页", "订单", "我的订单", "全部订单", "订单详情", "订单中心",
+		"待付款", "待支付", "待发货", "待收货", "待收货/使用", "待使用", "待评价", "评价", "退换/售后", "退款/售后", "售后",
+		"已买到", "我买到的", "我卖出的", "我发布的", "查看全部", "查看全部订单",
 		"查看物流", "物流", "物流详情", "物流信息", "查看全部物流", "全部物流",
 		"加入购物车", "确定加入购物车", "确认加入购物车", "确认加购", "选好了", "选择规格", "选规格",
 		"发送", "发送消息", "send", "send message",
-		"消息", "购物车", "设置", "back", "close", "search",
+		"收件箱", "全部邮件", "未读邮件", "消息", "购物车", "设置", "back", "close", "search",
 	}
 	for _, c := range common {
-		if lower == c {
+		if lower == c || (cleaned != "" && cleaned == c) {
 			return true
 		}
 	}
+	// 多段拼接的导航指纹（如 "我买到的 | 12" 剥离数字后仍保留导航词）
+	if cleaned != "" && len([]rune(cleaned)) <= 8 {
+		navContains := []string{"我买到的", "我的订单", "全部订单", "待收货", "待发货", "待付款", "退换/售后", "退款/售后", "收件箱"}
+		for _, nc := range navContains {
+			if strings.Contains(cleaned, nc) {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+// findUniqueReboundNode 当 click(node_id) 返回 stale_node（not_sent）时，在最新树中按原节点精确标签查找唯一活节点。
+// 仅当恰好唯一命中 1 个可见节点时返回 true；命中 0 个或多个同名节点绝不盲点。
+func findUniqueReboundNode(nodes []treeNode, prev treeNode) (treeNode, bool) {
+	wantLabel := strings.TrimSpace(prev.label())
+	if wantLabel == "" || len(nodes) == 0 {
+		return treeNode{}, false
+	}
+	wantRes := strings.ToLower(strings.TrimSpace(prev.ResID))
+	var exactRes []treeNode
+	var sameLabel []treeNode
+	for _, n := range nodes {
+		if n.width() <= 0 || n.height() <= 0 || isPasswordLikeNode(n) {
+			continue
+		}
+		if strings.TrimSpace(n.label()) != wantLabel {
+			continue
+		}
+		sameLabel = append(sameLabel, n)
+		if wantRes != "" && strings.ToLower(strings.TrimSpace(n.ResID)) == wantRes {
+			exactRes = append(exactRes, n)
+		}
+	}
+	if len(exactRes) == 1 {
+		return exactRes[0], true
+	}
+	if len(exactRes) == 0 && len(sameLabel) == 1 {
+		return sameLabel[0], true
+	}
+	return treeNode{}, false
 }
 
 func semanticActionSignature(act agentAction, treeText string) string {
@@ -995,7 +1039,8 @@ const agentSystemPrompt = `你是手机本地操作执行器，负责在 Android
 9. 在搜索结果页或筛选面板严禁调用 verify_items；点「加入购物车」或「选择规格」打开规格弹窗后，必须先选定规格并点弹窗内「确定/确认加入购物车/加入购物车」等弹窗关闭后，才可进入购物车或 verify_items。
 10. 发送消息/私信属于不可逆写操作：点击发送或 type(submit=true) 后，若输入框已清空或会话中出现该消息即视为发送成功，严禁再次输入或重发；如未立即看到气泡，先 wait 或滚动确认，绝不重复发送。
 11. 若当前附带了带网格的屏幕截图（自绘/空树页面），请直接看图按网格像素坐标使用 {"action":"click","x":...,"y":...} 点击（如弹窗关闭 × 按钮或目标条目）、或用 scroll 滚动、或直接输出 done 总结画面内容；仍严禁点击支付/删除/发送等高风险按钮。严禁在两个标签/按钮之间反复来回切换；若未能读取到目标关键信息，必须返回 need_user 说明卡点，严禁强行返回 done。
-12. 在搜索结果页、餐厅/商品/订单等列表页需要浏览多家信息、对比评分/价格或汇总前几名时，严禁连续手动 scroll 翻屏！必须优先调用 read_list（max_scrolls=2）一次批量采集多屏列表内容，再基于已采集列表条目直接总结输出 done。`
+12. 在搜索结果页、餐厅/商品/订单等列表页需要浏览多家信息、对比评分/价格或汇总前几名时，严禁连续手动 scroll 翻屏！必须优先调用 read_list（max_scrolls=2）一次批量采集多屏列表内容，再基于已采集列表条目直接总结输出 done。
+13. 查订单、查快递/物流、查收件箱等页面浏览任务时，优先走最短直达路径（如底栏「我的/个人中心」→「我的订单/待收货/我买到的」），严禁在首页推荐流来回滚动瞎逛；只要无障碍树中有可用控件，优先用 node_id 点击，避免不必要的视觉坐标点击。`
 
 func formatAgentUserPrompt(
 	goal string,
@@ -1259,6 +1304,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		rpcCalls           int
 		skillSteps         int
 		skillHit           = "miss"
+		navSkillID         string
 		skillFallback      string
 		skillObs           *skillObserver
 		auxUsed            int
@@ -1532,19 +1578,27 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		if skillReq != nil || skillObs != nil || skillSteps > 0 || skillFallback != "" {
 			st := learnSum.State
+			sid := learnSum.SkillID
+			outcome := learnSum.Outcome
 			if st == "" {
-				if skillHit == "hit" {
+				if skillHit == "hit" || skillHit == "skill_nav" {
 					st = "enabled"
 				} else {
 					st = "none"
 				}
 			}
+			if sid == "" && navSkillID != "" {
+				sid = navSkillID
+			}
+			if outcome == "" && skillHit == "skill_nav" {
+				outcome = "already_enabled"
+			}
 			res["skill_metrics"] = skillRunMetrics{
 				SkillHit:       skillHit,
 				SkillState:     st,
-				SkillID:        learnSum.SkillID,
+				SkillID:        sid,
 				ShadowMatches:  learnSum.ShadowMatches,
-				LearnOutcome:   learnSum.Outcome,
+				LearnOutcome:   outcome,
 				PrunedSteps:    learnSum.PrunedSteps,
 				SkillSteps:     skillSteps,
 				FallbackReason: skillFallback,
@@ -1815,9 +1869,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		lookup := a.callSkillLookup(runCtx, caller, ttl, lookupPkg, skillReq.DisplayMode, skillReq.Intent, skillReq.PageKey)
 		if lookup.Available {
 			match := selectSkillCandidate(lookup, lastScreen, skillReq)
-			if match.StaleSkill != nil && match.MismatchReason != "" {
+			// 匹配阶段仅在 App 版本变化时上报暂停旧版；当前起点页不同绝不计技能质量失败
+			if match.StaleSkill != nil && match.VersionChanged && match.MismatchReason != "" {
 				a.callSkillReport(runCtx, caller, ttl, *match.StaleSkill, skillReq.RootRunID, match.MismatchReason, 0, a.now().Sub(started).Milliseconds(), 0, lookup.GrantEpoch, lookup.GlobalEpoch)
 			}
+			attachObserver := true
 			if match.Selected != nil {
 				replayOut := a.runReadonlySkillReplay(
 					runCtx, id, caller, ttl, skillReq, lookup, *match.Selected,
@@ -1826,7 +1882,26 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if replayOut.Handled {
 					return replayOut.Response
 				}
-				if replayOut.FallbackToAgent {
+				if replayOut.NavigatedBySkill {
+					skillHit = "skill_nav"
+					navSkillID = replayOut.SkillID
+					skillSteps += replayOut.SkillSteps
+					stepsTaken += replayOut.StepsTaken
+					if replayOut.AnySent {
+						anySent = true
+					}
+					if replayOut.LastScreen != nil {
+						lastScreen = replayOut.LastScreen
+					}
+					for _, note := range replayOut.CompletedNotes {
+						appendHistory(note)
+					}
+					if replayOut.RemainingHint != "" {
+						guardFeedback = replayOut.RemainingHint
+					}
+					// 已由启用技能直达目标页，不再重复挂载学习观察器
+					attachObserver = false
+				} else if replayOut.FallbackToAgent {
 					skillHit = "fallback"
 					skillFallback = replayOut.FallbackReason
 					skillSteps += replayOut.SkillSteps
@@ -1854,7 +1929,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			} else if match.ShadowCand != nil {
 				skillHit = "shadow"
 			}
-			skillObs = newSkillObserver(lookup, skillReq, firstNonEmpty(lookup.AppPackage, openedPkg, screenPackage(lastScreen)), match.ShadowCand)
+			if attachObserver {
+				skillObs = newSkillObserver(lookup, skillReq, firstNonEmpty(lookup.AppPackage, openedPkg, screenPackage(lastScreen)), match.ShadowCand)
+			}
 		}
 	}
 
@@ -2565,6 +2642,10 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 		semSig := semanticActionSignature(act, curTree)
+		if act.Action == "click" && act.HasNodeID {
+			// 同页面下允许换点击不同 node_id（如父容器切子节点），仅对同一 node_id 重复无推进才计数拦截
+			semSig = fmt.Sprintf("click:id:%d", act.NodeID)
+		}
 		effectiveFP := curFP
 		if visionMode && activeVisionShot != nil && activeVisionShot.Hash != "" {
 			effectiveFP = curFP + "|img:" + activeVisionShot.Hash
@@ -2773,9 +2854,48 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			return finish("error", buildPartialSummary("动作送达状态未知，已停止以防重复操作"), fmtString(m["error_code"]), fmtString(m["error"]), nil, nil)
 		}
 		errCode, _ := m["error_code"].(string)
+		staleRebound := false
+		if rb, ok := m["stale_node_rebound"].(bool); ok && rb {
+			staleRebound = true
+		}
+		// 节点 stale_node 且未送达（not_sent）时：若返回了最新树且原节点具备唯一非空标签，自动重定位并重发 1 次（0 LLM）
+		if act.Action == "click" && act.HasNodeID && stepOut == outcomeNotSent && errCode == "stale_node" && hasBeforeClickNode {
+			if freshSc := extractScreenFromRPC(m); freshSc != nil {
+				freshSc = refetchFullTreeIfNeeded(freshSc)
+				if reboundNode, ok := findUniqueReboundNode(parseTreeNodes(screenTreeText(freshSc)), beforeClickNode); ok {
+					retryParams := map[string]any{
+						"node_id":     reboundNode.ID,
+						"return_tree": true,
+						"max_nodes":   agentActionMaxNodes,
+						"_agent_step": islandStep,
+					}
+					if useGesture {
+						retryParams["prefer_gesture"] = true
+					}
+					if rRaw, rErr := callScreenRPC(runCtx, "click", retryParams, phoneBudgetFor("click")); rErr == nil {
+						var rm map[string]any
+						if json.Unmarshal(rRaw, &rm) == nil && rm != nil {
+							m = rm
+							stepOut, _ = m["outcome"].(string)
+							if stepOut == outcomeSent {
+								anySent = true
+							}
+							if stepOut == outcomeUnknown {
+								anyUnknown = true
+								stepsTaken++
+								trace = append(trace, map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeUnknown, "error_code": fmtString(m["error_code"]), "stale_node_rebound": true})
+								return finish("error", buildPartialSummary("动作送达状态未知，已停止以防重复操作"), fmtString(m["error_code"]), fmtString(m["error"]), nil, nil)
+							}
+							errCode, _ = m["error_code"].(string)
+							staleRebound = true
+						}
+					}
+				}
+			}
+		}
 		winChanged, _ := m["window_changed"].(bool)
 
-		if curFP != "" && !isAuxAction {
+		if curFP != "" && !isAuxAction && !retriedWithAccessibility {
 			screenActionCounts[saKey]++
 		}
 		if act.Action == "scroll" && errCode == "reached_end" && curFP != "" {
@@ -2989,6 +3109,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if nextShot.Hash != prevShotHash {
 					sameVisionHashCount = 0
 					stepVisualChanged = true
+					// 仅当推进到从未到过的全新画面且与上一桶相同时，折叠连续同桶避免误杀正常翻页；保留 ABAB 乒乓检测历史
+					if visionHashVisits[nextShot.Hash] == 1 && len(recentVisionBuckets) >= 2 &&
+						recentVisionBuckets[len(recentVisionBuckets)-1] == recentVisionBuckets[len(recentVisionBuckets)-2] {
+						recentVisionBuckets = recentVisionBuckets[:len(recentVisionBuckets)-1]
+					}
 					if visionHashVisits[nextShot.Hash] >= 3 && guardFeedback == "" {
 						guardFeedback = "视觉模式检测到已多次回到同一画面，请勿在标签或按钮间来回切换；请改点下方具体列表条目、滚动页面、back 返回，或直接输出 need_user 说明卡点。"
 					}
@@ -3120,6 +3245,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		stepTrace := map[string]any{"step": stepsTaken, "action": act.Action}
 		if retriedWithAccessibility {
 			stepTrace["retried_with_accessibility"] = true
+		}
+		if staleRebound {
+			stepTrace["stale_node_rebound"] = true
 		}
 		if plainClickSubmitted {
 			stepTrace["add_submitted"] = true

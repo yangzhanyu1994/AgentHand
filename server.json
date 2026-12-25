@@ -3,7 +3,7 @@
   "name": "io.github.HyunSeob/droidpod",
   "title": "AgentHand",
   "description": "Turn an Android phone into a remote MCP server with background virtual display, lock-screen wake, batch execution, and notification control.",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "websiteUrl": "https://github.com/yangzhanyu1994/AgentHand",
   "icons": [
     {

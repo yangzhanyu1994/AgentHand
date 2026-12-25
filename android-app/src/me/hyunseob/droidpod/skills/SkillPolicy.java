@@ -48,6 +48,12 @@ public final class SkillPolicy {
     public static final Set<String> ALLOWED_ROLES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "button", "tab", "search_entry", "search_editor", "list", "header", "nav_item", "container")));
 
+    /** 脱敏导航槽位封闭枚举：仅表示通用界面导航语义，绝不保存用户动态文案。 */
+    public static final Set<String> ALLOWED_NAV_SLOTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "mine", "home", "orders", "orders_receiving", "orders_unshipped",
+            "orders_unpaid", "orders_review", "orders_after_sale",
+            "inbox", "messages", "cart", "search", "all")));
+
     public static final Set<String> ALLOWED_CAPTURE_PAGES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "orders_list", "inbox_list")));
 
@@ -177,6 +183,10 @@ public final class SkillPolicy {
         return role != null && ALLOWED_ROLES.contains(role);
     }
 
+    public static boolean isAllowedNavSlot(String navSlot) {
+        return navSlot != null && ALLOWED_NAV_SLOTS.contains(navSlot);
+    }
+
     public static boolean isAllowedCapturePage(String pageKey) {
         return pageKey != null && ALLOWED_CAPTURE_PAGES.contains(pageKey);
     }
@@ -237,7 +247,7 @@ public final class SkillPolicy {
     /**
      * 技能状态转移纯函数：
      * - risk_blocked 立即隔离 (quarantined)
-     * - version_changed / 连续 2 次可归因失败 -> needs_relearn
+     * - version_changed / 连续 3 次可归因失败 -> needs_relearn
      * - 人工教学/派生候选 1 次影子匹配 -> ready_to_enable（提示机主一键启用）
      * - 自主学习候选连续 2 次影子匹配且机主允许自动复用 -> enabled
      */
@@ -270,7 +280,7 @@ public final class SkillPolicy {
         if (NON_QUALITY_FAILURE_CODES.contains(resultCode)) {
             return currentState;
         }
-        if (consecutiveFailures >= 2 && STATE_ENABLED.equals(currentState)) {
+        if (consecutiveFailures >= 3 && STATE_ENABLED.equals(currentState)) {
             return STATE_NEEDS_RELEARN;
         }
         return currentState;

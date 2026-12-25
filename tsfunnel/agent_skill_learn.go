@@ -33,7 +33,9 @@ type skillObserver struct {
 	prunedSteps   int
 	tainted       bool
 	taintReason   string
+	prefixTainted string // 仅发生在噪声前缀中的视觉坐标/超步污点；回到顶层主导航重新走纯无障碍主干时可裁剪清除
 	shadowCand    *skillRecord
+	activeEnabled *skillRecord // 同范围同版本已启用技能；存在时绝不触发 propose 降级或覆盖
 	verifiedDone  bool
 }
 
@@ -43,6 +45,16 @@ func newSkillObserver(lookup skillLookupResp, req *skillRequest, appPkg string, 
 		req:        req,
 		appPackage: strings.TrimSpace(appPkg),
 		shadowCand: shadow,
+	}
+	if req != nil {
+		for i := range lookup.Skills {
+			s := lookup.Skills[i]
+			if s.State == "enabled" && skillMetadataMatches(s, obs.appPackage, req, lookup.AppVersion, lookup.Locale) {
+				cp := s
+				obs.activeEnabled = &cp
+				break
+			}
+		}
 	}
 	if lookup.Available && lookup.AutoLearn && lookup.LearnEnabled && req != nil && !isForbiddenSkillPackage(obs.appPackage) {
 		obs.enabled = true
@@ -59,6 +71,14 @@ func (o *skillObserver) markTainted(reason string) {
 	}
 	// 若已通过干净导航主干到达目标页，后续在目标页上的视觉看图/翻页/详情弹窗不污染已定格的导航主干
 	if len(o.reachedSteps) > 0 && (reason == "vision_coords" || reason == "too_many_steps") {
+		return
+	}
+	// 到达目标页前的视觉坐标/超长前缀噪声先记为可裁剪前缀污点（最终未通过干净主导航重置仍会拦下绝不入库）
+	if (reason == "vision_coords" || reason == "too_many_steps") &&
+		o.req != nil && (o.req.Intent == skillIntentOpenPage || o.req.Intent == skillIntentNavCapture) {
+		if o.prefixTainted == "" {
+			o.prefixTainted = reason
+		}
 		return
 	}
 	o.tainted = true
@@ -131,6 +151,20 @@ func (o *skillObserver) observeClick(beforeScreen map[string]any, node treeNode,
 	} else if target.Role == "button" && (lbl == "搜索" || lbl == "search" || lbl == "找一找") {
 		op = "submit_search"
 	}
+	// 导航主干去噪：在只读页面导航任务中，若模型先在推荐流/广告浮层绕路或点过视觉坐标，
+	// 当重新点击顶层主导航入口（我的/首页）起跑时，裁剪丢弃无效前缀噪声并从干净无障碍步重新计数。
+	if op == "tap_nav" && o.req != nil && (o.req.Intent == skillIntentOpenPage || o.req.Intent == skillIntentNavCapture) {
+		if (target.NavSlot == "mine" || target.NavSlot == "home") && (len(o.steps) > 0 || o.prefixTainted != "") {
+			if len(o.steps) > 0 {
+				o.prunedSteps += len(o.steps)
+				o.steps = nil
+			}
+			if o.prefixTainted != "" {
+				o.prunedSteps++
+				o.prefixTainted = ""
+			}
+		}
+	}
 	// 合并连续重复点击同一控件（去抖）
 	if len(o.steps) > 0 {
 		last := o.steps[len(o.steps)-1]
@@ -144,7 +178,7 @@ func (o *skillObserver) observeClick(beforeScreen map[string]any, node treeNode,
 
 // observeScreenAfterStep 在步骤执行后检查是否已首次到达目标只读页；若是则定格纯净导航主干。
 func (o *skillObserver) observeScreenAfterStep(afterScreen map[string]any) {
-	if o == nil || !o.enabled || o.tainted || len(o.reachedSteps) > 0 || o.req == nil || len(o.steps) == 0 {
+	if o == nil || !o.enabled || o.tainted || o.prefixTainted != "" || len(o.reachedSteps) > 0 || o.req == nil || len(o.steps) == 0 {
 		return
 	}
 	if o.req.Intent != skillIntentOpenPage && o.req.Intent != skillIntentNavCapture {
@@ -161,6 +195,9 @@ func (o *skillObserver) observeScreenAfterStep(afterScreen map[string]any) {
 func sameObservedTarget(a, b *skillTarget) bool {
 	if a == nil || b == nil {
 		return false
+	}
+	if a.NavSlot != "" && b.NavSlot != "" && a.NavSlot == b.NavSlot {
+		return true
 	}
 	return a.Role == b.Role && a.ResID != "" && strings.EqualFold(a.ResID, b.ResID)
 }
@@ -232,10 +269,17 @@ func matchShadowCandidate(cand *skillRecord, cleanSteps []observedSkillStep) boo
 			}
 		}
 		if want.Target != nil && st.Target != nil {
-			if want.Target.ResID != "" && st.Target.ResID != "" && !strings.EqualFold(want.Target.ResID, st.Target.ResID) {
+			if want.Target.NavSlot != "" && st.Target.NavSlot != "" && want.Target.NavSlot != st.Target.NavSlot {
 				return false
 			}
-			if want.Target.Role != st.Target.Role {
+			if want.Target.ResID != "" && st.Target.ResID != "" && !strings.EqualFold(want.Target.ResID, st.Target.ResID) {
+				if want.Target.NavSlot == "" || want.Target.NavSlot != st.Target.NavSlot {
+					return false
+				}
+			}
+			roleMatch := want.Target.Role == st.Target.Role ||
+				(want.Target.NavSlot != "" && want.Target.NavSlot == st.Target.NavSlot)
+			if !roleMatch {
 				return false
 			}
 		}
@@ -287,7 +331,11 @@ func (o *skillObserver) finalize(
 		State:       "none",
 		PrunedSteps: o.prunedSteps,
 	}
-	if o.shadowCand != nil {
+	if o.activeEnabled != nil {
+		sum.SkillID = o.activeEnabled.SkillID
+		sum.ShadowMatches = o.activeEnabled.ShadowMatches
+		sum.State = "enabled"
+	} else if o.shadowCand != nil {
 		sum.SkillID = o.shadowCand.SkillID
 		sum.ShadowMatches = o.shadowCand.ShadowMatches
 		sum.State = formatSkillProgressState(o.shadowCand.State, o.shadowCand.ShadowMatches)
@@ -296,9 +344,15 @@ func (o *skillObserver) finalize(
 		sum.Outcome = "learn_disabled"
 		return sum
 	}
-	if o.tainted {
+	// 若同范围同版本已有已启用技能，绝不因新轨迹再次 propose 覆盖或降级为 candidate/merged
+	if o.activeEnabled != nil && !o.tainted {
+		sum.State = "enabled"
+		sum.Outcome = "already_enabled"
+		return sum
+	}
+	if o.tainted || (o.prefixTainted != "" && len(o.reachedSteps) == 0) {
 		sum.State = "tainted"
-		sum.Outcome = "tainted:" + firstNonEmpty(o.taintReason, "dirty_trace")
+		sum.Outcome = "tainted:" + firstNonEmpty(o.taintReason, o.prefixTainted, "dirty_trace")
 		return sum
 	}
 	if status != "done" || !hasVerifiedEvidence || o.req == nil {
@@ -335,8 +389,14 @@ func (o *skillObserver) finalize(
 	prop := app.callSkillPropose(ctx, caller, ttl, tpl, "auto_learn", o.req.RootRunID, o.lookup.GrantEpoch, o.lookup.GlobalEpoch, o.lookup.AppVersion)
 	if prop.OK {
 		sum.SkillID = prop.SkillID
+		if prop.ShadowMatches > 0 {
+			sum.ShadowMatches = prop.ShadowMatches
+		}
 		sum.State = formatSkillProgressState(firstNonEmpty(prop.State, "candidate"), sum.ShadowMatches)
-		if prop.Revision > 1 {
+		if prop.KeptEnabled || prop.State == "enabled" {
+			sum.State = "enabled"
+			sum.Outcome = "kept_enabled"
+		} else if prop.Revision > 1 {
 			sum.Outcome = "merged"
 		} else {
 			sum.Outcome = "proposed"

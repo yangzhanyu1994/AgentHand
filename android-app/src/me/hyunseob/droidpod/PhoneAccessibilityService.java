@@ -1789,6 +1789,71 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return n;
     }
 
+    /**
+     * 点击场景下的 stale_node 自动唯一重定位兜底：
+     * 仅当 node_id 属于当前最新 Generation 且因视图瞬态刷新（refresh 失败/暂时不可见）失效、
+     * 仍在同一活动窗口与同一屏幕且无敏感遮挡时，才重读最新树按原节点精确文案唯一重定位；
+     * 命中 0 个或多个歧义候选时绝不盲点，原样抛出 stale_node。
+     */
+    private AccessibilityNodeInfo resolveNodeForClick(int nodeId, boolean longClick, boolean[] reboundOut)
+            throws BridgeException {
+        try {
+            return resolveNode(nodeId);
+        } catch (BridgeException staleEx) {
+            if (!"stale_node".equals(staleEx.code)) throw staleEx;
+            Generation g = current;
+            Entry e = g == null ? null : g.get(nodeId);
+            if (e == null || e.volatileText) throw staleEx;
+            int curDid = targetDisplayId();
+            if (!ShellPolicy.isSameDisplayScope(g.displayId, curDid)) throw staleEx;
+            String wantText = e.text == null ? "" : e.text.trim();
+            String wantDesc = e.desc == null ? "" : e.desc.trim();
+            if (wantText.isEmpty() && wantDesc.isEmpty()) throw staleEx;
+            // 若原节点本身仍存活且可见，说明是内容变更或切窗，禁止按旧文案猜点
+            if (e.node != null && e.node.refresh() && e.node.isVisibleToUser()) {
+                throw staleEx;
+            }
+            List<AccessibilityWindowInfo> ws = windowsSafe();
+            if (sensitiveOnScreen(ws) != null) throw staleEx;
+            AccessibilityNodeInfo root = getActiveRoot();
+            if (root == null || root.getWindowId() != g.windowId) throw staleEx;
+            if (g.snap != null) {
+                Snapshot nowSnap = snapshot(ws, root);
+                if (!eq(g.snap.fgPkg, nowSnap.fgPkg)) throw staleEx;
+            }
+
+            final Map<AccessibilityNodeInfo, AccessibilityNodeInfo> exactTargets = new LinkedHashMap<>();
+            final Map<AccessibilityNodeInfo, AccessibilityNodeInfo> textTargets = new LinkedHashMap<>();
+            walk(root, n -> {
+                if (!n.isVisibleToUser() || !n.isEnabled() || n.isPassword()) return true;
+                ScreenTree.N d = ScreenTree.describe(n);
+                if (d.password) return true;
+                String dt = d.text == null ? "" : d.text.trim();
+                String dd = d.desc == null ? "" : d.desc.trim();
+                boolean textOk = !wantText.isEmpty() ? wantText.equals(dt) : wantDesc.equals(dd);
+                boolean descOk = wantDesc.isEmpty() || wantDesc.equals(dd);
+                if (!textOk || !descOk) return true;
+                AccessibilityNodeInfo actionable = actionableAncestor(n, longClick);
+                AccessibilityNodeInfo keyNode = actionable != null ? actionable : n;
+                if (d.cls.equals(e.cls) && d.resId.equals(e.resId)) {
+                    exactTargets.putIfAbsent(keyNode, n);
+                }
+                textTargets.putIfAbsent(keyNode, n);
+                return true;
+            }, Long.MAX_VALUE);
+
+            AccessibilityNodeInfo matched = null;
+            if (exactTargets.size() == 1) {
+                matched = exactTargets.values().iterator().next();
+            } else if (exactTargets.isEmpty() && textTargets.size() == 1) {
+                matched = textTargets.values().iterator().next();
+            }
+            if (matched == null) throw staleEx;
+            if (reboundOut != null && reboundOut.length > 0) reboundOut[0] = true;
+            return matched;
+        }
+    }
+
     // ---------------------------------------------------------------- tree capture
 
     private static final class Capture {
@@ -3112,9 +3177,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             return out;
         }
 
+        boolean[] staleRebound = new boolean[]{false};
         AccessibilityNodeInfo target = nodeId != null
-                ? resolveNode(nodeId)
+                ? resolveNodeForClick(nodeId, longClick, staleRebound)
                 : resolveSelector(sel, longClick, false, p);
+        if (staleRebound[0]) {
+            out.put("stale_node_rebound", true);
+        }
         if (!target.isEnabled()) {
             throw BridgeException.notSent("node_disabled", "The target is disabled.").withScreen();
         }

@@ -149,14 +149,14 @@ func skillMetadataMatches(rec skillRecord, pkg string, req *skillRequest, appVer
 }
 
 func scoreTemplateAgainstScreen(tpl skillTemplate, nodes []treeNode, screen map[string]any, pkg string, req *skillRequest) (score int, ok bool, ambiguous bool, reason string) {
-	// 对于 navigate_and_capture，若当前已经在可验证目标页，直接允许命中（跳过导航步骤）
-	if tpl.Intent == skillIntentNavCapture {
+	// 对于 navigate_and_capture / open_readonly_page，若当前已经在可验证目标页，直接允许命中（跳过导航步骤）
+	if tpl.Intent == skillIntentNavCapture || tpl.Intent == skillIntentOpenPage {
 		if reached, _ := verifyTargetPageReached(screen, pkg, req.PageKey, tpl.Anchors, false); reached {
 			return 200, true, false, ""
 		}
 	}
-	// 检查第一个需要定位目标的步骤
-	for _, st := range tpl.Steps {
+	// 检查第一个需要定位目标的步骤；若已在中间页（如个人中心页），允许从后续唯一命中步骤接续
+	for i, st := range tpl.Steps {
 		if st.Target == nil {
 			if st.Op == "capture_current_view" {
 				// 仅当前页截图模板，但当前页未通过核验
@@ -169,9 +169,13 @@ func scoreTemplateAgainstScreen(tpl skillTemplate, nodes []treeNode, screen map[
 			return 0, false, true, "ambiguous_target"
 		}
 		if !found {
-			// 允许“已在中间页”继续：若第一步是 open_search 但当前页已有唯一 fill_search 输入框，允许从中间页接续
-			if st.Op == "open_search" && len(tpl.Steps) > 1 && tpl.Steps[1].Op == "fill_search" && tpl.Steps[1].Target != nil {
-				if _, f2, a2 := locateSkillTarget(nodes, *tpl.Steps[1].Target); f2 && !a2 {
+			// 允许“已在中间页”继续：检查后续步骤是否有唯一命中的入口（如 open_search->fill_search，或 tap_nav(mine)->tap_nav(orders)）
+			for j := i + 1; j < len(tpl.Steps); j++ {
+				next := tpl.Steps[j]
+				if next.Target == nil {
+					continue
+				}
+				if _, f2, a2 := locateSkillTarget(nodes, *next.Target); f2 && !a2 {
 					return 90, true, false, ""
 				}
 			}
@@ -180,6 +184,9 @@ func scoreTemplateAgainstScreen(tpl skillTemplate, nodes []treeNode, screen map[
 		s := 50
 		if st.Target.ResID != "" {
 			s += 100
+		}
+		if st.Target.NavSlot != "" {
+			s += 80
 		}
 		if st.Target.ParentResID != "" {
 			s += 30

@@ -84,9 +84,15 @@ final class SkillPolicyTest {
         Check.eq(SkillPolicy.STATE_NEEDS_RELEARN,
                 SkillPolicy.nextStateAfterRun(SkillPolicy.STATE_ENABLED, "auto_learn", 2, 0, "version_changed", true),
                 "version_changed moves to needs_relearn");
-        Check.eq(SkillPolicy.STATE_NEEDS_RELEARN,
+        Check.eq(SkillPolicy.STATE_ENABLED,
                 SkillPolicy.nextStateAfterRun(SkillPolicy.STATE_ENABLED, "auto_learn", 2, 2, "fallback", true),
-                "2 consecutive quality failures downgrade enabled skill");
+                "2 consecutive quality failures keep enabled skill");
+        Check.eq(SkillPolicy.STATE_NEEDS_RELEARN,
+                SkillPolicy.nextStateAfterRun(SkillPolicy.STATE_ENABLED, "auto_learn", 2, 3, "fallback", true),
+                "3 consecutive quality failures downgrade enabled skill");
+        Check.that(SkillPolicy.isAllowedNavSlot("mine"), "mine nav_slot allowed");
+        Check.that(SkillPolicy.isAllowedNavSlot("orders_receiving"), "orders_receiving nav_slot allowed");
+        Check.that(!SkillPolicy.isAllowedNavSlot("自定义商品标题"), "dynamic text nav_slot rejected");
         Check.eq(SkillPolicy.STATE_ENABLED,
                 SkillPolicy.nextStateAfterRun(SkillPolicy.STATE_ENABLED, "auto_learn", 2, 5, "timeout", true),
                 "non-quality failure does not downgrade");

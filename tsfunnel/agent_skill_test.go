@@ -964,3 +964,174 @@ func TestSkill_V184_OrdersSignalsBackbonePruningAndProgressMetrics(t *testing.T)
 		t.Fatalf("expected skill_metrics state=enabled skill_id=sk_open_orders, got %v", metrics)
 	}
 }
+
+// TestSkill_V185_FiveRealDeviceFixesRegression 覆盖 2026-12-25 真机实测 5 项问题的回归验证：
+// 1. 启用技能后不再被新轨迹 merged 降级，且起点页不同不计失败；
+// 2. 底栏/订单状态栏同 res_id 兄弟按钮通过脱敏 NavSlot 唯一定位，open_app 后已在目标页直接出图；
+// 3. 前缀推荐流/视觉噪声在回到顶层主导航后自动裁剪，纯净主干可沉淀（未重置的视觉坐标仍拦下）；
+// 4. 带角标导航入口（如「我买到的 12」）不进 visitedSet，视觉模式推进新页同坐标不误杀；
+// 5. click(node_id) 返回 stale_node(not_sent) 时零 LLM 按唯一标签重绑成功，歧义绝不盲点。
+func TestSkill_V185_FiveRealDeviceFixesRegression(t *testing.T) {
+	// ---- 1. 启用技能保护：同版本已有 enabled 技能时 finalize 返回 already_enabled，绝不调 propose ----
+	proposeCalled := 0
+	appKeep, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no LLM", 500)
+	}, func(req bridgeRequest) any {
+		if req.Action == "skill_propose" {
+			proposeCalled++
+		}
+		return map[string]any{"ok": true}
+	})
+	enabledLookup := skillLookupResp{
+		Available: true, AutoLearn: true, LearnEnabled: true, AutoReplay: true, ReplayEnabled: true,
+		GrantEpoch: 3, GlobalEpoch: 2, AppPackage: "com.jingdong.app.mall", AppVersion: "12.0.0", Locale: "zh-CN",
+		Skills: []skillRecord{{
+			SkillID: "sk_jd_enabled", Revision: 1, State: "enabled", Source: "auto_learn",
+			AppPackage: "com.jingdong.app.mall", AppVersion: "12.0.0", DisplayMode: "virtual",
+			Locale: "zh-CN", Intent: skillIntentOpenPage, PageKey: "orders_list", Epoch: 1, ShadowMatches: 2,
+		}},
+	}
+	reqOrders := &skillRequest{Intent: skillIntentOpenPage, PageKey: "orders_list", DisplayMode: "virtual", RootRunID: "run-keep-1"}
+	obsKeep := newSkillObserver(enabledLookup, reqOrders, "com.jingdong.app.mall", nil)
+	sumKeep := obsKeep.finalize(context.Background(), appKeep, rpcCaller{ClientID: "xiaomei"}, 5000, "done", true, 500, 2, nil)
+	if proposeCalled != 0 || sumKeep.State != "enabled" || sumKeep.Outcome != "already_enabled" || sumKeep.SkillID != "sk_jd_enabled" {
+		t.Fatalf("enabled skill must not be downgraded or re-proposed, got proposeCalled=%d sum=%+v", proposeCalled, sumKeep)
+	}
+
+	// ---- 2. 导航控件同 res_id 歧义通过 NavSlot 唯一定位 + open_app 拉回前台已在目标页直接取图 ----
+	sharedResTree := "[1] FrameLayout #root [0,0,1080,2340]\n" +
+		"[2] TextView \"首页\" #tab_text clickable [0,2180,260,2320]\n" +
+		"[3] TextView \"购物车\" #tab_text clickable [520,2180,780,2320]\n" +
+		"[4] TextView \"我的\" #tab_text clickable [780,2180,1080,2320]"
+	sharedNodes := parseTreeNodes(sharedResTree)
+	mineTarget := buildSkillTargetFromNode(sharedNodes[3], sharedNodes)
+	if mineTarget.NavSlot != "mine" {
+		t.Fatalf("expected NavSlot=mine, got %+v", mineTarget)
+	}
+	if err := validateSkillTarget(mineTarget); err != nil {
+		t.Fatalf("validateSkillTarget failed: %v", err)
+	}
+	located, ok, amb := locateSkillTarget(sharedNodes, mineTarget)
+	if !ok || amb || located.ID != 4 {
+		t.Fatalf("expected unique locate ID=4 via NavSlot despite shared res_id, got ok=%v amb=%v id=%d", ok, amb, located.ID)
+	}
+
+	// open_app 拉回前台已在订单页时，直接跳过导航循环返回截图（0 次 LLM、0 次多余 click）
+	jdOrdersScreen := map[string]any{
+		"package": "com.jingdong.app.mall",
+		"tree": "[1] FrameLayout #root [0,0,1080,2340]\n" +
+			"[2] TextView \"待付款\" #tab clickable [40,200,200,280]\n" +
+			"[3] TextView \"待收货\" #tab clickable [240,200,400,280]\n" +
+			"[4] TextView \"待评价\" #tab clickable [440,200,600,280]",
+	}
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "xiaomei", ClientName: "XiaoMei", Scope: scopeControl})
+	var navClickCount int
+	var frameNanos int64 = 5000
+	appCap, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "LLM must not be called", 500)
+	}, func(req bridgeRequest) any {
+		switch req.Action {
+		case "skill_lookup":
+			return map[string]any{
+				"available": true, "auto_replay": true, "replay_enabled": true,
+				"capture_allowed": true, "capture_pages": []string{"orders_list"},
+				"grant_epoch": 5, "global_epoch": 2,
+				"app_package": "com.jingdong.app.mall", "app_version": "12.0.0", "locale": "zh-CN",
+				"skills": []map[string]any{{
+					"skill_id": "sk_jd_nav", "revision": 1, "state": "enabled", "source": "auto_learn",
+					"app_package": "com.jingdong.app.mall", "app_version": "12.0.0", "display_mode": "virtual",
+					"locale": "zh-CN", "intent": skillIntentOpenPage, "page_key": "orders_list", "epoch": 1,
+					"template": map[string]any{
+						"schema_version": 1, "intent": skillIntentOpenPage,
+						"app_package": "com.jingdong.app.mall", "display_mode": "virtual", "page_key": "orders_list",
+						"steps": []map[string]any{
+							{"op": "tap_nav", "target": map[string]any{"res_id": "tab_text", "role": "nav_item", "nav_slot": "mine"}},
+							{"op": "tap_nav", "target": map[string]any{"res_id": "icon_text", "role": "nav_item", "nav_slot": "orders_receiving"}},
+						},
+					},
+				}},
+			}
+		case "skill_probe":
+			return map[string]any{
+				"ok": true, "display_id": 5, "display_mode": "virtual", "virtual_active": true,
+				"package": "com.android.launcher", "frame_nanos": frameNanos,
+				"screen": map[string]any{"package": "com.android.launcher", "tree": "[1] TextView \"京东\" clickable [10,10,100,100]"},
+			}
+		case "open_app":
+			frameNanos += 100
+			return map[string]any{"outcome": outcomeSent, "frame_nanos": frameNanos, "screen": jdOrdersScreen}
+		case "click":
+			navClickCount++
+			return map[string]any{"outcome": outcomeSent, "frame_nanos": frameNanos, "screen": jdOrdersScreen}
+		case "screenshot":
+			frameNanos += 300
+			return map[string]any{"base64": dummyPNGBase64(), "mime_type": "image/jpeg", "frame_nanos": frameNanos, "display_id": 5}
+		default:
+			return map[string]any{"ok": true, "state": "enabled"}
+		}
+	})
+	blocks, isErr := callToolFull(t, appCap, ctx, "phone_agent", map[string]any{
+		"goal": "截取京东订单页", "app": "com.jingdong.app.mall",
+		"skill_intent": skillIntentNavCapture,
+		"skill_params": map[string]any{"page_key": "orders_list", "display_mode": "virtual"},
+	})
+	if isErr || countImageBlocks(blocks) != 1 || navClickCount != 0 {
+		t.Fatalf("expected direct screenshot after open_app already on orders_list, isErr=%v imgs=%d clicks=%d", isErr, countImageBlocks(blocks), navClickCount)
+	}
+
+	// ---- 3. 轨迹前缀去噪：推荐流误点 + 视觉坐标后回到顶层「我的」→「待收货」可裁剪前缀提取干净主干 ----
+	obsPrune := newSkillObserver(
+		skillLookupResp{Available: true, AutoLearn: true, LearnEnabled: true, AppPackage: "com.jingdong.app.mall", AppVersion: "12.0.0"},
+		reqOrders, "com.jingdong.app.mall", nil,
+	)
+	feedNode := treeNode{ID: 10, Class: "TextView", ResID: "com.jingdong.app.mall:id/feed_card", Text: "热卖推荐商品", Clickable: true}
+	mineTab := treeNode{ID: 11, Class: "TextView", ResID: "com.jingdong.app.mall:id/tab_text", Text: "我的", Clickable: true}
+	recvBtn := treeNode{ID: 12, Class: "TextView", ResID: "com.jingdong.app.mall:id/icon_text", Text: "待收货 2", Clickable: true}
+	obsPrune.observeClick(nil, feedNode, []treeNode{feedNode}, "com.jingdong.app.mall")
+	obsPrune.markTainted("vision_coords") // 前缀噪声中的视觉坐标
+	obsPrune.observeClick(nil, mineTab, []treeNode{mineTab}, "com.jingdong.app.mall")
+	obsPrune.observeClick(nil, recvBtn, []treeNode{recvBtn}, "com.jingdong.app.mall")
+	obsPrune.observeScreenAfterStep(jdOrdersScreen)
+	tplPrune, okPrune := obsPrune.buildCandidateTemplate(jdOrdersScreen)
+	if !okPrune || len(tplPrune.Steps) != 2 || tplPrune.Steps[0].Target.NavSlot != "mine" || tplPrune.Steps[1].Target.NavSlot != "orders_receiving" {
+		t.Fatalf("expected pruned 2-step backbone [mine, orders_receiving], ok=%v steps=%+v", okPrune, tplPrune.Steps)
+	}
+	if obsPrune.prunedSteps < 2 {
+		t.Fatalf("expected prunedSteps >= 2, got %d", obsPrune.prunedSteps)
+	}
+	// 反例：若视觉坐标未经过顶层主导航重置，仍必须拦下绝不入库
+	obsDirty := newSkillObserver(
+		skillLookupResp{Available: true, AutoLearn: true, LearnEnabled: true, AppPackage: "com.jingdong.app.mall", AppVersion: "12.0.0"},
+		reqOrders, "com.jingdong.app.mall", nil,
+	)
+	obsDirty.observeClick(nil, mineTab, []treeNode{mineTab}, "com.jingdong.app.mall")
+	obsDirty.markTainted("vision_coords")
+	obsDirty.observeClick(nil, recvBtn, []treeNode{recvBtn}, "com.jingdong.app.mall")
+	obsDirty.observeScreenAfterStep(jdOrdersScreen)
+	sumDirty := obsDirty.finalize(context.Background(), appKeep, rpcCaller{ClientID: "xiaomei"}, 5000, "done", true, 500, 2, jdOrdersScreen)
+	if sumDirty.State != "tainted" || sumDirty.Outcome != "tainted:vision_coords" {
+		t.Fatalf("unpruned vision_coords must remain tainted, got %+v", sumDirty)
+	}
+
+	// ---- 4. 重复点击防误伤：带数字角标的导航入口不进 visitedSet ----
+	for _, navFP := range []string{"我买到的 12", "我买到的(3)", "我买到的 | 5", "待收货 2", "待收货/使用(1)", "我的订单 8"} {
+		if !isNavigationalLabel(navFP) {
+			t.Fatalf("expected %q to be recognized as navigational label", navFP)
+		}
+	}
+	if isNavigationalLabel("二手佳能相机 ¥2300") {
+		t.Fatalf("normal order item must not be treated as navigational label")
+	}
+
+	// ---- 5. stale_node 零 LLM 唯一重定位兜底（歧义绝不盲点） ----
+	freshNodes := parseTreeNodes("[2001] Button \"一键热车\" #btn_heat clickable [100,400,400,520]\n[2002] TextView \"22℃\" [100,200,200,260]")
+	oldHeat := treeNode{ID: 1001, Class: "Button", ResID: "btn_heat", Text: "一键热车", Clickable: true}
+	rebound, okRebound := findUniqueReboundNode(freshNodes, oldHeat)
+	if !okRebound || rebound.ID != 2001 {
+		t.Fatalf("expected unique stale rebound to 2001, got ok=%v node=%+v", okRebound, rebound)
+	}
+	dupNodes := parseTreeNodes("[2001] Button \"一键热车\" clickable [100,400,400,520]\n[2002] Button \"一键热车\" clickable [100,600,400,720]")
+	if _, okDup := findUniqueReboundNode(dupNodes, treeNode{ID: 1001, Class: "Button", Text: "一键热车"}); okDup {
+		t.Fatalf("ambiguous duplicate labels must NOT rebound blindly")
+	}
+}

@@ -330,4 +330,53 @@ public class EdgeTest {
         assertNull(ReflectionHelpers.getField(shell, "savedClip"));
         assertNull(ReflectionHelpers.getField(shell, "ourClipToken"));
     }
+
+    /** v1.8.5: click(node_id) 遇到同窗口瞬态刷新导致的 stale_node 时，唯一同名活节点自动重定位；歧义时绝不盲点。 */
+    @Test
+    public void staleNodeClickRebindsUniqueNodeAndRejectsAmbiguous() throws Exception {
+        A11y a = new A11y();
+        Node oldBtn = Node.of("com.car.app", "android.widget.Button", 20, 100, 300, 180)
+                .text("一键热车").id("com.car.app:id/btn_heat").click();
+        Node root1 = Node.of("com.car.app", "android.widget.FrameLayout", 0, 0, 320, 470).add(oldBtn);
+        android.view.accessibility.AccessibilityWindowInfo win = a.app("Car", root1);
+
+        JSONObject sc = a.service.captureScreen(new JSONObject().put("format", "json").put("only_interactive", true));
+        assertEquals("一键热车", sc.getJSONArray("nodes").getJSONObject(0).optString("text"));
+        int btnId = sc.getJSONArray("nodes").getJSONObject(0).getInt("id");
+        android.view.accessibility.AccessibilityNodeInfo held1 = ReflectionHelpers.callInstanceMethod(
+                a.service, "resolveNode", ReflectionHelpers.ClassParameter.from(int.class, btnId));
+
+        // 模拟视图瞬态重建：旧节点 refresh()=false（the node is gone），同窗口换上新活节点（同文案）
+        shadowOf(held1).setRefreshReturnValue(false);
+        Node freshBtn = Node.of("com.car.app", "android.widget.Button", 20, 100, 300, 180)
+                .text("一键热车").id("com.car.app:id/btn_heat").click();
+        Node root2 = Node.of("com.car.app", "android.widget.FrameLayout", 0, 0, 320, 470).add(freshBtn);
+        shadowOf(win).setRoot(root2.info);
+        root2.into(win);
+        shadowOf(a.service).setRootInActiveWindow(root2.info);
+
+        JSONObject clickRes = a.service.click(new JSONObject().put("node_id", btnId).put("return_tree", false));
+        assertEquals(BridgeException.SENT, clickRes.optString("outcome"));
+        assertTrue("expected stale_node_rebound=true, got: " + clickRes, clickRes.optBoolean("stale_node_rebound", false));
+
+        // 歧义场景：同窗口存在 2 个同名按钮 -> 必须照常抛 stale_node，绝不盲点
+        JSONObject sc2 = a.service.captureScreen(new JSONObject().put("format", "json").put("only_interactive", true));
+        int btnId2 = sc2.getJSONArray("nodes").getJSONObject(0).getInt("id");
+        android.view.accessibility.AccessibilityNodeInfo held2 = ReflectionHelpers.callInstanceMethod(
+                a.service, "resolveNode", ReflectionHelpers.ClassParameter.from(int.class, btnId2));
+        shadowOf(held2).setRefreshReturnValue(false);
+        Node dup1 = Node.of("com.car.app", "android.widget.Button", 20, 100, 300, 180).text("一键热车").click();
+        Node dup2 = Node.of("com.car.app", "android.widget.Button", 20, 200, 300, 280).text("一键热车").click();
+        Node root3 = Node.of("com.car.app", "android.widget.FrameLayout", 0, 0, 320, 470).add(dup1, dup2);
+        shadowOf(win).setRoot(root3.info);
+        root3.into(win);
+        shadowOf(a.service).setRootInActiveWindow(root3.info);
+
+        try {
+            a.service.click(new JSONObject().put("node_id", btnId2).put("return_tree", false));
+            fail("ambiguous stale_node must not rebound blindly");
+        } catch (BridgeException expected) {
+            assertEquals("stale_node", expected.code);
+        }
+    }
 }

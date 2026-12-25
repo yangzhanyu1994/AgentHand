@@ -188,21 +188,33 @@ public class SkillMemoryTest {
         JSONObject wrongScreenMeta = new JSONObject(meta.toString()).put("display_mode", "main");
         assertEquals("display_mismatch", store.verifyActionMeta("xiaomei", wrongScreenMeta, false));
 
-        // 升级到新修订并连续 2 次可归因失败 -> needs_relearn -> 回滚恢复 enabled
+        // 升级到新修订并连续 3 次可归因失败 -> needs_relearn（前 2 次仍保持 enabled） -> 回滚恢复 enabled
         JSONObject tplV2 = sampleTemplate("com.jingdong.app.mall", SkillPolicy.INTENT_NAV_CAPTURE, "orders_list", "virtual");
         tplV2.getJSONArray("anchors").put(new JSONObject().put("res_id", "orders_list_v2").put("role", "list"));
-        store.rpcPropose("xiaomei", new JSONObject()
+        JSONObject propV2 = store.rpcPropose("xiaomei", new JSONObject()
                 .put("source", "auto_learn")
                 .put("grant_epoch", curGrant)
                 .put("global_epoch", curGlobal)
                 .put("app_version", "13.3.0")
                 .put("template_json", tplV2.toString()));
+        assertEquals("cross-version propose must preserve enabled state", SkillPolicy.STATE_ENABLED, propV2.optString("state"));
         store.enableSkillByOwner(skillId);
         JSONObject l2 = store.rpcLookup("xiaomei", new JSONObject()
                 .put("app", "com.jingdong.app.mall").put("display_mode", "virtual")
                 .put("intent", SkillPolicy.INTENT_NAV_CAPTURE).put("page_key", "orders_list"));
         long g2 = l2.getLong("global_epoch");
         int rev2 = l2.getJSONArray("skills").getJSONObject(0).getInt("revision");
+        // 同版本再次 propose 绝不降级成 candidate/merged
+        JSONObject sameVerProp = store.rpcPropose("xiaomei", new JSONObject()
+                .put("source", "auto_learn")
+                .put("grant_epoch", curGrant)
+                .put("global_epoch", g2)
+                .put("app_version", "13.3.0")
+                .put("template_json", tplV2.toString()));
+        assertEquals(SkillPolicy.STATE_ENABLED, sameVerProp.optString("state"));
+        assertTrue(sameVerProp.optBoolean("kept_enabled", false));
+        assertEquals(rev2, sameVerProp.optInt("revision"));
+
         store.rpcReport("xiaomei", new JSONObject()
                 .put("skill_id", skillId).put("revision", rev2).put("run_id", "fail-1")
                 .put("result_code", "fallback").put("duration_ms", 300)
@@ -211,7 +223,12 @@ public class SkillMemoryTest {
                 .put("skill_id", skillId).put("revision", rev2).put("run_id", "fail-2")
                 .put("result_code", "fallback").put("duration_ms", 310)
                 .put("grant_epoch", curGrant).put("global_epoch", g2));
-        assertEquals(SkillPolicy.STATE_NEEDS_RELEARN, fail2.getString("state"));
+        assertEquals(SkillPolicy.STATE_ENABLED, fail2.getString("state"));
+        JSONObject fail3 = store.rpcReport("xiaomei", new JSONObject()
+                .put("skill_id", skillId).put("revision", rev2).put("run_id", "fail-3")
+                .put("result_code", "fallback").put("duration_ms", 320)
+                .put("grant_epoch", curGrant).put("global_epoch", g2));
+        assertEquals(SkillPolicy.STATE_NEEDS_RELEARN, fail3.getString("state"));
         assertTrue(store.rollbackSkill(skillId));
 
         // M13: 撤销客户端授权 -> 旧 grant_epoch 立即失效
@@ -567,5 +584,16 @@ public class SkillMemoryTest {
                 .put("page_key", "orders_list"));
         assertEquals(1, lkNavCap.getJSONArray("skills").length());
         assertEquals(sid, lkNavCap.getJSONArray("skills").getJSONObject(0).getString("skill_id"));
+
+        // 启用后同版本再提交相同/新轨迹，仍稳定保持 enabled（绝不被 merged 降级成 candidate）
+        JSONObject propAfterEnabled = store.rpcPropose("xiaomei", new JSONObject()
+                .put("source", "auto_learn")
+                .put("grant_epoch", ge)
+                .put("global_epoch", glob)
+                .put("app_version", "12.0.0")
+                .put("template_json", sampleTemplate("com.jingdong.app.mall", SkillPolicy.INTENT_OPEN_READONLY, "orders_list", "virtual").toString()));
+        assertTrue(propAfterEnabled.toString(), propAfterEnabled.optBoolean("ok", false));
+        assertEquals(SkillPolicy.STATE_ENABLED, propAfterEnabled.optString("state"));
+        assertTrue(propAfterEnabled.optBoolean("kept_enabled", false));
     }
 }

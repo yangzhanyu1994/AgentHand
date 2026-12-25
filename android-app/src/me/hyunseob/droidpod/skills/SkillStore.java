@@ -835,13 +835,51 @@ public final class SkillStore {
                 return out.put("ok", false).put("error_code", "epoch_mismatch");
             }
 
-            // 查找是否已有同范围候选可合并；绝不覆盖正在使用（enabled）的活跃版本
-            String existingSkillId = findExistingSkillId(db, callerId, pkg, displayMode, intent, pageKey);
-            if (!isBlank(existingSkillId)) {
-                int nextRev = nextRevisionFor(db, existingSkillId);
-                insertRevision(db, existingSkillId, nextRev, appVersion, tplRaw, digest);
-                pruneRevisionsKeepActiveAndPrevAndLatest(db, existingSkillId, nextRev);
-                return out.put("ok", true).put("skill_id", existingSkillId).put("revision", nextRev).put("state", SkillPolicy.STATE_CANDIDATE);
+            // 查找是否已有同范围技能：已启用且同版本绝不降级或谎报 candidate；跨版本仅新增备选修订且保留原启用态
+            ExistingSkill existing = findExistingSkill(db, callerId, pkg, displayMode, intent, pageKey);
+            if (existing != null && !isBlank(existing.skillId)) {
+                if (SkillPolicy.STATE_ENABLED.equals(existing.state)) {
+                    String activeVer = existing.activeRevision > 0
+                            ? loadRevisionAppVersion(db, existing.skillId, existing.activeRevision)
+                            : "";
+                    boolean sameVersion = isBlank(appVersion) || isBlank(activeVer) || appVersion.equals(activeVer);
+                    if (sameVersion) {
+                        return out.put("ok", true)
+                                .put("skill_id", existing.skillId)
+                                .put("revision", existing.activeRevision > 0 ? existing.activeRevision : 1)
+                                .put("state", SkillPolicy.STATE_ENABLED)
+                                .put("shadow_matches", existing.shadowMatches)
+                                .put("kept_enabled", true);
+                    }
+                    int nextRev = nextRevisionFor(db, existing.skillId);
+                    insertRevision(db, existing.skillId, nextRev, appVersion, tplRaw, digest);
+                    pruneRevisionsKeepActiveAndPrevAndLatest(db, existing.skillId, nextRev);
+                    return out.put("ok", true)
+                            .put("skill_id", existing.skillId)
+                            .put("revision", nextRev)
+                            .put("state", SkillPolicy.STATE_ENABLED)
+                            .put("shadow_matches", existing.shadowMatches)
+                            .put("kept_enabled", true);
+                }
+                int nextRev = nextRevisionFor(db, existing.skillId);
+                insertRevision(db, existing.skillId, nextRev, appVersion, tplRaw, digest);
+                pruneRevisionsKeepActiveAndPrevAndLatest(db, existing.skillId, nextRev);
+                String nextState = existing.state;
+                int nextShadow = existing.shadowMatches;
+                if (SkillPolicy.STATE_NEEDS_RELEARN.equals(existing.state)) {
+                    nextState = SkillPolicy.STATE_CANDIDATE;
+                    nextShadow = 0;
+                    ContentValues up = new ContentValues();
+                    up.put("state", nextState);
+                    up.put("shadow_matches", 0);
+                    up.put("consecutive_failures", 0);
+                    db.update("skill", up, "skill_id=?", new String[]{existing.skillId});
+                }
+                return out.put("ok", true)
+                        .put("skill_id", existing.skillId)
+                        .put("revision", nextRev)
+                        .put("state", nextState)
+                        .put("shadow_matches", nextShadow);
             }
 
             if (countClientSkills(db, callerId) >= SkillPolicy.MAX_SKILLS_PER_CLIENT) {
@@ -1226,6 +1264,8 @@ public final class SkillStore {
         if (!resId.isEmpty() && SkillPolicy.sanitizeResId(resId).isEmpty()) return "unstable res_id";
         String parentResId = t.optString("parent_res_id", "");
         if (!parentResId.isEmpty() && SkillPolicy.sanitizeResId(parentResId).isEmpty()) return "unstable parent_res_id";
+        String navSlot = t.optString("nav_slot", "");
+        if (!navSlot.isEmpty() && !SkillPolicy.isAllowedNavSlot(navSlot)) return "invalid nav_slot: " + navSlot;
         return "";
     }
 
@@ -1293,7 +1333,8 @@ public final class SkillStore {
                             .append(":").append(t.optString("parent_role", ""))
                             .append(":").append(SkillPolicy.sanitizeResId(t.optString("parent_res_id", "")))
                             .append(":").append(String.join(",", sibs))
-                            .append(":").append(t.optBoolean("editable", false));
+                            .append(":").append(t.optBoolean("editable", false))
+                            .append(":").append(t.optString("nav_slot", ""));
                 }
             }
         }
@@ -1610,12 +1651,34 @@ public final class SkillStore {
         return readGrantEpoch(db, clientScope, pkg, displayMode) > 0L;
     }
 
-    private String findExistingSkillId(SQLiteDatabase db, String clientScope, String pkg, String displayMode,
-                                       String intent, String pageKey) {
-        try (Cursor c = db.query("skill", new String[]{"skill_id"},
+    private static final class ExistingSkill {
+        final String skillId;
+        final String state;
+        final int activeRevision;
+        final int shadowMatches;
+
+        ExistingSkill(String skillId, String state, int activeRevision, int shadowMatches) {
+            this.skillId = skillId;
+            this.state = state;
+            this.activeRevision = activeRevision;
+            this.shadowMatches = shadowMatches;
+        }
+    }
+
+    private ExistingSkill findExistingSkill(SQLiteDatabase db, String clientScope, String pkg, String displayMode,
+                                            String intent, String pageKey) {
+        try (Cursor c = db.query("skill", new String[]{"skill_id", "state", "active_revision", "shadow_matches"},
                 "client_scope=? AND app_package=? AND display_mode=? AND intent=? AND page_key=?",
                 new String[]{clientScope, pkg, displayMode, intent, pageKey == null ? "" : pageKey},
-                null, null, "created_at DESC", "1")) {
+                null, null, "CASE WHEN state='enabled' THEN 0 ELSE 1 END, created_at DESC", "1")) {
+            if (!c.moveToFirst()) return null;
+            return new ExistingSkill(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3));
+        }
+    }
+
+    private String loadRevisionAppVersion(SQLiteDatabase db, String skillId, int rev) {
+        try (Cursor c = db.query("skill_revision", new String[]{"app_version"},
+                "skill_id=? AND revision=?", new String[]{skillId, String.valueOf(rev)}, null, null, null)) {
             return c.moveToFirst() ? c.getString(0) : "";
         }
     }

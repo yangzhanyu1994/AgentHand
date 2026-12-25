@@ -69,6 +69,23 @@ var allowedSkillRoles = map[string]bool{
 	"container":     true,
 }
 
+// allowedSkillNavSlots 脱敏导航槽位封闭枚举：仅表达通用界面导航语义，绝不保存用户动态文本。
+var allowedSkillNavSlots = map[string]bool{
+	"mine":              true,
+	"home":              true,
+	"orders":            true,
+	"orders_receiving":  true,
+	"orders_unshipped":  true,
+	"orders_unpaid":     true,
+	"orders_review":     true,
+	"orders_after_sale": true,
+	"inbox":             true,
+	"messages":          true,
+	"cart":              true,
+	"search":            true,
+	"all":               true,
+}
+
 var forbiddenTemplateKeys = map[string]bool{
 	"coords": true, "x": true, "y": true, "bounds": true, "node_id": true,
 	"screenshot": true, "base64": true, "image_hash": true, "screenshot_id": true,
@@ -226,11 +243,13 @@ type skillRunMetrics struct {
 }
 
 type skillProposeResp struct {
-	OK        bool   `json:"ok"`
-	SkillID   string `json:"skill_id,omitempty"`
-	Revision  int    `json:"revision,omitempty"`
-	State     string `json:"state,omitempty"`
-	ErrorCode string `json:"error_code,omitempty"`
+	OK            bool   `json:"ok"`
+	SkillID       string `json:"skill_id,omitempty"`
+	Revision      int    `json:"revision,omitempty"`
+	State         string `json:"state,omitempty"`
+	ShadowMatches int    `json:"shadow_matches,omitempty"`
+	KeptEnabled   bool   `json:"kept_enabled,omitempty"`
+	ErrorCode     string `json:"error_code,omitempty"`
 }
 
 type skillReportResp struct {
@@ -747,6 +766,9 @@ func validateSkillTarget(t skillTarget) error {
 			return fmt.Errorf("unsupported sibling_role %q", sr)
 		}
 	}
+	if t.NavSlot != "" && !allowedSkillNavSlots[t.NavSlot] {
+		return fmt.Errorf("unsupported nav_slot %q", t.NavSlot)
+	}
 	return nil
 }
 
@@ -786,7 +808,7 @@ func computeSkillStructureDigest(tpl skillTemplate) string {
 			sort.Strings(sib)
 			line += ":" + s.Target.Role + ":" + sanitizeSkillResID(s.Target.ResID) + ":" +
 				s.Target.ParentRole + ":" + sanitizeSkillResID(s.Target.ParentResID) + ":" +
-				strings.Join(sib, ",") + fmt.Sprintf(":%v", s.Target.Editable)
+				strings.Join(sib, ",") + fmt.Sprintf(":%v", s.Target.Editable) + ":" + s.Target.NavSlot
 		}
 		parts = append(parts, line)
 	}
