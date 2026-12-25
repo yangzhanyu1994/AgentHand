@@ -3480,3 +3480,93 @@ func TestTaobaoHalfSheetSkuBlocksWrongPriceAndNeverPrematurelyLocksLedger(t *tes
 		t.Fatalf("task evidence must not contain garbage bottom nav bar text, got %s", text)
 	}
 }
+
+// TestTaobaoSplitPriceAndCouponBuyGuardNeverMarksActedOnOpenSku 复现 2026-12-25 v1.8.7 淘宝实测问题：
+// 1. 淘宝把 "￥" 与 "499" 拆成相邻两个 TextView，且含 "10.1英寸" 干扰小数 -> extractTreePrices 精准识别 499 并拦截；
+// 2. 只加购不下单任务中，点「领券购买」被直接拦截，不跑进确认订单页；
+// 3. 停在半屏 SKU 弹窗（底部「加入购物车 / 领券购买」仍在）时，绝不提前写入 acted 或 ledger。
+func TestTaobaoSplitPriceAndCouponBuyGuardNeverMarksActedOnOpenSku(t *testing.T) {
+	splitPriceSkuTree := strings.Join([]string{
+		`[3] TextView "店铺" click [40,2100,140,2240]`,
+		`[4] TextView "客服" click [160,2100,260,2240]`,
+		`[20] ImageView "关闭" #btn_close click [960,620,1040,700]`,
+		`[21] TextView "￥" [240,640,280,720]`,
+		`[22] TextView "499" [280,640,420,720]`,
+		`[23] TextView "已选：柯达1012W 10.1英寸WiFi触屏款32G" [240,740,980,800]`,
+		`[24] TextView "颜色分类" [40,860,300,920]`,
+		`[25] TextView "加入购物车" click [60,2100,520,2240]`,
+		`[26] TextView "领券购买" click [540,2100,1020,2240]`,
+	}, "\n")
+
+	prices := extractTreePrices(splitPriceSkuTree)
+	if len(prices) != 1 || prices[0] != 499 {
+		t.Fatalf("expected split price [499] ignoring 10.1英寸, got %v", prices)
+	}
+	if !isSkuPickerScreen(splitPriceSkuTree) {
+		t.Fatalf("Taobao half-sheet SKU with 关闭 + 加入购物车/领券购买 must be detected by isSkuPickerScreen")
+	}
+	if ok, _ := checkSkuSubmitBinding(splitPriceSkuTree, targetConstraint{Name: "电子相册", Spec: "32G", Price: "450", Quantity: 1}); ok {
+		t.Fatalf("split-node ¥499 SKU must be blocked against target ¥450")
+	}
+
+	var (
+		mu          sync.Mutex
+		llmStep     int
+		phoneClicks int
+	)
+	replies := []string{
+		// 1. 试图点「领券购买」-> 必须拦截，不点手机
+		`{"action":"click","node_id":26,"reason":"点领券购买"}`,
+		// 2. 试图在 499 元半屏 SKU 窗点「加入购物车」-> 必须被价格校验拦截，不点手机、不写 acted
+		`{"action":"click","node_id":25,"reason":"尝试加购499元"}`,
+		// 3. 如实回报 need_user（未加购）
+		`{"action":"need_user","summary":"当前仅见柯达499元款，与目标450元不符，未加购"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Action == "click" {
+			phoneClicks++
+		}
+		if req.Action == "screenshot" {
+			return map[string]any{"base64": "U0tVX0JMT0NL", "mime_type": "image/jpeg", "screenshot_id": "s-blk"}
+		}
+		return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": splitPriceSkuTree}}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "搜索电子相册，选 IPS10寸 WiFi版 32G ¥450，只加购不下单",
+		"verify_write": true,
+		"tasks": []any{
+			map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if phoneClicks != 0 {
+		t.Fatalf("both 领券购买 and ¥499 submit must be blocked before clicking phone, got %d clicks", phoneClicks)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, hasLedger := out["ledger"]; hasLedger {
+		t.Fatalf("ledger must remain empty when SKU not submitted, got %+v", out["ledger"])
+	}
+	if !strings.Contains(text, "严禁下单") || !strings.Contains(text, "规格/价格校验拦截") {
+		t.Fatalf("expected both checkout block and price block in blocked_events, got %s", text)
+	}
+}

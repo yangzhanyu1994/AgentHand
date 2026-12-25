@@ -2548,6 +2548,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				if skuPickerPending && isCartNavButton(bn) {
 					blockReason = "规格选择弹窗尚未确认提交加购！严禁直接点击「购物车」核验；请先在弹窗内选定规格并点击「确定/确认加入购物车」"
 				}
+				if blockReason == "" && goalForbidsDirectCheckout(goal, tasks) && isBuyNowButton(bn) {
+					blockReason = fmt.Sprintf("当前任务仅要求加入购物车（严禁下单），已拦截点击「%s」！请点击左侧「加入购物车」或「确定」按钮", clipRunes(bn.label(), 20))
+				}
 				if blockReason == "" && !act.Expect.empty() {
 					if okBind, reason := checkTargetBinding(cardText, act.Expect); !okBind {
 						blockReason = fmt.Sprintf("目标绑定失败（已阻止误点）：node %d 所在卡片校验未通过 — %s", act.NodeID, reason)
@@ -3050,24 +3053,26 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			}
 		}
 
-		// 普通 click 点击了任务对应的加购/SKU确认按钮：严格区分「刚弹开规格弹窗」「确认后弹窗仍未关闭」「无变化未提交」「真正提交生效」
+		// 普通 click 点击了任务对应的加购/SKU确认按钮：严格区分「刚弹开规格弹窗」「确认后弹窗仍未关闭」「无变化未提交」「误入下单页」「真正提交生效」
 		if act.Action == "click" && errCode == "" && plainClickMatchedTask != nil {
 			afterTree := screenTreeText(lastScreen)
 			afterFP := screenFingerprint(lastScreen)
 			toastNow := hasAddToCartSuccessSignal(afterTree)
 			wasInSkuPicker := skuPickerPending || isSkuPickerScreen(curTree)
-			// 详情页底栏点「加入购物车」且未见成功提示时，若页面出现半屏规格/选配变化（含规格语境或确认/关闭按钮），按弹窗打开处理，绝不提前记 acted 锁死幂等
-			detailOpenedOverlay := plainClickFromDetail && !wasInSkuPicker && !toastNow && afterFP != curFP &&
-				!isCartPageTree(afterTree) && hasSkuContext(afterTree) &&
+			// 详情页底栏点「加入购物车」且未见成功提示时，若页面出现半屏规格/选配变化或仍停留含规格语境页，按弹窗未提交处理，绝不提前记 acted
+			detailOpenedOverlay := plainClickFromDetail && !wasInSkuPicker && !toastNow && !isCartPageTree(afterTree) &&
+				hasSkuContext(afterTree) &&
 				(strings.Contains(afterTree, "加入购物车") || strings.Contains(afterTree, "确定") || strings.Contains(afterTree, "关闭"))
-			if isSkuPickerOpened(curTree, afterTree) || detailOpenedOverlay {
+			if isOrderConfirmPage(afterTree) {
+				guardFeedback = "当前已跳转至确认订单/结算页（并非加入购物车），未记入已加购！请立即执行 back 返回商品页，点击「加入购物车」而非「领券购买/立即购买」。"
+			} else if isSkuPickerOpened(curTree, afterTree) || detailOpenedOverlay {
 				skuPickerPending = true
 				guardFeedback = "已打开规格选择弹窗（加购尚未提交）！请先选择匹配目标价格与规格的选项，再点击弹窗内「确定/确认加入购物车/加入购物车」按钮完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
-			} else if isSkuPickerScreen(curTree) && isSkuPickerScreen(afterTree) && !toastNow {
+			} else if (wasInSkuPicker || isSkuPickerScreen(curTree)) && isSkuPickerScreen(afterTree) && !toastNow {
 				skuPickerPending = true
-				guardFeedback = "已点击弹窗确认按钮，但规格弹窗仍未关闭（可能尚有必选规格未选中），加购未确认提交！请检查规格选择后重试，禁止直接去购物车核验。"
-			} else if wasInSkuPicker && !winChanged && afterFP == curFP && !toastNow {
-				guardFeedback = "刚点击规格弹窗确认按钮后界面无任何变化且未见成功提示（可能点偏或有必选规格未选），未计入已加购，请检查当前屏后重试。"
+				guardFeedback = "已点击弹窗确认按钮，但规格弹窗仍未关闭（可能尚有必选规格未选中或点击未生效），加购未确认提交！请检查规格选择后重试，禁止直接去购物车核验。"
+			} else if (wasInSkuPicker || plainClickFromDetail) && !winChanged && afterFP == curFP && !toastNow {
+				guardFeedback = "刚点击加购/规格确认按钮后界面无任何变化且未见成功提示（可能点偏或有必选规格未选），未计入已加购，请检查当前屏后重试。"
 			} else {
 				skuPickerPending = false
 				addSubmitted = true

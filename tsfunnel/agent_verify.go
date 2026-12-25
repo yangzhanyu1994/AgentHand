@@ -26,7 +26,7 @@ var (
 	treeResIDRe      = regexp.MustCompile(`#(\S+)`)
 	treeDescRe       = regexp.MustCompile(`desc="([^"]*)"`)
 	treeHintRe       = regexp.MustCompile(`hint="([^"]*)"`)
-	priceNumberRe    = regexp.MustCompile(`(?:¥|￥|\b)(\d+(?:\.\d{1,2})?)(?:\s*元)?`)
+	priceNumberRe    = regexp.MustCompile(`(?:(?:¥|￥)\s*|\b)(\d+(?:\.\d{1,2})?)(?:\s*元)?`)
 	specUnitRe       = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(kg|g|克|千克|斤|两|ml|l|升|毫升|个|只|份|盒|袋|瓶|罐|条|块|片|支|颗|寸|英寸)`)
 	quantityTokenRe  = regexp.MustCompile(`^(?:x|×)?\s*(\d{1,2})\s*(?:份|件|个|袋|盒|瓶)?$`)
 	quantityInlineRe = regexp.MustCompile(`(?i)(?:[x×]\s*(\d{1,2})|(?:共|数量[:：]?)\s*(\d{1,2})\s*(?:份|件|袋|盒|个|瓶)?|[-－−]\s*\|\s*(\d{1,2})\s*\|\s*[+＋])`)
@@ -581,17 +581,84 @@ func parsePriceValue(s string) (float64, bool) {
 
 func extractAllPrices(text string) []float64 {
 	var out []float64
-	for _, m := range priceNumberRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 2 {
+	idxs := priceNumberRe.FindAllStringSubmatchIndex(text, -1)
+	for _, loc := range idxs {
+		if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
 			continue
 		}
-		// 跳过紧挨着单位（如 500g / 1kg / 25日）的纯数字，优先识别带 ¥/￥/元 或小数点价格
-		full := m[0]
+		full := text[loc[0]:loc[1]]
+		numStr := text[loc[2]:loc[3]]
+		// 跳过紧挨着单位（如 500g / 1kg / 10.1英寸 / 2.4G）的非价格数字，优先识别带 ¥/￥/元 或纯小数价格
 		if !strings.ContainsAny(full, "¥￥元.") {
 			continue
 		}
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil && v > 0 {
+		if !strings.ContainsAny(full, "¥￥元") {
+			// 纯小数（无货币符号）紧接屏幕尺寸/容量/频段/版本单位时绝不是价格
+			rest := strings.TrimSpace(text[loc[1]:])
+			if hasNonPriceUnitPrefix(rest) {
+				continue
+			}
+		}
+		if v, err := strconv.ParseFloat(numStr, 64); err == nil && v > 0 {
 			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func hasNonPriceUnitPrefix(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	low := strings.ToLower(rest)
+	for _, u := range []string{
+		"英寸", "寸", "厘米", "毫米", "cm", "mm", "gb", "mb", "tb", "g", "kg", "ml", "l",
+		"mah", "hz", "w", "v", "折", "分", "星", "倍", "人", "万", "年", "月", "日", "天",
+	} {
+		if strings.HasPrefix(low, u) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractTreePrices 从无障碍树节点文案中提取真实价格：
+// 1. 仅读取节点文本/描述（不误读 [node_id] 与 [l,t,r,b] 坐标）；
+// 2. 自动合并淘宝/京东把 "¥"/"￥" 与数字 "499"（以及 ".00"）拆在相邻节点中的价格写法。
+func extractTreePrices(tree string) []float64 {
+	nodes := parseTreeNodes(tree)
+	if len(nodes) == 0 {
+		return extractAllPrices(tree)
+	}
+	var out []float64
+	seen := map[float64]bool{}
+	add := func(v float64) {
+		if v > 0 && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	for i := 0; i < len(nodes); i++ {
+		lbl := strings.TrimSpace(nodes[i].label())
+		if lbl == "" {
+			continue
+		}
+		// 相邻拆分价格：前一个节点仅为货币符号 "¥"/"￥"（或以 ¥/￥ 结尾），后一个节点以数字开头
+		if (lbl == "¥" || lbl == "￥" || strings.HasSuffix(lbl, "¥") || strings.HasSuffix(lbl, "￥")) && i+1 < len(nodes) {
+			nextLbl := strings.TrimSpace(nodes[i+1].label())
+			combined := "¥" + nextLbl
+			if i+2 < len(nodes) {
+				n2 := strings.TrimSpace(nodes[i+2].label())
+				if strings.HasPrefix(n2, ".") && len(n2) <= 4 {
+					combined += n2
+				}
+			}
+			for _, p := range extractAllPrices(combined) {
+				add(p)
+			}
+		}
+		for _, p := range extractAllPrices(lbl) {
+			add(p)
 		}
 	}
 	return out
@@ -1401,7 +1468,26 @@ func isSkuPickerScreen(tree string) bool {
 	if strings.Contains(tree, "购买数量") || strings.Contains(tree, "库存") || strings.Contains(tree, "请选择") {
 		return true
 	}
-	// 无购买数量/库存/请选择文案时，仅在不含普通详情页底栏导航特征时才视为双按钮 SKU 弹窗
+	// 淘宝新版半屏 SKU 弹窗：含弹窗关闭按钮 + 规格上下文 + 弹窗底栏「加入购物车」+「领券购买/立即购买」（即使背景详情页残留 店铺/客服/收藏）
+	hasCloseBtn := false
+	hasBuyBtn := false
+	for _, n := range nodes {
+		if !n.Clickable {
+			continue
+		}
+		lbl := strings.ToLower(stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc)))
+		rid := strings.ToLower(n.ResID)
+		if lbl == "关闭" || lbl == "close" || strings.Contains(rid, "close") {
+			hasCloseBtn = true
+		}
+		if isBuyNowButton(n) {
+			hasBuyBtn = true
+		}
+	}
+	if hasCloseBtn && (hasBuyBtn || strings.Contains(tree, "已选")) {
+		return true
+	}
+	// 无购买数量/库存/请选择/关闭按钮时，仅在不含普通详情页底栏导航特征时才视为双按钮 SKU 弹窗
 	for _, kw := range []string{"客服", "店铺", "收藏", "评价"} {
 		if strings.Contains(tree, kw) {
 			hasDetailNav = true
@@ -1409,6 +1495,55 @@ func isSkuPickerScreen(tree string) bool {
 		}
 	}
 	return !hasDetailNav
+}
+
+// isBuyNowButton 判断节点是否为直接下单/领券购买按钮（在「只加购不下单」任务中严禁点击）。
+func isBuyNowButton(n treeNode) bool {
+	if !n.Clickable {
+		return false
+	}
+	for _, raw := range []string{n.Text, n.Desc} {
+		t := stripButtonRoleSuffix(raw)
+		if t == "" {
+			continue
+		}
+		switch t {
+		case "立即购买", "领券购买", "立即抢购", "马上买", "直接购买", "提交订单", "立即下单", "去支付":
+			return true
+		}
+		if strings.HasPrefix(t, "领券购买") || strings.HasPrefix(t, "立即购买") || strings.HasPrefix(t, "券后购买") {
+			return true
+		}
+	}
+	return false
+}
+
+// isOrderConfirmPage 判断当前屏幕是否处于确认订单/提交订单结算页（绝不能误判为加购成功）。
+func isOrderConfirmPage(tree string) bool {
+	if strings.TrimSpace(tree) == "" {
+		return false
+	}
+	return strings.Contains(tree, "确认订单") || strings.Contains(tree, "提交订单") ||
+		(strings.Contains(tree, "收货地址") && strings.Contains(tree, "实付款"))
+}
+
+// goalForbidsDirectCheckout 判断当前任务是否属于「仅加购不下单」目标。
+func goalForbidsDirectCheckout(goal string, tasks []*agentTaskItem) bool {
+	if len(tasks) == 0 {
+		return false
+	}
+	if strings.Contains(goal, "不下单") || strings.Contains(goal, "只加购") || strings.Contains(goal, "仅加购") {
+		return true
+	}
+	if strings.Contains(goal, "提交订单") || strings.Contains(goal, "立即购买") || strings.Contains(goal, "去下单") || strings.Contains(goal, "去付款") {
+		return false
+	}
+	for _, t := range tasks {
+		if t.VerifyMode == "cart" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasAddToCartSuccessSignal 检测界面是否出现明确的加购成功提示文案。
@@ -1537,7 +1672,7 @@ func checkSkuSubmitBinding(curTree string, want targetConstraint) (bool, string)
 		return true, ""
 	}
 	if wantPrice, hasPrice := parsePriceValue(want.Price); hasPrice {
-		prices := extractAllPrices(curTree)
+		prices := extractTreePrices(curTree)
 		if len(prices) > 0 {
 			matched := false
 			for _, p := range prices {
