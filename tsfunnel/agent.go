@@ -2429,6 +2429,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		var beforeClickNode treeNode
 		var hasBeforeClickNode bool
 		var plainClickMatchedTask *agentTaskItem
+		var plainClickFromDetail bool
 		var plainClickCardText string
 		var plainClickOpenedSkuEntry bool
 		var plainClickSubmitted bool
@@ -2574,19 +2575,25 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 						if dt := matchSingleDetailPageTask(curTree, tasks); dt != nil {
 							matchedTask = dt
 							matchedFromDetail = true
-							if plainClickCardText == "" {
-								plainClickCardText = dt.Constraint.display()
-							}
+							// 详情页底栏/弹窗按钮周围常为「店铺/客服/收藏」导航字样，不将其作为商品证据
+							plainClickCardText = dt.Constraint.display()
 						}
 					}
 					if blockReason == "" && matchedTask != nil {
+						inSkuNow := skuPickerPending || isSkuPickerScreen(curTree)
+						// SKU 弹窗确认提交前严格校验当前弹窗展示价格与规格，防止错加高价（如 499 元冒充 450 元）或错规格商品
+						if inSkuNow {
+							if okSku, skuReason := checkSkuSubmitBinding(curTree, matchedTask.Constraint); !okSku {
+								blockReason = fmt.Sprintf("规格/价格校验拦截（已阻止误加购）：%s", skuReason)
+							}
+						}
 						key := matchedTask.Constraint.key()
 						wantQty := matchedTask.Constraint.Quantity
 						if wantQty <= 0 {
 							wantQty = 1
 						}
 						// 跨轮防重：商品卡片本身已显示数量 >= 目标时，直接拦住普通 click 点 +
-						if !matchedFromDetail {
+						if blockReason == "" && !matchedFromDetail {
 							if curQty, hasQty := extractCardQuantity(curNodes, cardReg); hasQty && curQty >= wantQty {
 								blockReason = fmt.Sprintf("幂等拦截：「%s」卡片已显示在购数量=%d（已达目标 %d），禁止普通 click 重复加购；请进购物车 verify_items 核验", matchedTask.Constraint.display(), curQty, wantQty)
 							}
@@ -2596,12 +2603,16 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 								if le.Status == "uncertain" {
 									blockReason = fmt.Sprintf("「%s」上次加购结果不确定，禁止普通 click 重试；请先到购物车 verify_items", matchedTask.Constraint.display())
 								} else if (le.Status == "acted" || le.Status == "verified") && le.ExecutedCount >= wantQty {
-									blockReason = fmt.Sprintf("幂等拦截：「%s」已加购 %d 次（已达目标 %d 份），禁止连点重复加购；请进购物车核验", matchedTask.Constraint.display(), le.ExecutedCount, wantQty)
+									// 若当前确实正处于未确认 toast 的 SKU 规格弹窗内，放行弹窗内真正确认提交，避免误记 acted 锁死重试
+									if !(inSkuNow && le.Status == "acted" && !addToastSeen) {
+										blockReason = fmt.Sprintf("幂等拦截：「%s」已加购 %d 次（已达目标 %d 份），禁止连点重复加购；请进购物车核验", matchedTask.Constraint.display(), le.ExecutedCount, wantQty)
+									}
 								}
 							}
 						}
 						if blockReason == "" {
 							plainClickMatchedTask = matchedTask
+							plainClickFromDetail = matchedFromDetail
 						}
 					}
 				}
@@ -3044,16 +3055,20 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			afterTree := screenTreeText(lastScreen)
 			afterFP := screenFingerprint(lastScreen)
 			toastNow := hasAddToCartSuccessSignal(afterTree)
-			if isSkuPickerOpened(curTree, afterTree) {
+			wasInSkuPicker := skuPickerPending || isSkuPickerScreen(curTree)
+			// 详情页底栏点「加入购物车」且未见成功提示时，若页面出现半屏规格/选配变化（含规格语境或确认/关闭按钮），按弹窗打开处理，绝不提前记 acted 锁死幂等
+			detailOpenedOverlay := plainClickFromDetail && !wasInSkuPicker && !toastNow && afterFP != curFP &&
+				!isCartPageTree(afterTree) && hasSkuContext(afterTree) &&
+				(strings.Contains(afterTree, "加入购物车") || strings.Contains(afterTree, "确定") || strings.Contains(afterTree, "关闭"))
+			if isSkuPickerOpened(curTree, afterTree) || detailOpenedOverlay {
 				skuPickerPending = true
-				guardFeedback = "已打开规格选择弹窗（加购尚未提交）！请先选择匹配规格，再点击弹窗内「确定/确认加入购物车/加入购物车」完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
+				guardFeedback = "已打开规格选择弹窗（加购尚未提交）！请先选择匹配目标价格与规格的选项，再点击弹窗内「确定/确认加入购物车/加入购物车」按钮完成提交；弹窗关闭前禁止点购物车或调 verify_items。"
 			} else if isSkuPickerScreen(curTree) && isSkuPickerScreen(afterTree) && !toastNow {
 				skuPickerPending = true
 				guardFeedback = "已点击弹窗确认按钮，但规格弹窗仍未关闭（可能尚有必选规格未选中），加购未确认提交！请检查规格选择后重试，禁止直接去购物车核验。"
-			} else if (skuPickerPending || isSkuPickerScreen(curTree)) && !winChanged && afterFP == curFP && !toastNow {
+			} else if wasInSkuPicker && !winChanged && afterFP == curFP && !toastNow {
 				guardFeedback = "刚点击规格弹窗确认按钮后界面无任何变化且未见成功提示（可能点偏或有必选规格未选），未计入已加购，请检查当前屏后重试。"
 			} else {
-				wasInSkuPicker := skuPickerPending || isSkuPickerScreen(curTree)
 				skuPickerPending = false
 				addSubmitted = true
 				if toastNow {

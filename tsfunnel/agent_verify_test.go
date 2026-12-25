@@ -3341,3 +3341,142 @@ func TestBadModelResponseRetrySucceedsWithCompactPrompt(t *testing.T) {
 		t.Fatalf("expected 2 items, got %d; out=%s", len(gotItems), text)
 	}
 }
+
+// TestTaobaoHalfSheetSkuBlocksWrongPriceAndNeverPrematurelyLocksLedger 复现 2026-12-25 淘宝电子相册实测问题：
+// 1. 详情页点击「加入购物车」弹出半屏 SKU 窗（底层仍残留 店铺/客服/收藏 节点）绝不提前记 acted 锁死幂等；
+// 2. 在 SKU 弹窗选到 ¥499 款（目标 ¥450）点击确认加购，必须被价格校验拦截阻止误加；
+// 3. 切换为 ¥450 32G 规格后点击确认提交成功，且 task.evidence 干净不含底栏导航文字。
+func TestTaobaoHalfSheetSkuBlocksWrongPriceAndNeverPrematurelyLocksLedger(t *testing.T) {
+	detailTree := strings.Join([]string{
+		`[1] TextView "电子相册 WiFi触屏 32G ¥450-499" [40,300,1040,420]`,
+		`[2] LinearLayout "底栏" [0,2080,1080,2260]`,
+		`[3] TextView "店铺" click [40,2100,140,2240]`,
+		`[4] TextView "客服" click [160,2100,260,2240]`,
+		`[5] TextView "购物车" click [280,2100,400,2240]`,
+		`[6] TextView "加入购物车" click [460,2100,760,2240]`,
+		`[7] TextView "立即购买" click [780,2100,1040,2240]`,
+	}, "\n")
+	// 淘宝半屏 SKU 弹窗（底层店铺/客服仍残留在树里，且初始选中 499 元款）
+	halfSheetWrongPrice := strings.Join([]string{
+		`[3] TextView "店铺" click [40,2100,140,2240]`,
+		`[4] TextView "客服" click [160,2100,260,2240]`,
+		`[20] ImageView "关闭" #btn_close click [960,620,1040,700]`,
+		`[21] TextView "¥499" [260,640,480,720]`,
+		`[22] TextView "已选：柯达1012W 32G" [260,740,860,800]`,
+		`[23] TextView "颜色分类" [40,860,300,920]`,
+		`[24] TextView "IPS10寸 WiFi版 32G" click [40,940,560,1020]`,
+		`[25] TextView "加入购物车" click [60,2100,520,2240]`,
+	}, "\n")
+	halfSheetRightPrice := strings.Join([]string{
+		`[3] TextView "店铺" click [40,2100,140,2240]`,
+		`[20] ImageView "关闭" #btn_close click [960,620,1040,700]`,
+		`[21] TextView "¥450" [260,640,480,720]`,
+		`[22] TextView "已选：IPS10寸 WiFi版 32G" [260,740,860,800]`,
+		`[23] TextView "颜色分类" [40,860,300,920]`,
+		`[25] TextView "加入购物车" click [60,2100,520,2240]`,
+	}, "\n")
+	afterSubmitTree := detailTree + "\n" + `[30] TextView "已加入购物车" [300,1200,780,1280]`
+	cartTree := strings.Join([]string{
+		`[40] LinearLayout "条目1" [0,300,1080,520]`,
+		`[41] TextView "电子相册 IPS10寸 WiFi版 32G" [200,320,980,400]`,
+		`[42] TextView "¥450" [200,420,360,480]`,
+		`[43] TextView "1" [820,420,880,480]`,
+		`[44] TextView "全选" [40,2120,160,2220]`,
+		`[45] TextView "合计 ¥450" [400,2120,700,2220]`,
+		`[46] TextView "去结算" click [740,2100,1040,2240]`,
+	}, "\n")
+
+	if !isSkuPickerOpened(detailTree, halfSheetWrongPrice) {
+		t.Fatalf("Taobao half-sheet SKU popup with residual background nav must be detected by isSkuPickerOpened")
+	}
+	if ok, _ := checkSkuSubmitBinding(halfSheetWrongPrice, targetConstraint{Name: "电子相册", Spec: "32G", Price: "450", Quantity: 1}); ok {
+		t.Fatalf("¥499 SKU popup must be rejected when target price is ¥450")
+	}
+
+	var (
+		mu             sync.Mutex
+		llmStep        int
+		wrongSubmitHit int
+		curTree        = detailTree
+	)
+	replies := []string{
+		// 1. 详情页点底栏「加入购物车」-> 弹半屏 SKU 窗（不得误记 acted）
+		`{"action":"click","node_id":6,"reason":"点加入购物车"}`,
+		// 2. 在 499 元 SKU 窗里直接点提交 -> 必须被价格校验拦截，不得发出点击
+		`{"action":"click","node_id":25,"reason":"尝试加购499元"}`,
+		// 3. 切换选中 IPS10寸 WiFi版 32G (¥450)
+		`{"action":"click","node_id":24,"reason":"选450元32G规格"}`,
+		// 4. 在 450 元 SKU 窗点击确认加入购物车 -> 放行并成功提交
+		`{"action":"click","node_id":25,"reason":"确认加入购物车"}`,
+		// 5. 去购物车核验
+		`{"action":"click","node_id":5,"reason":"进入购物车"}`,
+		`{"action":"verify_items","reason":"核验购物车"}`,
+		`{"action":"done","summary":"已加购电子相册 32G ¥450 x1 并核验通过"}`,
+	}
+	app, _ := newAgentTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		i := llmStep
+		llmStep++
+		mu.Unlock()
+		if i >= len(replies) {
+			i = len(replies) - 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": replies[i]}}},
+		})
+	}, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Action {
+		case "get_tree":
+			return map[string]any{"screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		case "click":
+			nid := int(req.Params["node_id"].(float64))
+			switch nid {
+			case 6:
+				curTree = halfSheetWrongPrice
+			case 24:
+				curTree = halfSheetRightPrice
+			case 25:
+				if curTree == halfSheetWrongPrice {
+					wrongSubmitHit++
+				} else {
+					curTree = afterSubmitTree
+				}
+			case 5:
+				curTree = cartTree
+			}
+			return map[string]any{"outcome": outcomeSent, "method": "gesture_direct", "window_changed": true, "screen": map[string]any{"package": "com.taobao.taobao", "node_count": 10, "tree": curTree}}
+		default:
+			return map[string]any{"ok": true}
+		}
+	})
+
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", Scope: scopeControl})
+	text, isErr := callTool(t, app, ctx, "phone_agent", map[string]any{
+		"goal":         "在淘宝加购 IPS10寸 WiFi版 32G ¥450 电子相册",
+		"verify_write": true,
+		"tasks": []any{
+			map[string]any{"name": "电子相册", "spec": "32G", "price": "450", "quantity": 1},
+		},
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	if wrongSubmitHit != 0 {
+		t.Fatalf("¥499 SKU submit must be blocked before clicking phone, got %d clicks", wrongSubmitHit)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["status"] != "done" {
+		t.Fatalf("expected status=done after switching to ¥450 and verifying cart, got %+v", out)
+	}
+	if !strings.Contains(text, "规格/价格校验拦截") {
+		t.Fatalf("expected price guard block event in response, got %s", text)
+	}
+	if strings.Contains(text, "店铺 客服") {
+		t.Fatalf("task evidence must not contain garbage bottom nav bar text, got %s", text)
+	}
+}

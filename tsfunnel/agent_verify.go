@@ -743,7 +743,7 @@ func isPromoOrUpsellCard(text string) bool {
 }
 
 var skuContextKeywords = []string{
-	"款式", "颜色分类", "颜色", "规格", "尺码", "尺寸", "套餐", "版本", "内存", "容量", "型号", "已选", "请选择", "购买数量",
+	"款式", "颜色分类", "颜色", "规格", "尺码", "尺寸", "套餐", "版本", "内存", "容量", "型号", "已选", "请选择", "购买数量", "库存", "数量",
 }
 
 var skuConfirmLabels = []string{
@@ -1398,10 +1398,10 @@ func isSkuPickerScreen(tree string) bool {
 	if !hasPopupAdd {
 		return false
 	}
-	if strings.Contains(tree, "购买数量") || strings.Contains(tree, "库存") {
+	if strings.Contains(tree, "购买数量") || strings.Contains(tree, "库存") || strings.Contains(tree, "请选择") {
 		return true
 	}
-	// 无购买数量/库存文案时，仅在不含普通详情页底栏导航特征时才视为双按钮 SKU 弹窗
+	// 无购买数量/库存/请选择文案时，仅在不含普通详情页底栏导航特征时才视为双按钮 SKU 弹窗
 	for _, kw := range []string{"客服", "店铺", "收藏", "评价"} {
 		if strings.Contains(tree, kw) {
 			hasDetailNav = true
@@ -1419,6 +1419,16 @@ func hasAddToCartSuccessSignal(tree string) bool {
 		}
 	}
 	return false
+}
+
+// isCartPageTree 判断当前界面树是否已处于购物车页面。
+func isCartPageTree(tree string) bool {
+	if strings.TrimSpace(tree) == "" {
+		return false
+	}
+	return strings.Contains(tree, "去结算") || strings.Contains(tree, "结算(") ||
+		strings.Contains(tree, "icart_") || strings.Contains(tree, "cart_activity") ||
+		(strings.Contains(tree, "全选") && strings.Contains(tree, "合计"))
 }
 
 // isCartNavButton 判断节点是否为进入「购物车」页面的导航按钮（排除「加入购物车」）。
@@ -1459,11 +1469,114 @@ func isDetailAddOrSkuConfirmButton(n treeNode, fullTree string, skuPickerOpen bo
 }
 
 // isSkuPickerOpened 判断点击「加入购物车」后是否刚展开 SKU 规格选择弹窗（此时尚未真正入车，不应提前锁死幂等账本）。
+// 同时支持前后树差分识别：即便淘宝半屏 SKU 弹窗未隐藏背景详情页的「客服/店铺/收藏」，也能凭新增规格/确认/关闭节点识别。
 func isSkuPickerOpened(beforeTree, afterTree string) bool {
 	if beforeTree == afterTree || strings.TrimSpace(afterTree) == "" {
 		return false
 	}
-	return !isSkuPickerScreen(beforeTree) && isSkuPickerScreen(afterTree)
+	if hasAddToCartSuccessSignal(afterTree) || isFilterPanelScreen(afterTree) {
+		return false
+	}
+	if !isSkuPickerScreen(beforeTree) && isSkuPickerScreen(afterTree) {
+		return true
+	}
+	if !hasSkuContext(afterTree) {
+		return false
+	}
+	// 前后树差分：点击后新出现了「购买数量/库存/请选择」或可点「确定/选好了」或弹窗关闭钮 + 弹窗加购钮
+	for _, marker := range []string{"购买数量", "库存", "请选择"} {
+		if !strings.Contains(beforeTree, marker) && strings.Contains(afterTree, marker) {
+			for _, n := range parseTreeNodes(afterTree) {
+				if isSkuPopupAddButton(n) || (n.Clickable && isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc))) {
+					return true
+				}
+			}
+		}
+	}
+	hasClose := func(tree string) bool {
+		for _, n := range parseTreeNodes(tree) {
+			if !n.Clickable {
+				continue
+			}
+			lbl := strings.ToLower(stripButtonRoleSuffix(firstNonEmpty(n.Text, n.Desc)))
+			rid := strings.ToLower(n.ResID)
+			if lbl == "关闭" || lbl == "close" || strings.Contains(rid, "close") {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasClose(beforeTree) && hasClose(afterTree) {
+		for _, n := range parseTreeNodes(afterTree) {
+			if isSkuPopupAddButton(n) || (n.Clickable && isSkuConfirmLabel(firstNonEmpty(n.Text, n.Desc))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isPriceWithinTolerance 判断实测单价是否在目标单价合理容差内（百元以上收紧至 max(3元, min(5%, 20元))，防止 499 元冒充 450 元）。
+func isPriceWithinTolerance(actual, want float64) bool {
+	if want <= 0 {
+		return true
+	}
+	diff := math.Abs(actual - want)
+	if diff <= 3.0 {
+		return true
+	}
+	if want >= 100 {
+		return diff/want <= 0.05 && diff <= 20.0
+	}
+	return diff/want <= 0.15
+}
+
+// checkSkuSubmitBinding 在 SKU 弹窗点击确认提交前校验当前弹窗展示的选中价格与规格，防止错加高价或错规格商品。
+func checkSkuSubmitBinding(curTree string, want targetConstraint) (bool, string) {
+	if want.empty() || strings.TrimSpace(curTree) == "" {
+		return true, ""
+	}
+	if wantPrice, hasPrice := parsePriceValue(want.Price); hasPrice {
+		prices := extractAllPrices(curTree)
+		if len(prices) > 0 {
+			matched := false
+			for _, p := range prices {
+				if isPriceWithinTolerance(p, wantPrice) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false, fmt.Sprintf("当前规格弹窗价格（如 ¥%.2f）与目标价 ¥%.2f 不符，严禁误加购；请切换匹配规格或返回重选目标价商品", prices[0], wantPrice)
+			}
+		}
+	}
+	if spec := strings.TrimSpace(want.Spec); spec != "" {
+		normTree := normalizeMatchText(curTree)
+		if !strings.Contains(normTree, normalizeMatchText(spec)) {
+			wantSpecs := parseSpecs(spec)
+			treeSpecs := parseSpecs(curTree)
+			if len(wantSpecs) > 0 && len(treeSpecs) > 0 {
+				w := wantSpecs[0]
+				matchedSameDim := false
+				sawSameDim := false
+				for _, ts := range treeSpecs {
+					if ts.unit != w.unit {
+						continue
+					}
+					sawSameDim = true
+					if math.Abs(ts.value-w.value)/w.value <= 0.15 {
+						matchedSameDim = true
+						break
+					}
+				}
+				if sawSameDim && !matchedSameDim {
+					return false, fmt.Sprintf("当前规格弹窗未匹配目标规格「%s」，请先选中正确规格再确认加购", spec)
+				}
+			}
+		}
+	}
+	return true, ""
 }
 
 // matchSingleDetailPageTask 在商品详情页/SKU 弹窗中将底栏加购按钮绑定到唯一对应的未完成任务。
@@ -1570,8 +1683,7 @@ func checkTargetBindingOpts(cardText string, want targetConstraint, allowSubtota
 		if len(prices) > 0 {
 			matched := false
 			for _, p := range prices {
-				diff := math.Abs(p - wantPrice)
-				if diff <= 3.0 || diff/wantPrice <= 0.20 {
+				if isPriceWithinTolerance(p, wantPrice) {
 					matched = true
 					break
 				}
