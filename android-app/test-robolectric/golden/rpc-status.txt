@@ -8,6 +8,8 @@
     "network_mode": "funnel",
     "mcp_url": "",
     "accessibility_enabled": false,
+    "accessibility_setting_enabled": false,
+    "accessibility_auto_heal": false,
     "notification_listener_enabled": false,
     "battery_optimization_ignored": false,
     "power_save_mode": false,
@@ -15,25 +17,40 @@
     "post_notifications_granted": false,
     "screen_on": true,
     "is_locked": false,
+    "main_screen_on": true,
+    "main_is_locked": false,
+    "virtual_display_enabled": true,
+    "virtual_display_ready": false,
+    "virtual_display_active": false,
+    "can_operate_while_locked": false,
+    "main_foreground_package": "",
+    "virtual_foreground_package": "",
     "foreground_package": "",
     "sensitive_guard": true,
     "sensitive_app_active": false,
+    "execution_mode": "main_screen_fallback",
+    "shizuku_running": false,
+    "shizuku_granted": false,
     "issues": [
       {
         "code": "accessibility_disabled",
-        "user_action": "Enable DroidPod under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."
+        "user_action": "Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."
       },
       {
         "code": "notification_listener_disabled",
-        "user_action": "Enable Notification access for DroidPod under Settings > Notifications > Notification access."
+        "user_action": "Enable Notification access for AgentHand under Settings > Notifications > Notification access."
       },
       {
         "code": "battery_optimization_active",
-        "user_action": "Set DroidPod battery usage to Unrestricted under Settings > Apps > DroidPod > Battery so Android does not stop it in the background."
+        "user_action": "Set AgentHand battery usage to Unrestricted under Settings > Apps > AgentHand > Battery so Android does not stop it in the background."
       },
       {
         "code": "post_notifications_denied",
-        "user_action": "Allow notifications for DroidPod under Settings > Apps > DroidPod > Notifications so the foreground service status stays visible."
+        "user_action": "Allow notifications for AgentHand under Settings > Apps > AgentHand > Notifications so the foreground service status stays visible."
+      },
+      {
+        "code": "virtual_display_unavailable",
+        "user_action": "Background virtual display is enabled, but Shizuku or the shell helper is stopped. Open Shizuku to restart it, or switch execution mode to main_screen."
       }
     ],
     "last_actions": [],
@@ -43,15 +60,14 @@
   }
 == after three inputs, live, with everything it can report
 > click {"text":"Send"}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click text=\"Send\"","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > open_app {"app":"com.x8bit.bitwarden"}
-  answers: {"outcome":"not_sent","error_code":"blocked_app","error":"com.x8bit.bitwarden is protected by Sensitive App Guard.","package":"com.x8bit.bitwarden"}
-  journal: {"tool":"phone_open_app","ts":<ts>,"outcome":"not_sent","summary":"com.x8bit.bitwarden","error_code":"blocked_app","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > open_url {"url":"https://example.com/a"}
-  answers: {"outcome":"sent"}
-  journal: {"tool":"phone_open_url","ts":<ts>,"outcome":"sent","summary":"https:\/\/example.com","took_ms":<took_ms>}
-  opens: android.intent.action.VIEW https://example.com/a
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > status {}
   {
     "standalone_on_phone": true,
@@ -63,6 +79,8 @@
     "network_mode": "tailnet",
     "mcp_url": "https:\/\/pixel.tail1234.ts.net\/mcp",
     "accessibility_enabled": false,
+    "accessibility_setting_enabled": false,
+    "accessibility_auto_heal": false,
     "notification_listener_enabled": false,
     "battery_optimization_ignored": true,
     "power_save_mode": false,
@@ -70,17 +88,28 @@
     "post_notifications_granted": true,
     "screen_on": true,
     "is_locked": false,
-    "foreground_package": "com.x8bit.bitwarden",
+    "main_screen_on": true,
+    "main_is_locked": false,
+    "virtual_display_enabled": true,
+    "virtual_display_ready": false,
+    "virtual_display_active": false,
+    "can_operate_while_locked": false,
+    "main_foreground_package": "com.x8bit.bitwarden",
+    "virtual_foreground_package": "",
+    "foreground_package": "",
     "sensitive_guard": true,
     "sensitive_app_active": true,
+    "execution_mode": "main_screen_fallback",
+    "shizuku_running": false,
+    "shizuku_granted": false,
     "issues": [
       {
         "code": "accessibility_disabled",
-        "user_action": "Enable DroidPod under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."
+        "user_action": "Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."
       },
       {
         "code": "notification_listener_disabled",
-        "user_action": "Enable Notification access for DroidPod under Settings > Notifications > Notification access."
+        "user_action": "Enable Notification access for AgentHand under Settings > Notifications > Notification access."
       },
       {
         "code": "tailscale_key_expiring_soon",
@@ -91,35 +120,15 @@
         "user_action": "Android stopped DroidPod in the background 2 hours ago."
       },
       {
+        "code": "virtual_display_unavailable",
+        "user_action": "Background virtual display is enabled, but Shizuku or the shell helper is stopped. Open Shizuku to restart it, or switch execution mode to main_screen."
+      },
+      {
         "code": "tailscale_setup_incomplete",
-        "user_action": "Finish Tailscale setup in the DroidPod app: MagicDNS is off"
+        "user_action": "Finish Tailscale setup in the AgentHand app: MagicDNS is off"
       }
     ],
-    "last_actions": [
-      {
-        "tool": "phone_click",
-        "ts": <ts>,
-        "outcome": "not_sent",
-        "summary": "click text=\"Send\"",
-        "error_code": "accessibility_disabled",
-        "took_ms": <took_ms>
-      },
-      {
-        "tool": "phone_open_app",
-        "ts": <ts>,
-        "outcome": "not_sent",
-        "summary": "com.x8bit.bitwarden",
-        "error_code": "blocked_app",
-        "took_ms": <took_ms>
-      },
-      {
-        "tool": "phone_open_url",
-        "ts": <ts>,
-        "outcome": "sent",
-        "summary": "https:\/\/example.com",
-        "took_ms": <took_ms>
-      }
-    ],
+    "last_actions": [],
     "model": "robolectric",
     "android": "15",
     "sdk": 35
@@ -143,6 +152,8 @@
     "network_mode": "tailnet",
     "mcp_url": "https:\/\/pixel.tail1234.ts.net\/mcp",
     "accessibility_enabled": false,
+    "accessibility_setting_enabled": false,
+    "accessibility_auto_heal": false,
     "notification_listener_enabled": false,
     "battery_optimization_ignored": true,
     "power_save_mode": false,
@@ -150,48 +161,39 @@
     "post_notifications_granted": true,
     "screen_on": true,
     "is_locked": false,
-    "foreground_package": "com.x8bit.bitwarden",
+    "main_screen_on": true,
+    "main_is_locked": false,
+    "virtual_display_enabled": true,
+    "virtual_display_ready": false,
+    "virtual_display_active": false,
+    "can_operate_while_locked": false,
+    "main_foreground_package": "com.x8bit.bitwarden",
+    "virtual_foreground_package": "",
+    "foreground_package": "",
     "sensitive_guard": false,
     "sensitive_app_active": false,
+    "execution_mode": "main_screen_fallback",
+    "shizuku_running": false,
+    "shizuku_granted": false,
     "issues": [
       {
         "code": "accessibility_disabled",
-        "user_action": "Enable DroidPod under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."
+        "user_action": "Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."
       },
       {
         "code": "notification_listener_disabled",
-        "user_action": "Enable Notification access for DroidPod under Settings > Notifications > Notification access."
+        "user_action": "Enable Notification access for AgentHand under Settings > Notifications > Notification access."
       },
       {
         "code": "tailscale_key_expired",
-        "user_action": "The Tailscale node key expired. Open DroidPod to sign in again and disable key expiry in the Tailscale admin console."
-      }
-    ],
-    "last_actions": [
-      {
-        "tool": "phone_click",
-        "ts": <ts>,
-        "outcome": "not_sent",
-        "summary": "click text=\"Send\"",
-        "error_code": "accessibility_disabled",
-        "took_ms": <took_ms>
+        "user_action": "The Tailscale node key expired. Open AgentHand to sign in again and disable key expiry in the Tailscale admin console."
       },
       {
-        "tool": "phone_open_app",
-        "ts": <ts>,
-        "outcome": "not_sent",
-        "summary": "com.x8bit.bitwarden",
-        "error_code": "blocked_app",
-        "took_ms": <took_ms>
-      },
-      {
-        "tool": "phone_open_url",
-        "ts": <ts>,
-        "outcome": "sent",
-        "summary": "https:\/\/example.com",
-        "took_ms": <took_ms>
+        "code": "virtual_display_unavailable",
+        "user_action": "Background virtual display is enabled, but Shizuku or the shell helper is stopped. Open Shizuku to restart it, or switch execution mode to main_screen."
       }
     ],
+    "last_actions": [],
     "model": "robolectric",
     "android": "15",
     "sdk": 35
@@ -204,72 +206,31 @@
   pref sensitive_guard: null -> false
 == the journal keeps the last five inputs
 > click {"node_id":1}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click node_id=1","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > click {"node_id":2}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click node_id=2","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > click {"node_id":3}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click node_id=3","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > click {"node_id":4}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click node_id=4","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > click {"node_id":5}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click node_id=5","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
 > click {"node_id":6}
-  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click node_id=6","error_code":"accessibility_disabled","took_ms":<took_ms>}
-  [
-    {
-      "tool": "phone_click",
-      "ts": <ts>,
-      "outcome": "not_sent",
-      "summary": "click node_id=2",
-      "error_code": "accessibility_disabled",
-      "took_ms": <took_ms>
-    },
-    {
-      "tool": "phone_click",
-      "ts": <ts>,
-      "outcome": "not_sent",
-      "summary": "click node_id=3",
-      "error_code": "accessibility_disabled",
-      "took_ms": <took_ms>
-    },
-    {
-      "tool": "phone_click",
-      "ts": <ts>,
-      "outcome": "not_sent",
-      "summary": "click node_id=4",
-      "error_code": "accessibility_disabled",
-      "took_ms": <took_ms>
-    },
-    {
-      "tool": "phone_click",
-      "ts": <ts>,
-      "outcome": "not_sent",
-      "summary": "click node_id=5",
-      "error_code": "accessibility_disabled",
-      "took_ms": <took_ms>
-    },
-    {
-      "tool": "phone_click",
-      "ts": <ts>,
-      "outcome": "not_sent",
-      "summary": "click node_id=6",
-      "error_code": "accessibility_disabled",
-      "took_ms": <took_ms>
-    }
-  ]
+  answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The AgentHand accessibility service is not enabled on the phone."}
+  journal: (empty)
+  []
 == status issues, every service enabled and every permission granted
   []
 == status issues, one missing at a time
-  [{"code":"accessibility_disabled","user_action":"Enable DroidPod under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."}]
-  [{"code":"notification_listener_disabled","user_action":"Enable Notification access for DroidPod under Settings > Notifications > Notification access."}]
-  [{"code":"battery_optimization_active","user_action":"Set DroidPod battery usage to Unrestricted under Settings > Apps > DroidPod > Battery so Android does not stop it in the background."}]
-  [{"code":"post_notifications_denied","user_action":"Allow notifications for DroidPod under Settings > Apps > DroidPod > Notifications so the foreground service status stays visible."}]
+  [{"code":"accessibility_disabled","user_action":"Enable AgentHand under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."}]
+  [{"code":"notification_listener_disabled","user_action":"Enable Notification access for AgentHand under Settings > Notifications > Notification access."}]
+  [{"code":"battery_optimization_active","user_action":"Set AgentHand battery usage to Unrestricted under Settings > Apps > AgentHand > Battery so Android does not stop it in the background."}]
+  [{"code":"post_notifications_denied","user_action":"Allow notifications for AgentHand under Settings > Apps > AgentHand > Notifications so the foreground service status stays visible."}]
 == status issues, expiring soon without a date
   []
 == status issues, expiring within the hour

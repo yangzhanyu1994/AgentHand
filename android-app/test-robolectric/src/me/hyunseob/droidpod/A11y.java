@@ -36,6 +36,7 @@ final class A11y {
     A11y clear() {
         windows.clear();
         shadowOf(service).setWindows(windows);
+        if (android.os.Build.VERSION.SDK_INT >= 30) shadowOf(service).setWindowsOnDisplay(0, windows);
         shadowOf(service).setRootInActiveWindow(null);
         return this;
     }
@@ -43,6 +44,7 @@ final class A11y {
     /** Adds a window below the ones already there. */
     AccessibilityWindowInfo window(int type, String title, Rect bounds, Node root) {
         AccessibilityWindowInfo w = AccessibilityWindowInfo.obtain();
+        if (android.os.Build.VERSION.SDK_INT >= 30) shadowOf(w).setDisplayId(0);
         shadowOf(w).setId(nextWindowId++);
         shadowOf(w).setType(type);
         shadowOf(w).setTitle(title);
@@ -53,6 +55,7 @@ final class A11y {
         }
         windows.add(w);
         shadowOf(service).setWindows(windows);
+        if (android.os.Build.VERSION.SDK_INT >= 30) shadowOf(service).setWindowsOnDisplay(0, windows);
         return w;
     }
 

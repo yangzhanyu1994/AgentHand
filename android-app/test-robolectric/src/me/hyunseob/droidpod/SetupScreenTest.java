@@ -68,7 +68,7 @@ public class SetupScreenTest {
 
         s.tap("Want private tailnet-only access instead of Public Funnel? Switch mode in Settings →")
                 .showAll("the hint leads to Settings");
-        s.tap("Tailnet Only").show("Tailnet Only chosen");
+        s.tap("Network").tap("Tailnet Only").show("Tailnet Only chosen");
         s.tap("Home").showAll("back on setup, in Tailnet Only");
         s.tap("Open DNS Settings");
 
@@ -102,7 +102,7 @@ public class SetupScreenTest {
         s.tap("Open Settings", 1);
         s.tap("Allow", 1);
         s.tap("Open App Info");
-        s.tap("System checks").show("the checks stay open while something is missing");
+        s.tap("System checks").show("toggle system checks");
         s.back().show("back goes Home");
 
         Golden.check("screen-setup-skipped", log.text());

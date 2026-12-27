@@ -18,6 +18,7 @@
   state connectedClients: [c1|Claude|1765500000] -> []
   state pairingFailures: 2 -> 0
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 > asked again
   state clientCount: 0 -> -1
   state ownerSessionCount: 0 -> -1
@@ -41,6 +42,7 @@
   state connectedClients: [c1|Claude|1765500000] -> []
   state pairingFailures: 2 -> 0
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
   state clientCount: 0 -> 1
   state clientNames: "" -> "Claude"
   state connectedClients: [] -> [c1|Claude|1765500000]

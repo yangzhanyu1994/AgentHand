@@ -144,11 +144,10 @@ public class SelectorRowsTest {
         assertEquals("the same node keeps its id", first,
                 find(a, "{\"desc\":\"Expand\",\"index\":0}").getJSONArray("matches").getJSONObject(0).getInt("node_id"));
 
-        // After an input the next find starts a fresh tree: the old ids go stale.
+        // An input refreshes the tree but can reuse an unchanged identity.
         a.service.noteInput();
         int fresh = find(a, "{\"desc\":\"Expand\",\"index\":0}").getJSONArray("matches").getJSONObject(0).getInt("node_id");
-        assertTrue(fresh != first);
-        assertEquals("stale_node", resolveId(a, first));
+        assertEquals("unchanged identity survives input", first, fresh);
         assertEquals("ok", resolveId(a, fresh));
 
         // Another window in front: a fresh tree as well.
@@ -296,10 +295,10 @@ public class SelectorRowsTest {
 
         // A tree with too few ids left starts a fresh one rather than giving none.
         Object gen = ReflectionHelpers.getField(a.service, "current");
-        java.util.List<Object> entries = ReflectionHelpers.getField(gen, "entries");
-        while (entries.size() < 995) entries.add(null);
+        ReflectionHelpers.setField(gen, "nextSeq", 995);
         int fresh = firstId(find(a, "{\"res_id\":\"snooze\"}"));
-        assertTrue("a fresh tree: " + fresh, fresh > 0 && fresh / 1000 != after / 1000);
+        assertEquals("fresh generation reuses unchanged node", after, fresh);
+        org.junit.Assert.assertNotSame(gen, ReflectionHelpers.getField(a.service, "current"));
         assertEquals("ok", resolveId(a, fresh));
     }
 

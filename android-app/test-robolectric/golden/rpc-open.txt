@@ -43,15 +43,16 @@
   answers: {"outcome":"not_sent","error_code":"deep_link_not_allowed","error":"Only http and https open by default; tel: needs allow_deep_link."}
   journal: {"tool":"phone_open_url","ts":<ts>,"outcome":"not_sent","summary":"tel:\/\/","error_code":"deep_link_not_allowed","took_ms":<took_ms>}
 > open_url {"url":"tel:+15550100","allow_deep_link":true}
-  answers: {"outcome":"sent"}
+  answers: {"outcome":"sent","window_changed":false,"app_changed":false,"screen":{"format":"compact","package":"","screen_on":true,"is_locked":false,"display_mode":"main","ime_visible":false,"windows":[],"truncated":false,"node_count":0,"error":"no_active_window","tree":""}}
   journal: {"tool":"phone_open_url","ts":<ts>,"outcome":"sent","summary":"tel:\/\/","took_ms":<took_ms>}
+  pref tree_gen_base: null -> 501
   opens: android.intent.action.VIEW tel:+15550100
 > open_url {"url":"  HTTPS://Example.com/Path?q=1#top  "}
-  answers: {"outcome":"sent"}
+  answers: {"outcome":"sent","window_changed":false,"app_changed":false,"screen":{"format":"compact","package":"","screen_on":true,"is_locked":false,"display_mode":"main","ime_visible":false,"windows":[],"truncated":false,"node_count":0,"error":"no_active_window","tree":""}}
   journal: {"tool":"phone_open_url","ts":<ts>,"outcome":"sent","summary":"  HTTPS:\/\/Example.com","took_ms":<took_ms>}
   opens: android.intent.action.VIEW https://Example.com/Path?q=1#top
 > open_url {"url":"http://example.com"}
-  answers: {"outcome":"sent"}
+  answers: {"outcome":"sent","window_changed":false,"app_changed":false,"screen":{"format":"compact","package":"","screen_on":true,"is_locked":false,"display_mode":"main","ime_visible":false,"windows":[],"truncated":false,"node_count":0,"error":"no_active_window","tree":""}}
   journal: {"tool":"phone_open_url","ts":<ts>,"outcome":"sent","summary":"http:\/\/example.com","took_ms":<took_ms>}
   opens: android.intent.action.VIEW http://example.com
 == the same with the phone locked

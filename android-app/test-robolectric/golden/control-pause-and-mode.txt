@@ -5,23 +5,28 @@
   pref paused: null -> true
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":true}
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 > resume
   pref paused: true -> false
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":false}
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == pause and resume, the service running
 > pause
   pref paused: false -> true
   status notification: "Paused. Remote access is off until you resume."
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":true}
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 > pause again
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 > resume
   pref paused: true -> false
   status notification: "Starting…"
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":false}
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == network mode, the service running
   state funnelReady: false -> true
 > set to "funnel" (now funnel)

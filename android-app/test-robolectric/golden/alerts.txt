@@ -5,22 +5,22 @@
 > Android stopped the app, setup not finished
   state authUrl: "https://login.tailscale.com/a/1a2b3c4d5e" -> ""
   state recentBackgroundKillNotice: "" -> "Android stopped DroidPod in the background 2 hours ago."
-  alert notification: "DroidPod was stopped by Android" / "Android stopped DroidPod in the background 2 hours ago."
+  alert notification: "AgentHand was stopped by Android" / "Android stopped DroidPod in the background 2 hours ago."
 > the same again
 > the notice is dismissed
   state recentBackgroundKillNotice: "Android stopped DroidPod in the background 2 hours ago." -> ""
   alert notification: null
 > setup finished, battery optimization still on
   pref setup_completed_once: null -> true
-  alert notification: "Battery optimization is on" / "Set DroidPod battery usage to Unrestricted so Android does not stop it."
+  alert notification: "Battery optimization is on" / "Set AgentHand battery usage to Unrestricted so Android does not stop it."
 > a sign-in link while not live
   state authUrl: "" -> "https://login.tailscale.com/a/1a2b3c4d5e"
-  alert notification: "Tailscale sign-in required" / "Open DroidPod to reconnect this phone to your tailnet."
+  alert notification: "Tailscale sign-in required" / "Open AgentHand to reconnect this phone to your tailnet."
 > another sign-in link
   state authUrl: "https://login.tailscale.com/a/1a2b3c4d5e" -> "https://login.tailscale.com/a/1a2b3c4d5ex"
 > live, the link still stored
   state funnelReady: false -> true
-  alert notification: "Battery optimization is on" / "Set DroidPod battery usage to Unrestricted so Android does not stop it."
+  alert notification: "Battery optimization is on" / "Set AgentHand battery usage to Unrestricted so Android does not stop it."
 > battery optimization off
   alert notification: null
 > the key expires in under three days
@@ -40,7 +40,7 @@
   alert notification: null
 > Android stopped the app
   state recentBackgroundKillNotice: "" -> "Android stopped DroidPod in the background 2 hours ago."
-  alert notification: "DroidPod was stopped by Android" / "Android stopped DroidPod in the background 2 hours ago."
+  alert notification: "AgentHand was stopped by Android" / "Android stopped DroidPod in the background 2 hours ago."
 > the key expired; everything else still true
   state funnelReady: true -> false
   state tsKeyExpired: false -> true
@@ -52,7 +52,7 @@
   state tsKeyExpired: true -> false
   state tsKeyExpiryAt: now-1min -> 0
   state tsKeyExpiringSoon: true -> false
-  alert notification: "DroidPod was stopped by Android" / "Android stopped DroidPod in the background 2 hours ago."
+  alert notification: "AgentHand was stopped by Android" / "Android stopped DroidPod in the background 2 hours ago."
 > the notice is dismissed
   state recentBackgroundKillNotice: "Android stopped DroidPod in the background 2 hours ago." -> ""
   alert notification: null

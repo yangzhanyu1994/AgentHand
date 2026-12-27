@@ -6,7 +6,8 @@ ScrollView
     LinearLayout
       LinearLayout
         Image
-        Text "DroidPod" color=#FFF1F3F5 size=20
+        Text "AgentHand" color=#FFF1F3F5 size=20
+        LinearLayout
         LinearLayout bg=#FF1E2227 stroke=#FF2A3038/1 pad=3,3,3,3
           Text "Home" color=#FFFFFFFF size=13 highlighted bg=#FF2D333B pad=14,8,14,8 tappable
           Text "Settings" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=14,8,14,8 tappable
@@ -18,45 +19,64 @@ ScrollView
               Text "Live · Public Funnel" color=#FF56D364 size=16
             Text "No clients paired yet · TLS active" color=#FF9AA4B0 size=13 top=3
           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+        LinearLayout pad=2,0,2,0 top=14
+          Text "Live status" color=#FF9AA4B0 size=12
+          Text "Tap a card to configure" color=#FF6CB6FF size=11
+        LinearLayout top=8
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF6CB6FF
+              Text "MCP tunnel" color=#FFF1F3F5 size=12
+              Text "Waiting" color=#FF6CB6FF size=11
+            Text "Public Funnel" color=#FFF1F3F5 size=12 top=8
+            Text "Waiting for a client" color=#FF9AA4B0 size=11 top=2
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF8B949E
+              Text "AI calls" color=#FFF1F3F5 size=12
+              Text "Off" color=#FF9AA4B0 size=11
+            Text "Disabled" color=#FFF1F3F5 size=12 top=8
+            Text "Tap to set up" color=#FF9AA4B0 size=11 top=2
+        LinearLayout top=10
+          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FFD29922
+              Text "Companion & display" color=#FFF1F3F5 size=12
+              Text "Off" color=#FFF0B072 size=11
+            Text "Companion off" color=#FFF1F3F5 size=12 top=8
+            Text "Virtual display" color=#FF9AA4B0 size=11 top=2
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF3FB950
+              Text "Guard & webhook" color=#FFF1F3F5 size=12
+              Text "5/5" color=#FF56D364 size=11
+            Text "Guard on" color=#FFF1F3F5 size=12 top=8
+            Text "Webhook off" color=#FF9AA4B0 size=11 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
           LinearLayout
-            Text "Pairing code" color=#FF9AA4B0 size=13
-            Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-            Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-          Text "123 456" color=#FFF1F3F5 size=32 top=2
-          Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
-          View bg=#FF2A3038 top=16
+            LinearLayout
+              Text "Call Tasks" color=#FFF1F3F5 size=15
+              Text "" color=#FF9AA4B0 size=11
+            Button "+ New" color=#FFF1F3F5 size=12 plain bg=#FF262C34 stroke=#FF353D47/1 pad=12,4,12,4 tappable
           LinearLayout top=10
-            Text "MCP URL" color=#FF9AA4B0 size=13
-            Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-            Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-          Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
-          Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
           LinearLayout
-            View bg=#FF2A3038 top=16
-            Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
-            Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
-        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-          Text "Access & Protection" color=#FFF1F3F5 size=16
-          LinearLayout top=14
-            LinearLayout
-              Text "Connected clients" color=#FFF1F3F5 size=14
-              Text "None paired yet" color=#FF9AA4B0 size=13 top=2
-            Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
-            LinearLayout
-              Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-              Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
-            Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
-            LinearLayout
-              Text "Control indicator" color=#FFF1F3F5 size=14
-              Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
-            Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
+            Text "Recent AI Calls" color=#FFF1F3F5 size=15
+          LinearLayout top=8
+            Text "All" color=#FFF1F3F5 size=12 bg=#FF1F3347 stroke=#FF6CB6FF/1 pad=11,5,11,5 tappable
+            Text "Incoming" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+            Text "Outgoing" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+            Text "Scheduled" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+          LinearLayout top=10
+            Text "No AI call records yet." color=#FF9AA4B0 size=12
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
+          Text "Runtime activity" color=#FFF1F3F5 size=15
+          LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=12,10,12,10 top=10 tappable
+            Text "No client connected · Tap to pair" color=#FF9AA4B0 size=13
+            Text "Healthy" color=#FF56D364 size=10 bg=#FF16281E pad=6,2,6,2
+            Text "▸" color=#FF9AA4B0 size=13
+          View bg=#FF2A3038 top=12
+          LinearLayout top=12
             LinearLayout
               Text "Recent activity" color=#FFF1F3F5 size=14
               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
@@ -66,24 +86,25 @@ ScrollView
   state activityLastAt: 0 -> 1765500540000
   state activityLastClient: "" -> "Claude"
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == the latest call (changes)
                 Text "Recent activity" color=#FFF1F3F5 size=14
 -               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
-+               Text "Last: Dec 12, 00:49 · Claude" color=#FF9AA4B0 size=12 top=2
++               Text "Last: 12-12 00:49 · Claude" color=#FF9AA4B0 size=12 top=2
 > tap "View"
   dialog: "Recent activity" / "" [Clear | Close]
   sent to tsfunnel: GET /control/activity
 > tsfunnel cannot be asked
 == it says so, and there is nothing to clear
-  "Kept on this phone only. Screen content, typed text, notifications, app names and links are never recorded."
-  "Could not reach the DroidPod server. Try again."
+  "Stored only on this phone. Records only time, action, app, and result — never screen text, typed input, or notifications."
+  "Could not reach the AgentHand server. Try again."
   Clear is off
 > tap "View"
   dialog: "Recent activity" / "" [Clear | Close]
   sent to tsfunnel: GET /control/activity
 > the log is empty
 == an empty log
-  "Kept on this phone only. Screen content, typed text, notifications, app names and links are never recorded."
+  "Stored only on this phone. Records only time, action, app, and result — never screen text, typed input, or notifications."
   "No activity yet."
   Clear is off
 > tap "View"
@@ -91,23 +112,23 @@ ScrollView
   sent to tsfunnel: GET /control/activity
 > the log arrives
 == the log
-  "Kept on this phone only. Screen content, typed text, notifications, app names and links are never recorded."
+  "Stored only on this phone. Records only time, action, app, and result — never screen text, typed input, or notifications."
   "Script deleted: old-job"
     "Dec 12, 00:51" color=#FF9AA4B0
   "Ran a script"
-    "Claude · client_0123456… · Dec 12, 00:50 · Failed after sending input · 2 steps (script_error)" color=#FFF0B072
+    "Dec 12, 00:50 · Claude · Failed · 2 steps（Other error）" color=#FFF0B072
   "Script policy set to Saved scripts only"
     "Dec 12, 00:50" color=#FF9AA4B0
   "Checked phone status ×12"
-    "Claude · client_0123456… · Dec 12, 00:49 · Done" color=#FF9AA4B0
+    "Dec 12, 00:49 · Claude · Succeeded" color=#FF9AA4B0
   "Ran a script: daily-total"
-    "Claude · client_0123456… · Dec 12, 00:39 · Done · 3 steps" color=#FF9AA4B0
+    "Dec 12, 00:39 · Claude · Succeeded · 3 steps" color=#FF9AA4B0
   "Tapped the screen"
-    "client_9999999… · Dec 12, 00:38 · Not sent (blocked_app)" color=#FFF0B072
+    "Dec 12, 00:38 · client_9999999 · Failed（Blocked by Sensitive App Guard）" color=#FFF0B072
   "Wrong pairing code entered ×2"
     "Dec 12, 00:37" color=#FFF0B072
   "Client paired as read-only"
-    "Claude · client_0123456… · Dec 12, 00:36" color=#FF9AA4B0
+    "Dec 12, 00:36 · Claude" color=#FF9AA4B0
   Clear is on
 > dismiss the dialog ("Clear")
   dialog: "Clear recent activity?" / "This deletes the whole record from this phone. It cannot be undone. Connected clients are not affected." [Cancel | Clear]
@@ -133,5 +154,5 @@ ScrollView
 > tsfunnel clears it
 == cleared (changes)
                 Text "Recent activity" color=#FFF1F3F5 size=14
--               Text "Last: Dec 12, 00:49 · Claude" color=#FF9AA4B0 size=12 top=2
+-               Text "Last: 12-12 00:49 · Claude" color=#FF9AA4B0 size=12 top=2
 +               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
