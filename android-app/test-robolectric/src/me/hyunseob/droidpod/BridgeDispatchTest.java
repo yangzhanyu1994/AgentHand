@@ -77,6 +77,30 @@ public class BridgeDispatchTest {
 
     @Test
     public void openAppAndUrl() throws Exception {
+        Thread clock = new Thread(() -> {
+            try {
+                while (!Thread.currentThread().isInterrupted()) {
+                    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(25));
+                    Thread.sleep(1);
+                }
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        clock.setDaemon(true);
+        clock.start();
+        try {
+            checkLaunches();
+        } finally {
+            clock.interrupt();
+            clock.join(1000);
+            A11y.reset();
+        }
+    }
+
+    private void checkLaunches() throws Exception {
+        // Exercise URL and package validation beyond the accessibility readiness gate.
+        org.robolectric.util.ReflectionHelpers.setStaticField(PhoneAccessibilityService.class, "instance", new A11y().service);
         Transcript log = new Transcript();
         Bridge b = new Bridge(log);
         log.title("open_app with no apps installed");
@@ -230,8 +254,9 @@ public class BridgeDispatchTest {
 
     private static String issues(boolean accessibility, boolean listener, boolean battery, boolean notifications) {
         JSONArray issues = ReflectionHelpers.callStaticMethod(RpcDispatcher.class, "collectStatusIssues",
+                ClassParameter.from(boolean.class, accessibility),
                 ClassParameter.from(boolean.class, accessibility), ClassParameter.from(boolean.class, listener),
-                ClassParameter.from(boolean.class, battery), ClassParameter.from(boolean.class, notifications));
+                ClassParameter.from(boolean.class, battery), ClassParameter.from(boolean.class, notifications), ClassParameter.from(boolean.class, false));
         return issues.toString();
     }
 

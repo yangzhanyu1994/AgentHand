@@ -207,6 +207,7 @@ public class HomeScreenTest {
             Screen s = Screen.launch(log);
             s.showAll("live with two clients");
 
+            s.tap("Settings").tap("Pairing & Clients");
             s.tap("Copy", 0);
             s.tap("Copy", 1);
             s.tap("Copy setup prompt");
@@ -255,6 +256,7 @@ public class HomeScreenTest {
             tsfunnel.answer("/control/pairing_unlock", 200, "{\"ok\":true}");
             s.tap("Unlock").refresh().show("unlocked");
 
+            s.tap("Privacy & display");
             s.tap("Protect sensitive apps").show("guard off");
             s.tap("Protect sensitive apps").show("guard on");
             s.tap("Control indicator").show("indicator off");
@@ -278,6 +280,7 @@ public class HomeScreenTest {
         Transcript log = new Transcript();
         Screen s = Screen.launch(log);
         s.note("nothing is listening on tsfunnel's control port");
+        s.tap("Settings").tap("Pairing & Clients");
         s.tap("Revoke Claude");
         s.confirmDialog();
         s.state("the client is still listed", e -> {
@@ -288,7 +291,7 @@ public class HomeScreenTest {
         s.tap("Revoke All");
         s.confirmDialog();
         s.tap("Unlock");
-        s.tap("Pause");
+        s.tap("Home").tap("Pause");
         s.refresh().showAll("after four calls that could not reach the server");
 
         Golden.check("screen-home-unreachable", log.text());

@@ -10,9 +10,9 @@ import org.robolectric.RobolectricTestRunner;
 public class SettingsScreenTest {
     // The order of the fields on the Settings tab.
     private static final int HOSTNAME = 0;
-    private static final int WEBHOOK_URL = 1;
-    private static final int WEBHOOK_SECRET = 2;
-    private static final int WEBHOOK_APPS = 3;
+    private static final int WEBHOOK_URL = 0;
+    private static final int WEBHOOK_SECRET = 1;
+    private static final int WEBHOOK_APPS = 2;
 
     @Before
     public void installedSetUpAndLive() {
@@ -38,6 +38,7 @@ public class SettingsScreenTest {
         s.allow(true, false, true, false).show("two checks fail: they open by themselves");
         s.allow(true, true, true, true).show("and close again");
 
+        s.tap("Network");
         s.tap("Public Funnel").show("the mode that is already on");
         s.tap("Tailnet Only").show("Tailnet Only");
         s.tap("Public Funnel").show("Public Funnel again");
@@ -69,6 +70,7 @@ public class SettingsScreenTest {
             Screen s = Screen.launch(log);
             s.tap("Settings").showAll("Settings, webhook off");
 
+            s.tap("Notification webhook");
             s.tap("Send Test").show("a test with no URL");
             s.type(WEBHOOK_URL, "example.com/hook");
             s.tap("Save").show("a URL without http or https");
@@ -150,7 +152,7 @@ public class SettingsScreenTest {
             tsfunnel.answer("/control/pause", 200, "{\"ok\":true}");
             Transcript log = new Transcript(tsfunnel);
             Screen s = Screen.launch(log);
-            s.tap("Settings");
+            s.tap("Settings").tap("Scripts");
             ControlClient.pollControl(TestApp.app());
             s.then("tsfunnel reports the policy and two saved scripts").refresh().showAll("Settings, scripts listed");
 

@@ -6,7 +6,8 @@ ScrollView
     LinearLayout
       LinearLayout
         Image
-        Text "DroidPod" color=#FFF1F3F5 size=20
+        Text "AgentHand" color=#FFF1F3F5 size=20
+        LinearLayout
         LinearLayout bg=#FF1E2227 stroke=#FF2A3038/1 pad=3,3,3,3
           Text "Home" color=#FFFFFFFF size=13 highlighted bg=#FF2D333B pad=14,8,14,8 tappable
           Text "Settings" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=14,8,14,8 tappable
@@ -18,45 +19,64 @@ ScrollView
               Text "Live · Public Funnel" color=#FF56D364 size=16
             Text "No clients paired yet · TLS active" color=#FF9AA4B0 size=13 top=3
           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+        LinearLayout pad=2,0,2,0 top=14
+          Text "Live status" color=#FF9AA4B0 size=12
+          Text "Tap a card to configure" color=#FF6CB6FF size=11
+        LinearLayout top=8
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF6CB6FF
+              Text "MCP tunnel" color=#FFF1F3F5 size=12
+              Text "Waiting" color=#FF6CB6FF size=11
+            Text "Public Funnel" color=#FFF1F3F5 size=12 top=8
+            Text "Waiting for a client" color=#FF9AA4B0 size=11 top=2
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF8B949E
+              Text "AI calls" color=#FFF1F3F5 size=12
+              Text "Off" color=#FF9AA4B0 size=11
+            Text "Disabled" color=#FFF1F3F5 size=12 top=8
+            Text "Tap to set up" color=#FF9AA4B0 size=11 top=2
+        LinearLayout top=10
+          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FFD29922
+              Text "Companion & display" color=#FFF1F3F5 size=12
+              Text "Off" color=#FFF0B072 size=11
+            Text "Companion off" color=#FFF1F3F5 size=12 top=8
+            Text "Virtual display" color=#FF9AA4B0 size=11 top=2
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF3FB950
+              Text "Guard & webhook" color=#FFF1F3F5 size=12
+              Text "5/5" color=#FF56D364 size=11
+            Text "Guard on" color=#FFF1F3F5 size=12 top=8
+            Text "Webhook off" color=#FF9AA4B0 size=11 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
           LinearLayout
-            Text "Pairing code" color=#FF9AA4B0 size=13
-            Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-            Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-          Text "123 456" color=#FFF1F3F5 size=32 top=2
-          Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
-          View bg=#FF2A3038 top=16
+            LinearLayout
+              Text "Call Tasks" color=#FFF1F3F5 size=15
+              Text "" color=#FF9AA4B0 size=11
+            Button "+ New" color=#FFF1F3F5 size=12 plain bg=#FF262C34 stroke=#FF353D47/1 pad=12,4,12,4 tappable
           LinearLayout top=10
-            Text "MCP URL" color=#FF9AA4B0 size=13
-            Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-            Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-          Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
-          Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
           LinearLayout
-            View bg=#FF2A3038 top=16
-            Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
-            Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
-        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-          Text "Access & Protection" color=#FFF1F3F5 size=16
-          LinearLayout top=14
-            LinearLayout
-              Text "Connected clients" color=#FFF1F3F5 size=14
-              Text "None paired yet" color=#FF9AA4B0 size=13 top=2
-            Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
-            LinearLayout
-              Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-              Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
-            Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
-            LinearLayout
-              Text "Control indicator" color=#FFF1F3F5 size=14
-              Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
-            Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
+            Text "Recent AI Calls" color=#FFF1F3F5 size=15
+          LinearLayout top=8
+            Text "All" color=#FFF1F3F5 size=12 bg=#FF1F3347 stroke=#FF6CB6FF/1 pad=11,5,11,5 tappable
+            Text "Incoming" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+            Text "Outgoing" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+            Text "Scheduled" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+          LinearLayout top=10
+            Text "No AI call records yet." color=#FF9AA4B0 size=12
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
+          Text "Runtime activity" color=#FFF1F3F5 size=15
+          LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=12,10,12,10 top=10 tappable
+            Text "No client connected · Tap to pair" color=#FF9AA4B0 size=13
+            Text "Healthy" color=#FF56D364 size=10 bg=#FF16281E pad=6,2,6,2
+            Text "▸" color=#FF9AA4B0 size=13
+          View bg=#FF2A3038 top=12
+          LinearLayout top=12
             LinearLayout
               Text "Recent activity" color=#FFF1F3F5 size=14
               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
@@ -72,6 +92,22 @@ ScrollView
 +             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
 +               Text "Battery optimization" color=#FFF1F3F5 size=13
 +               Text "Allow" color=#FF6CB6FF size=13
+  ...
+              Text "Virtual display" color=#FF9AA4B0 size=11 top=2
+-           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
++           LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=13,12,13,12 tappable
+  ...
+              LinearLayout
+-               View bg=#FF3FB950
++               View bg=#FFD29922
+  ...
+                Text "Guard & webhook" color=#FFF1F3F5 size=12
+-               Text "5/5" color=#FF56D364 size=11
++               Text "4/5" color=#FFF0B072 size=11
+  ...
+              Text "No client connected · Tap to pair" color=#FF9AA4B0 size=13
+-             Text "Healthy" color=#FF56D364 size=10 bg=#FF16281E pad=6,2,6,2
++             Text "Attention" color=#FFF0B072 size=10 bg=#FF292014 pad=6,2,6,2
 > android: notifications denied, accessibility service on, notification access on, battery optimized
 == notifications are off too (changes)
             LinearLayout
@@ -82,6 +118,10 @@ ScrollView
 +               Text "Notifications" color=#FFF1F3F5 size=13
 +               Text "Allow" color=#FF6CB6FF size=13
 +             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+  ...
+                Text "Guard & webhook" color=#FFF1F3F5 size=12
+-               Text "4/5" color=#FFF0B072 size=11
++               Text "3/5" color=#FFF0B072 size=11
 > android: notifications denied, accessibility service on, notification access off, battery optimized
 == notification access is off too (changes)
             LinearLayout
@@ -92,6 +132,10 @@ ScrollView
 +               Text "Notification access" color=#FFF1F3F5 size=13
 +               Text "Open" color=#FF6CB6FF size=13
 +             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+  ...
+                Text "Guard & webhook" color=#FFF1F3F5 size=12
+-               Text "3/5" color=#FFF0B072 size=11
++               Text "2/5" color=#FFF0B072 size=11
 > android: notifications denied, accessibility service off, notification access off, battery optimized
 == everything is off (changes)
             LinearLayout
@@ -102,6 +146,10 @@ ScrollView
 +               Text "Accessibility service" color=#FFF1F3F5 size=13
 +               Text "Open" color=#FF6CB6FF size=13
 +             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+  ...
+                Text "Guard & webhook" color=#FFF1F3F5 size=12
+-               Text "2/5" color=#FFF0B072 size=11
++               Text "1/5" color=#FFF0B072 size=11
 > tap "Accessibility service"
   opens: android.settings.ACCESSIBILITY_SETTINGS
 > tap "Notification access"
@@ -126,6 +174,22 @@ ScrollView
 -             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
 -               Text "Battery optimization" color=#FFF1F3F5 size=13
 -               Text "Allow" color=#FF6CB6FF size=13
+  ...
+              Text "Virtual display" color=#FF9AA4B0 size=11 top=2
+-           LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=13,12,13,12 tappable
++           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+  ...
+              LinearLayout
+-               View bg=#FFD29922
++               View bg=#FF3FB950
+  ...
+                Text "Guard & webhook" color=#FFF1F3F5 size=12
+-               Text "1/5" color=#FFF0B072 size=11
++               Text "5/5" color=#FF56D364 size=11
+  ...
+              Text "No client connected · Tap to pair" color=#FF9AA4B0 size=13
+-             Text "Attention" color=#FFF0B072 size=10 bg=#FF292014 pad=6,2,6,2
++             Text "Healthy" color=#FF56D364 size=10 bg=#FF16281E pad=6,2,6,2
 > state: the node key expires in under three days
   state tsKeyExpiryAt: 0 -> now+4260min
   state tsKeyExpiringSoon: false -> true

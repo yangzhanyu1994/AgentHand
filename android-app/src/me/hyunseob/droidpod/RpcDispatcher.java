@@ -176,6 +176,12 @@ public final class RpcDispatcher {
                         "Skill action refused by phone policy: " + metaErr).toJson(mutating);
             }
         }
+        // Refuse self-navigation before attempting any accessibility recovery.
+        if ("open_url".equals(action) && p != null
+                && SafeUrls.isOwnHost(p.optString("url", ""), BridgeState.get().mcpUrl)) {
+            return BridgeException.guarded("protected_ui",
+                    "AgentHand's own pages cannot be opened on the phone by an agent.").toJson(mutating);
+        }
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
         if (showOverlay && ax == null) {
             boolean settingEnabled = ShellManager.isAccessibilitySettingEnabled(ctx);

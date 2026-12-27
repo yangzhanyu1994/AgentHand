@@ -1,5 +1,5 @@
 == fields, hints and passwords
-  {"format":"compact","package":"com.example.chat","screen_on":true,"is_locked":false,"ime_visible":false,"windows":[{"type":"app","package":"com.example.chat","title":"Chat","bounds":[0,0,320,470],"active":true}],"truncated":false,"node_count":21}
+  {"format":"compact","package":"com.example.chat","screen_on":true,"is_locked":false,"display_mode":"main","ime_visible":false,"windows":[{"type":"app","package":"com.example.chat","title":"Chat","bounds":[0,0,320,470],"active":true}],"screen_width":320,"screen_height":470,"truncated":false,"node_count":21}
     [1001] EditText hint="Search" click edit [0,0,320,40]
     [1002] EditText hint="Name" edit [0,40,320,80]
     [1003] EditText "Alice" edit focus [0,80,320,120]
@@ -22,25 +22,25 @@
     [1020] View #no_package_prefix click [160,430,320,450]
     [1021] Button click [0,450,160,470]
 == the same as JSON
-  {"format":"json","package":"com.example.chat","screen_on":true,"is_locked":false,"ime_visible":false,"windows":[{"type":"app","package":"com.example.chat","title":"Chat","bounds":[0,0,320,470],"active":true}],"truncated":false,"node_count":21}
-    {"id":2001,"class":"EditText","hint":"Search","clickable":true,"editable":true,"bounds":[0,0,320,40]}
-    {"id":2002,"class":"EditText","hint":"Name","editable":true,"bounds":[0,40,320,80]}
-    {"id":2003,"class":"EditText","text":"Alice","editable":true,"focused":true,"bounds":[0,80,320,120]}
-    {"id":2004,"class":"EditText","hint":"Email","editable":true,"bounds":[0,120,320,160]}
-    {"id":2005,"class":"EditText","hint":"Shown as a hint, no hint text set","editable":true,"bounds":[0,160,320,200]}
-    {"id":2006,"class":"TextView","text":"Label","bounds":[0,200,320,220]}
-    {"id":2007,"class":"EditText","res_id":"password","editable":true,"password":true,"bounds":[0,220,320,240]}
-    {"id":2008,"class":"EditText","hint":"Password","editable":true,"password":true,"bounds":[0,240,320,260]}
-    {"id":2009,"class":"EditText","editable":true,"password":true,"bounds":[0,260,320,280]}
-    {"id":2010,"class":"EditText","editable":true,"password":true,"bounds":[0,280,320,300]}
-    {"id":2011,"class":"EditText","editable":true,"password":true,"bounds":[0,300,320,320]}
-    {"id":2012,"class":"EditText","editable":true,"password":true,"bounds":[0,320,320,340]}
-    {"id":2013,"class":"EditText","text":"1234","editable":true,"bounds":[0,340,320,360]}
-    {"id":2014,"class":"EditText","text":"alice@example.com","editable":true,"bounds":[0,360,320,380]}
-    {"id":2015,"class":"TextView","text":"two\nlines\r\nhere","bounds":[0,380,320,400]}
-    {"id":2016,"class":"TextView","text":"012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789…","desc":"012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789…","bounds":[0,400,320,410]}
-    {"id":2017,"class":"Button","text":"Send","desc":"Send","clickable":true,"bounds":[0,410,160,430]}
-    {"id":2018,"class":"Button","text":"Send","desc":"Send the message","clickable":true,"bounds":[160,410,320,430]}
-    {"id":2019,"class":"CheckBox","text":"Remember me","clickable":true,"checked":true,"bounds":[0,430,160,450]}
-    {"id":2020,"class":"View","res_id":"no_package_prefix","clickable":true,"bounds":[160,430,320,450]}
-    {"id":2021,"class":"Button","clickable":true,"bounds":[0,450,160,470]}
+  {"format":"json","package":"com.example.chat","screen_on":true,"is_locked":false,"display_mode":"main","ime_visible":false,"windows":[{"type":"app","package":"com.example.chat","title":"Chat","bounds":[0,0,320,470],"active":true}],"screen_width":320,"screen_height":470,"truncated":false,"node_count":21}
+    {"id":1001,"class":"EditText","hint":"Search","clickable":true,"editable":true,"bounds":[0,0,320,40]}
+    {"id":1002,"class":"EditText","hint":"Name","editable":true,"bounds":[0,40,320,80]}
+    {"id":1003,"class":"EditText","text":"Alice","editable":true,"focused":true,"bounds":[0,80,320,120]}
+    {"id":1004,"class":"EditText","hint":"Email","editable":true,"bounds":[0,120,320,160]}
+    {"id":1005,"class":"EditText","hint":"Shown as a hint, no hint text set","editable":true,"bounds":[0,160,320,200]}
+    {"id":1006,"class":"TextView","text":"Label","bounds":[0,200,320,220]}
+    {"id":1007,"class":"EditText","res_id":"password","editable":true,"password":true,"bounds":[0,220,320,240]}
+    {"id":1008,"class":"EditText","hint":"Password","editable":true,"password":true,"bounds":[0,240,320,260]}
+    {"id":1009,"class":"EditText","editable":true,"password":true,"bounds":[0,260,320,280]}
+    {"id":1010,"class":"EditText","editable":true,"password":true,"bounds":[0,280,320,300]}
+    {"id":1011,"class":"EditText","editable":true,"password":true,"bounds":[0,300,320,320]}
+    {"id":1012,"class":"EditText","editable":true,"password":true,"bounds":[0,320,320,340]}
+    {"id":1013,"class":"EditText","text":"1234","editable":true,"bounds":[0,340,320,360]}
+    {"id":1014,"class":"EditText","text":"alice@example.com","editable":true,"bounds":[0,360,320,380]}
+    {"id":1015,"class":"TextView","text":"two\nlines\r\nhere","bounds":[0,380,320,400]}
+    {"id":1016,"class":"TextView","text":"012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789…","desc":"012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789…","bounds":[0,400,320,410]}
+    {"id":1017,"class":"Button","text":"Send","desc":"Send","clickable":true,"bounds":[0,410,160,430]}
+    {"id":1018,"class":"Button","text":"Send","desc":"Send the message","clickable":true,"bounds":[160,410,320,430]}
+    {"id":1019,"class":"CheckBox","text":"Remember me","clickable":true,"checked":true,"bounds":[0,430,160,450]}
+    {"id":1020,"class":"View","res_id":"no_package_prefix","clickable":true,"bounds":[160,430,320,450]}
+    {"id":1021,"class":"Button","clickable":true,"bounds":[0,450,160,470]}

@@ -370,60 +370,60 @@ public class ScreenTreeTest {
         Node root = view(CHAT, "FrameLayout", 0, 0, 320, 470).add(send, box, secret, title);
         a.app("Chat", root);
 
-        log.title("ids count up within a tree, and every tree starts a new thousand");
+        log.title("unchanged nodes retain their ids across captures");
         log.text(a.capture("{}"));
         log.text(a.capture("{\"format\":\"json\"}"));
         log.text("  tree_gen_base: " + TestApp.prefs().getInt("tree_gen_base", -1) + "\n");
         log.text(a.capture("{}"));
 
-        log.title("which ids still name a view (the latest tree is the 3000s)");
+        log.title("which ids still name a view (unchanged nodes)");
         log.text(resolve(a, 1002) + resolve(a, 2002) + resolve(a, 3001) + resolve(a, 3004) + resolve(a, 3005)
                 + resolve(a, 3000) + resolve(a, 0) + resolve(a, -1) + resolve(a, 103002));
 
         log.title("after the views change");
         // Robolectric hands the service copies of the nodes, so each change is made on the copy it kept.
-        AccessibilityNodeInfo heldSend = held(a, 3001);
-        AccessibilityNodeInfo heldTitle = held(a, 3004);
-        held(a, 3002).setText("hello there");
-        held(a, 3003).setText("");
-        log.text("  the field's text changed: " + resolve(a, 3002).trim() + "\n");
-        log.text("  the password was cleared: " + resolve(a, 3003).trim() + "\n");
+        AccessibilityNodeInfo heldSend = held(a, 1001);
+        AccessibilityNodeInfo heldTitle = held(a, 1004);
+        held(a, 1002).setText("hello there");
+        held(a, 1003).setText("");
+        log.text("  the field's text changed: " + resolve(a, 1002).trim() + "\n");
+        log.text("  the password was cleared: " + resolve(a, 1003).trim() + "\n");
         heldTitle.setText("Bob");
-        log.text("  the title's text changed: " + resolve(a, 3004).trim() + "\n");
+        log.text("  the title's text changed: " + resolve(a, 1004).trim() + "\n");
         heldTitle.setText("Alice");
-        log.text("  and changed back: " + resolve(a, 3004).trim() + "\n");
+        log.text("  and changed back: " + resolve(a, 1004).trim() + "\n");
         heldSend.setContentDescription("Send");
-        log.text("  the button's description changed: " + resolve(a, 3001).trim() + "\n");
+        log.text("  the button's description changed: " + resolve(a, 1001).trim() + "\n");
         heldSend.setContentDescription("Send message");
         heldSend.setViewIdResourceName(CHAT + ":id/send_button");
-        log.text("  the button's id changed: " + resolve(a, 3001).trim() + "\n");
+        log.text("  the button's id changed: " + resolve(a, 1001).trim() + "\n");
         heldSend.setViewIdResourceName(CHAT + ":id/send");
         heldSend.setClassName("android.widget.ImageButton");
-        log.text("  the button's class changed: " + resolve(a, 3001).trim() + "\n");
+        log.text("  the button's class changed: " + resolve(a, 1001).trim() + "\n");
         heldSend.setClassName("android.widget.Button");
         heldSend.setClickable(false);
         heldSend.setBoundsInScreen(new Rect(0, 0, 50, 20));
-        log.text("  the button moved and cannot be clicked: " + resolve(a, 3001).trim() + "\n");
+        log.text("  the button moved and cannot be clicked: " + resolve(a, 1001).trim() + "\n");
         heldSend.setVisibleToUser(false);
-        log.text("  the button is off screen: " + resolve(a, 3001).trim() + "\n");
+        log.text("  the button is off screen: " + resolve(a, 1001).trim() + "\n");
         heldSend.setVisibleToUser(true);
         shadowOf(heldSend).setRefreshReturnValue(false);
-        log.text("  the button is gone: " + resolve(a, 3001).trim() + "\n");
+        log.text("  the button is gone: " + resolve(a, 1001).trim() + "\n");
         shadowOf(heldSend).setRefreshReturnValue(true);
 
         Node other = view(SETTINGS, "FrameLayout", 0, 0, 320, 470);
         a.clear().app("Settings", other);
-        log.text("  another window is in front: " + resolve(a, 3001).trim() + "\n");
+        log.text("  another window is in front: " + resolve(a, 1001).trim() + "\n");
         a.clear();
-        log.text("  nothing is in front: " + resolve(a, 3001).trim() + "\n");
+        log.text("  nothing is in front: " + resolve(a, 1001).trim() + "\n");
         Golden.check("tree-node-ids", log.text());
     }
 
     /** The node the service kept for an id of its latest tree. */
     private static AccessibilityNodeInfo held(A11y a, int nodeId) {
         Object tree = ReflectionHelpers.getField(a.service, "current");
-        List<?> entries = ReflectionHelpers.getField(tree, "entries");
-        return ReflectionHelpers.getField(entries.get(nodeId % 1000 - 1), "node");
+        java.util.Map<?, ?> entries = ReflectionHelpers.getField(tree, "byId");
+        return ReflectionHelpers.getField(entries.get(nodeId), "node");
     }
 
     /** What the service makes of a node id a client sends back. */

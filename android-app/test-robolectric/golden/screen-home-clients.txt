@@ -6,7 +6,8 @@ ScrollView
     LinearLayout
       LinearLayout
         Image
-        Text "DroidPod" color=#FFF1F3F5 size=20
+        Text "AgentHand" color=#FFF1F3F5 size=20
+        LinearLayout
         LinearLayout bg=#FF1E2227 stroke=#FF2A3038/1 pad=3,3,3,3
           Text "Home" color=#FFFFFFFF size=13 highlighted bg=#FF2D333B pad=14,8,14,8 tappable
           Text "Settings" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=14,8,14,8 tappable
@@ -18,68 +19,76 @@ ScrollView
               Text "Live · Public Funnel" color=#FF56D364 size=16
             Text "2 clients · TLS active" color=#FF9AA4B0 size=13 top=3
           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+        LinearLayout pad=2,0,2,0 top=14
+          Text "Live status" color=#FF9AA4B0 size=12
+          Text "Tap a card to configure" color=#FF6CB6FF size=11
+        LinearLayout top=8
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF3FB950
+              Text "MCP tunnel" color=#FFF1F3F5 size=12
+              Text "Online" color=#FF56D364 size=11
+            Text "Public Funnel" color=#FFF1F3F5 size=12 top=8
+            Text "2 connected" color=#FF9AA4B0 size=11 top=2
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF8B949E
+              Text "AI calls" color=#FFF1F3F5 size=12
+              Text "Off" color=#FF9AA4B0 size=11
+            Text "Disabled" color=#FFF1F3F5 size=12 top=8
+            Text "Tap to set up" color=#FF9AA4B0 size=11 top=2
+        LinearLayout top=10
+          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FFD29922
+              Text "Companion & display" color=#FFF1F3F5 size=12
+              Text "Off" color=#FFF0B072 size=11
+            Text "Companion off" color=#FFF1F3F5 size=12 top=8
+            Text "Virtual display" color=#FF9AA4B0 size=11 top=2
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
+            LinearLayout
+              View bg=#FF3FB950
+              Text "Guard & webhook" color=#FFF1F3F5 size=12
+              Text "5/5" color=#FF56D364 size=11
+            Text "Guard on" color=#FFF1F3F5 size=12 top=8
+            Text "Webhook off" color=#FF9AA4B0 size=11 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
           LinearLayout
-            Text "Pairing code" color=#FF9AA4B0 size=13
-            Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-            Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-          Text "123 456" color=#FFF1F3F5 size=32 top=2
-          Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
-          View bg=#FF2A3038 top=16
+            LinearLayout
+              Text "Call Tasks" color=#FFF1F3F5 size=15
+              Text "" color=#FF9AA4B0 size=11
+            Button "+ New" color=#FFF1F3F5 size=12 plain bg=#FF262C34 stroke=#FF353D47/1 pad=12,4,12,4 tappable
           LinearLayout top=10
-            Text "MCP URL" color=#FF9AA4B0 size=13
-            Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-            Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-          Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
-          Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
           LinearLayout
-            View bg=#FF2A3038 top=16
-            Text "Paste the first prompt into a paired agent to check the connection and get ideas." color=#FF9AA4B0 size=13 top=12
-            Button "Copy first prompt" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=10 tappable
-            Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
-        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-          Text "Access & Protection" color=#FFF1F3F5 size=16
-          LinearLayout top=14
-            LinearLayout
-              Text "Connected clients" color=#FFF1F3F5 size=14
-              Text "2 connected" color=#FF9AA4B0 size=13 top=2
-            Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-          LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=12
-            LinearLayout pad=12,8,10,8
-              LinearLayout
-                Text "Claude" color=#FFF1F3F5 size=14
-                Text "Paired Dec 12, 00:40 · client-claude-…" color=#FF9AA4B0 size=12 top=2
-              Text "Revoke" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 tappable
-            View bg=#FF2A3038
-            LinearLayout pad=12,8,10,8
-              LinearLayout
-                Text "Cursor" color=#FFF1F3F5 size=14
-                Text "c2" color=#FF9AA4B0 size=12 top=2
-              Text "Revoke" color=#FFF87171 size=13 desc="Revoke Cursor" pad=10,8,2,8 tappable
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
-            LinearLayout
-              Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-              Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
-            Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
-            LinearLayout
-              Text "Control indicator" color=#FFF1F3F5 size=14
-              Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
-            Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
-          View bg=#FF2A3038 top=14
-          LinearLayout top=14
+            Text "Recent AI Calls" color=#FFF1F3F5 size=15
+          LinearLayout top=8
+            Text "All" color=#FFF1F3F5 size=12 bg=#FF1F3347 stroke=#FF6CB6FF/1 pad=11,5,11,5 tappable
+            Text "Incoming" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+            Text "Outgoing" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+            Text "Scheduled" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+          LinearLayout top=10
+            Text "No AI call records yet." color=#FF9AA4B0 size=12
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
+          Text "Runtime activity" color=#FFF1F3F5 size=15
+          LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=12,10,12,10 top=10 tappable
+            Text "Connected: Claude, Cursor" color=#FFF1F3F5 size=13
+            Text "Healthy" color=#FF56D364 size=10 bg=#FF16281E pad=6,2,6,2
+            Text "▸" color=#FF9AA4B0 size=13
+          View bg=#FF2A3038 top=12
+          LinearLayout top=12
             LinearLayout
               Text "Recent activity" color=#FFF1F3F5 size=14
               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
             Text "View" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+> tap "Settings"
+> tap "Pairing & Clients"
 > tap "Copy" (1 of 2)
   clipboard: "Pairing code" = "123456" (marked sensitive)
 > tap "Copy" (2 of 2)
   clipboard: "MCP URL" = "https://droidpod.tail1234.ts.net/mcp"
 > tap "Copy setup prompt"
-  clipboard: "Agent prompt" = "Help me connect my Android phone via DroidPod at https://droidpod.tail1234.ts.net/mcp using Streamable HTTP and OAuth. If you handle OAuth directly, use RFC 8628 Device Flow when advertised. Register for urn:ietf:params:oauth:grant-type:device_code and request phone:read phone:control without a localhost callback. Show me the request code and verification link, keep tokens private and poll for approval. If you cannot add a remote MCP server, guide me through connector settings. I will enter the pairing code only on the DroidPod consent page. Once authorized, call phone_status and report any setup issues."
+  clipboard: "Agent prompt" = "Help me connect my Android phone via AgentHand at https://droidpod.tail1234.ts.net/mcp using Streamable HTTP and OAuth. If you handle OAuth directly, use RFC 8628 Device Flow when advertised. Register for urn:ietf:params:oauth:grant-type:device_code and request phone:read phone:control without a localhost callback. Show me the request code and verification link, keep tokens private and poll for approval. If you cannot add a remote MCP server, guide me through connector settings. I will enter the pairing code only on the AgentHand consent page. Once authorized, call phone_status and report any setup issues."
 > tap "Copy first prompt"
   clipboard: "Agent prompt" = "Call phone_status to check my Android phone. Based on my goals, suggest three useful tasks you can do with it. Offer a Calculator demo. Wait for me to choose."
 > tap "Share"
@@ -92,9 +101,202 @@ ScrollView
 > confirm the dialog ("Revoke")
   sent to tsfunnel: POST /control/revoke {"client_id":"client-claude-0123456789"}
 == while the revoke is on its way (changes)
-                  Text "Paired Dec 12, 00:40 · client-claude-…" color=#FF9AA4B0 size=12 top=2
--               Text "Revoke" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 tappable
-+               Text "Revoking…" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 disabled alpha=0.4 tappable
+          LinearLayout bg=#FF1E2227 stroke=#FF2A3038/1 pad=3,3,3,3
+-           Text "Home" color=#FFFFFFFF size=13 highlighted bg=#FF2D333B pad=14,8,14,8 tappable
+-           Text "Settings" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=14,8,14,8 tappable
++           Text "Home" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=14,8,14,8 tappable
++           Text "Settings" color=#FFFFFFFF size=13 highlighted bg=#FF2D333B pad=14,8,14,8 tappable
+  ...
+        LinearLayout top=18
+-         LinearLayout bg=#FF16281E stroke=#FF274835/1 pad=18,16,18,16
+-           LinearLayout
++         Text "Core connection" color=#FF9AA4B0 size=12 pad=4,0,4,0
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=8
++           LinearLayout tappable
+  ...
+              LinearLayout
+-               View bg=#FF56D364
+-               Text "Live · Public Funnel" color=#FF56D364 size=16
+-             Text "2 clients · TLS active" color=#FF9AA4B0 size=13 top=3
+-           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-         LinearLayout pad=2,0,2,0 top=14
+-           Text "Live status" color=#FF9AA4B0 size=12
+-           Text "Tap a card to configure" color=#FF6CB6FF size=11
+-         LinearLayout top=8
+-           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
++               Text "Network" color=#FFF1F3F5 size=15
++               Text "Public Funnel · droidpod" color=#FF9AA4B0 size=12 top=2
++             Text "Online" color=#FF56D364 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
+  ...
+              LinearLayout
+-               View bg=#FF3FB950
+-               Text "MCP tunnel" color=#FFF1F3F5 size=12
+-               Text "Online" color=#FF56D364 size=11
+-             Text "Public Funnel" color=#FFF1F3F5 size=12 top=8
+-             Text "2 connected" color=#FF9AA4B0 size=11 top=2
+-           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
++               Text "Pairing & Clients" color=#FFF1F3F5 size=15
++               Text "2 connected · Code 123 456" color=#FF9AA4B0 size=12 top=2
++             Text "2" color=#FF56D364 size=11
++             Text "▾" color=#FF9AA4B0 size=14
++           View bg=#FF2A3038 top=12
++           LinearLayout pad=0,12,0,0
++             LinearLayout top=4
++               LinearLayout
++                 Text "Connected clients" color=#FFF1F3F5 size=14
++                 Text "2 connected" color=#FF9AA4B0 size=13 top=2
++               Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++             LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=10
++               LinearLayout pad=12,8,10,8
++                 LinearLayout
++                   Text "Claude" color=#FFF1F3F5 size=14
++                   Text "Paired Dec 12, 00:40 · client-claude-…" color=#FF9AA4B0 size=12 top=2
++                 Text "Revoking…" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 disabled alpha=0.4 tappable
++               View bg=#FF2A3038
++               LinearLayout pad=12,8,10,8
++                 LinearLayout
++                   Text "Cursor" color=#FFF1F3F5 size=14
++                   Text "c2" color=#FF9AA4B0 size=12 top=2
++                 Text "Revoke" color=#FFF87171 size=13 desc="Revoke Cursor" pad=10,8,2,8 tappable
++             View bg=#FF2A3038 top=14
++             LinearLayout top=10
++               Text "Pairing code" color=#FF9AA4B0 size=13
++               Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
++               Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++             Text "123 456" color=#FFF1F3F5 size=32 top=2
++             Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
++             View bg=#FF2A3038 top=14
++             LinearLayout top=10
++               Text "MCP URL" color=#FF9AA4B0 size=13
++               Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
++               Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++             Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
++             Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
+  ...
+              LinearLayout
+-               View bg=#FF8B949E
+-               Text "AI calls" color=#FFF1F3F5 size=12
+-               Text "Off" color=#FF9AA4B0 size=11
+-             Text "Disabled" color=#FFF1F3F5 size=12 top=8
+-             Text "Tap to set up" color=#FF9AA4B0 size=11 top=2
+-         LinearLayout top=10
+-           LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=13,12,13,12 tappable
++               View bg=#FF2A3038 top=14
++               Text "Paste the first prompt into a paired agent to check the connection and get ideas." color=#FF9AA4B0 size=13 top=12
++               Button "Copy first prompt" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=10 tappable
++               Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
+  ...
+              LinearLayout
+-               View bg=#FFD29922
+-               Text "Companion & display" color=#FFF1F3F5 size=12
+-               Text "Off" color=#FFF0B072 size=11
+-             Text "Companion off" color=#FFF1F3F5 size=12 top=8
+-             Text "Virtual display" color=#FF9AA4B0 size=11 top=2
+-           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=13,12,13,12 tappable
++               Text "System checks" color=#FFF1F3F5 size=15
++               Text "5/5 ready · Show" color=#FF9AA4B0 size=12 top=2
++             Text "5/5" color=#FF56D364 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         Text "Capabilities" color=#FF9AA4B0 size=12 pad=4,0,4,0 top=18
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=8
++           LinearLayout tappable
+  ...
+              LinearLayout
+-               View bg=#FF3FB950
+-               Text "Guard & webhook" color=#FFF1F3F5 size=12
+-               Text "5/5" color=#FF56D364 size=11
+-             Text "Guard on" color=#FFF1F3F5 size=12 top=8
+-             Text "Webhook off" color=#FF9AA4B0 size=11 top=2
+-         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
+-           LinearLayout
++               Text "AI phone calls" color=#FFF1F3F5 size=15
++               Text "Disabled · Tap to set up" color=#FF9AA4B0 size=12 top=2
++             Text "Off" color=#FF9AA4B0 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
+  ...
+              LinearLayout
+-               Text "Call Tasks" color=#FFF1F3F5 size=15
+-               Text "" color=#FF9AA4B0 size=11
+-             Button "+ New" color=#FFF1F3F5 size=12 plain bg=#FF262C34 stroke=#FF353D47/1 pad=12,4,12,4 tappable
+-           LinearLayout top=10
+-         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
+-           LinearLayout
+-             Text "Recent AI Calls" color=#FFF1F3F5 size=15
+-           LinearLayout top=8
+-             Text "All" color=#FFF1F3F5 size=12 bg=#FF1F3347 stroke=#FF6CB6FF/1 pad=11,5,11,5 tappable
+-             Text "Incoming" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+-             Text "Outgoing" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+-             Text "Scheduled" color=#FF9AA4B0 size=12 bg=#FF141619 stroke=#FF2A3038/1 pad=11,5,11,5 tappable
+-           LinearLayout top=10
+-             Text "No AI call records yet." color=#FF9AA4B0 size=12
+-         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=12
+-           Text "Runtime activity" color=#FFF1F3F5 size=15
+-           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=12,10,12,10 top=10 tappable
+-             Text "Connected: Claude, Cursor" color=#FFF1F3F5 size=13
+-             Text "Healthy" color=#FF56D364 size=10 bg=#FF16281E pad=6,2,6,2
+-             Text "▸" color=#FF9AA4B0 size=13
+-           View bg=#FF2A3038 top=12
+-           LinearLayout top=12
++               Text "Background virtual display" color=#FFF1F3F5 size=15
++               Text "Companion off · Virtual display" color=#FF9AA4B0 size=12 top=2
++             Text "Main screen fallback" color=#FFF0B072 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
+  ...
+              LinearLayout
+-               Text "Recent activity" color=#FFF1F3F5 size=14
+-               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
+-             Text "View" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++               Text "Local Fast Agent" color=#FFF1F3F5 size=15
++               Text "Not configured · DeepSeek / MiniCPM / Ollama" color=#FF9AA4B0 size=12 top=2
++             Text "Not set" color=#FF9AA4B0 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
++             LinearLayout
++               Text "Skill Memory & Teaching" color=#FFF1F3F5 size=15
++               Text "Disabled · 0 apps granted · 0 skills" color=#FF9AA4B0 size=12 top=2
++             Text "Off" color=#FF9AA4B0 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
++             LinearLayout
++               Text "Notification webhook" color=#FFF1F3F5 size=15
++               Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=2
++             Text "Off" color=#FF9AA4B0 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         Text "Security & advanced" color=#FF9AA4B0 size=12 pad=4,0,4,0 top=18
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=8
++           LinearLayout tappable
++             LinearLayout
++               Text "Privacy & display" color=#FFF1F3F5 size=15
++               Text "Guard On · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
++             Text "Guard on" color=#FF56D364 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=10
++           LinearLayout tappable
++             LinearLayout
++               Text "Scripts" color=#FFF1F3F5 size=15
++               Text "Policy: Unavailable while the server is starting · 0 saved" color=#FF9AA4B0 size=12 top=2
++             Text "" color=#FF56D364 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         Text "About & Updates" color=#FF9AA4B0 size=12 pad=4,0,4,0 top=18
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=16,14,16,14 top=8
++           LinearLayout tappable
++             LinearLayout
++               Text "About & Updates" color=#FFF1F3F5 size=15
++               Text "v<version> · Author Yangzhanyu" color=#FF9AA4B0 size=12 top=2
++             Text "v<version>" color=#FF9AA4B0 size=11
++             Text "▸" color=#FF9AA4B0 size=14
++         Text "AgentHand v<version> · OAuth 2.0 (PKCE S256) · Standalone tsnet" color=#FF8B96A3 size=12 top=20
 > tsfunnel answers
   state clientCount: 2 -> 1
   state clientNames: "Claude, Cursor" -> "Cursor"
@@ -102,22 +304,25 @@ ScrollView
   state connectedClients: [client-claude-0123456789|Claude|1765500000, c2|Cursor|0] -> [c2|Cursor|0]
   toast: "Revoked Claude."
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == Claude is gone (changes)
-                Text "Live · Public Funnel" color=#FF56D364 size=16
--             Text "2 clients · TLS active" color=#FF9AA4B0 size=13 top=3
-+             Text "1 client · TLS active" color=#FF9AA4B0 size=13 top=3
+                Text "Pairing & Clients" color=#FFF1F3F5 size=15
+-               Text "2 connected · Code 123 456" color=#FF9AA4B0 size=12 top=2
+-             Text "2" color=#FF56D364 size=11
++               Text "1 connected · Code 123 456" color=#FF9AA4B0 size=12 top=2
++             Text "1" color=#FF56D364 size=11
   ...
-                Text "Connected clients" color=#FFF1F3F5 size=14
--               Text "2 connected" color=#FF9AA4B0 size=13 top=2
-+               Text "1 connected" color=#FF9AA4B0 size=13 top=2
+                  Text "Connected clients" color=#FFF1F3F5 size=14
+-                 Text "2 connected" color=#FF9AA4B0 size=13 top=2
++                 Text "1 connected" color=#FF9AA4B0 size=13 top=2
   ...
-                LinearLayout
--                 Text "Claude" color=#FFF1F3F5 size=14
--                 Text "Paired Dec 12, 00:40 · client-claude-…" color=#FF9AA4B0 size=12 top=2
--               Text "Revoking…" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 disabled alpha=0.4 tappable
--             View bg=#FF2A3038
--             LinearLayout pad=12,8,10,8
--               LinearLayout
+                  LinearLayout
+-                   Text "Claude" color=#FFF1F3F5 size=14
+-                   Text "Paired Dec 12, 00:40 · client-claude-…" color=#FF9AA4B0 size=12 top=2
+-                 Text "Revoking…" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 disabled alpha=0.4 tappable
+-               View bg=#FF2A3038
+-               LinearLayout pad=12,8,10,8
+-                 LinearLayout
 == after the next refresh (changes)
 (nothing changed)
 > tap "Revoke Cursor"
@@ -126,6 +331,7 @@ ScrollView
   toast: "Cursor was already revoked."
   sent to tsfunnel: POST /control/revoke {"client_id":"c2"}
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == a client that was already gone (changes)
 (nothing changed)
 > state: two clients again
@@ -141,6 +347,7 @@ ScrollView
   toast: "Could not reach the server. Nothing was revoked; try again in a moment."
   sent to tsfunnel: POST /control/revoke {"client_id":"c2"}
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == a revoke the server refuses (changes)
 (nothing changed)
 > state: two clients again
@@ -156,95 +363,166 @@ ScrollView
   toast: "Revoked 2 clients."
   sent to tsfunnel: POST /control/revoke_all {}
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == everyone revoked (changes)
-                Text "Live · Public Funnel" color=#FF56D364 size=16
--             Text "1 client · TLS active" color=#FF9AA4B0 size=13 top=3
-+             Text "No clients paired yet · TLS active" color=#FF9AA4B0 size=13 top=3
+                Text "Pairing & Clients" color=#FFF1F3F5 size=15
+-               Text "1 connected · Code 123 456" color=#FF9AA4B0 size=12 top=2
+-             Text "1" color=#FF56D364 size=11
++               Text "No clients connected · Code 123 456" color=#FF9AA4B0 size=12 top=2
++             Text "Unpaired" color=#FF6CB6FF size=11
   ...
-              View bg=#FF2A3038 top=16
--             Text "Paste the first prompt into a paired agent to check the connection and get ideas." color=#FF9AA4B0 size=13 top=12
--             Button "Copy first prompt" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=10 tappable
-+             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
+                  Text "Connected clients" color=#FFF1F3F5 size=14
+-                 Text "1 connected" color=#FF9AA4B0 size=13 top=2
+-               Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-             LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=10
+-               LinearLayout pad=12,8,10,8
+-                 LinearLayout
+-                   Text "Cursor" color=#FFF1F3F5 size=14
+-                   Text "c2" color=#FF9AA4B0 size=12 top=2
+-                 Text "Revoke" color=#FFF87171 size=13 desc="Revoke Cursor" pad=10,8,2,8 tappable
++                 Text "None paired yet" color=#FF9AA4B0 size=13 top=2
++               Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
   ...
-                Text "Connected clients" color=#FFF1F3F5 size=14
--               Text "1 connected" color=#FF9AA4B0 size=13 top=2
--             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
--           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=12
--             LinearLayout pad=12,8,10,8
--               LinearLayout
--                 Text "Cursor" color=#FFF1F3F5 size=14
--                 Text "c2" color=#FF9AA4B0 size=12 top=2
--               Text "Revoke" color=#FFF87171 size=13 desc="Revoke Cursor" pad=10,8,2,8 tappable
-+               Text "None paired yet" color=#FF9AA4B0 size=13 top=2
-+             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
+                View bg=#FF2A3038 top=14
+-               Text "Paste the first prompt into a paired agent to check the connection and get ideas." color=#FF9AA4B0 size=13 top=12
+-               Button "Copy first prompt" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=10 tappable
++               Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
 > state: pairing locked for 30 seconds
   state pairingLockedUntilElapsed: 0 -> now+30000ms
   state pairingFailures: 0 -> 5
 == locked, under a minute (changes)
-            Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
-+           LinearLayout top=6
-+             Text "Pairing is locked for less than a minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
-+             Text "Unlock" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+              Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
++             LinearLayout top=6
++               Text "Pairing is locked for less than a minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
++               Text "Unlock" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
   ...
-            Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
--           LinearLayout
--             View bg=#FF2A3038 top=16
--             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
--             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+              Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
+-             LinearLayout
+-               View bg=#FF2A3038 top=14
+-               Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
+-               Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
 > state: pairing locked for a minute
   state pairingLockedUntilElapsed: now+30000ms -> now+60000ms
 == locked, 1 minute (changes)
-            LinearLayout top=6
--             Text "Pairing is locked for less than a minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
-+             Text "Pairing is locked for 1 minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
+              LinearLayout top=6
+-               Text "Pairing is locked for less than a minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
++               Text "Pairing is locked for 1 minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
 > state: pairing locked for a little over five minutes
   state pairingLockedUntilElapsed: now+60000ms -> now+300001ms
 == locked, 6 minutes (changes)
-            LinearLayout top=6
--             Text "Pairing is locked for 1 minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
-+             Text "Pairing is locked for 6 minutes after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
+              LinearLayout top=6
+-               Text "Pairing is locked for 1 minute after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
++               Text "Pairing is locked for 6 minutes after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
 > tap "Unlock"
   state pairingLockedUntilElapsed: now+300001ms -> 0
   state pairingFailures: 5 -> 0
   toast: "Pairing unlocked. Enter the code again on the consent page."
   sent to tsfunnel: POST /control/pairing_unlock {}
   sent to tsfunnel: GET /control/status
+  sent to tsfunnel: POST /control/agent-config {"enabled":false,"base_url":"","model":"","api_key":""}
 == unlocked (changes)
-            Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
--           LinearLayout top=6
--             Text "Pairing is locked for 6 minutes after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
--             Text "Unlock" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+              Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
+-             LinearLayout top=6
+-               Text "Pairing is locked for 6 minutes after wrong codes. If that was not you, someone else is guessing." color=#FFF0B072 size=12
+-               Text "Unlock" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
   ...
-            Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
-+           LinearLayout
-+             View bg=#FF2A3038 top=16
-+             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
-+             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+              Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
++             LinearLayout
++               View bg=#FF2A3038 top=14
++               Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
++               Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+> tap "Privacy & display"
 > tap "Protect sensitive apps"
   pref sensitive_guard: null -> false
   toast: "Sensitive apps are no longer protected."
 == guard off (changes)
-                Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
--             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
-+             Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
+              Text "Unpaired" color=#FF6CB6FF size=11
+-             Text "▾" color=#FF9AA4B0 size=14
+-           View bg=#FF2A3038 top=12
+-           LinearLayout pad=0,12,0,0
+-             LinearLayout top=4
+-               LinearLayout
+-                 Text "Connected clients" color=#FFF1F3F5 size=14
+-                 Text "None paired yet" color=#FF9AA4B0 size=13 top=2
+-               Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
+-             View bg=#FF2A3038 top=14
+-             LinearLayout top=10
+-               Text "Pairing code" color=#FF9AA4B0 size=13
+-               Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
+-               Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+-             Text "123 456" color=#FFF1F3F5 size=32 top=2
+-             Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
+-             View bg=#FF2A3038 top=14
+-             LinearLayout top=10
+-               Text "MCP URL" color=#FF9AA4B0 size=13
+-               Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
+-               Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+-             Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
+-             Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
+-             LinearLayout
+-               View bg=#FF2A3038 top=14
+-               Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
+-               Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
++             Text "▸" color=#FF9AA4B0 size=14
+  ...
+                Text "Privacy & display" color=#FFF1F3F5 size=15
+-               Text "Guard On · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
+-             Text "Guard on" color=#FF56D364 size=11
+-             Text "▸" color=#FF9AA4B0 size=14
++               Text "Guard Off · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
++             Text "Guard off" color=#FFF0B072 size=11
++             Text "▾" color=#FF9AA4B0 size=14
++           View bg=#FF2A3038 top=12
++           LinearLayout pad=0,12,0,0
++             LinearLayout top=2
++               LinearLayout
++                 Text "Protect sensitive apps" color=#FFF1F3F5 size=14
++                 Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
++               Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
++             View bg=#FF2A3038 top=12
++             LinearLayout top=12
++               LinearLayout
++                 Text "Control indicator" color=#FFF1F3F5 size=14
++                 Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
++               Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
++             View bg=#FF2A3038 top=12
++             LinearLayout top=12
++               LinearLayout
++                 Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
++                 Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
++               Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
 > tap "Protect sensitive apps"
   pref sensitive_guard: false -> true
   toast: "Sensitive apps are protected."
 == guard on (changes)
-                Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
--             Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
-+             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
+                Text "Privacy & display" color=#FFF1F3F5 size=15
+-               Text "Guard Off · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
+-             Text "Guard off" color=#FFF0B072 size=11
++               Text "Guard On · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
++             Text "Guard on" color=#FF56D364 size=11
+  ...
+                  Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
+-               Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
++               Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
 > tap "Control indicator"
   pref show_overlay: null -> false
   toast: "Control indicator hidden."
 == indicator off (changes)
-                Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
--             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
-+             Switch "" color=#FFFFFFFF size=14 off desc="Control indicator"
+                Text "Privacy & display" color=#FFF1F3F5 size=15
+-               Text "Guard On · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
++               Text "Guard On · Overlay Off · Awake On" color=#FF9AA4B0 size=12 top=2
+  ...
+                  Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
+-               Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
++               Switch "" color=#FFFFFFFF size=14 off desc="Control indicator"
 > tap "Control indicator"
   pref show_overlay: false -> true
   toast: "Control indicator enabled."
 == indicator on (changes)
-                Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
--             Switch "" color=#FFFFFFFF size=14 off desc="Control indicator"
-+             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
+                Text "Privacy & display" color=#FFF1F3F5 size=15
+-               Text "Guard On · Overlay Off · Awake On" color=#FF9AA4B0 size=12 top=2
++               Text "Guard On · Overlay On · Awake On" color=#FF9AA4B0 size=12 top=2
+  ...
+                  Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
+-               Switch "" color=#FFFFFFFF size=14 off desc="Control indicator"
++               Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"

@@ -60,7 +60,18 @@ final class ScreenDump {
 
         if (v instanceof TextView) {
             TextView t = (TextView) v;
-            out.append(' ').append(quote(t.getText()));
+            String text = t.getText().toString();
+            // Keep the version label under test across release bumps.
+            if (text.contains("v")) {
+                try {
+                    android.content.Context ctx = t.getContext();
+                    String version = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+                    if (version != null && !version.isEmpty()) text = text.replace("v" + version, "v<version>");
+                } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                    throw new AssertionError(e);
+                }
+            }
+            out.append(' ').append(quote(text));
             if (v instanceof EditText && t.getHint() != null) out.append(" hint=").append(quote(t.getHint()));
             out.append(" color=").append(hex(t.getCurrentTextColor()));
             out.append(" size=").append(number(t.getTextSize()));

@@ -230,7 +230,10 @@ final class Screen {
     /** The view itself, or the row around it that takes the tap (a setup step's header). */
     private static View tapTarget(View v) {
         if (v.hasOnClickListeners() || v instanceof android.widget.Checkable) return v;
-        if (v.getParent() instanceof View && ((View) v.getParent()).hasOnClickListeners()) return (View) v.getParent();
+        while (v.getParent() instanceof View) {
+            v = (View) v.getParent();
+            if (v.hasOnClickListeners()) return v;
+        }
         return null;
     }
 

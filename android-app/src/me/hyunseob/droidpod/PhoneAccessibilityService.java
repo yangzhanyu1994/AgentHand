@@ -3184,9 +3184,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
 
         boolean[] staleRebound = new boolean[]{false};
-        AccessibilityNodeInfo target = nodeId != null
-                ? resolveNodeForClick(nodeId, longClick, staleRebound)
-                : resolveSelector(sel, longClick, false, p);
+        AccessibilityNodeInfo target;
+        if (nodeId == null) {
+            target = resolveSelector(sel, longClick, false, p);
+        } else if (p.optBoolean("_require_original_node", false)) {
+            // The agent must recheck the card or conversation before changing targets.
+            target = resolveNode(nodeId);
+        } else {
+            target = resolveNodeForClick(nodeId, longClick, staleRebound);
+        }
         if (staleRebound[0]) {
             out.put("stale_node_rebound", true);
         }
