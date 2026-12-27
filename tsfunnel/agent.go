@@ -1286,7 +1286,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		return errResp
 	}
 	defer release()
-
+	// A queued resume must not reuse a snapshot invalidated by the preceding action.
+	if resumedSession != nil {
+		if current, ok := a.localAgent.sessions.load(caller.ClientID, resumeID); !ok || current != resumedSession {
+			return agentToolError(id, outcomeNotSent, "invalid_args", "Session changed while queued. Check current state before continuing.")
+		}
+	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 
@@ -1448,8 +1453,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	// callScreenRPC 统一透传单次主屏前台参数（on_main_screen=true），保证整轮任务都在手机主屏前台执行且不改全局模式
+	var timings agentTimings
 	callScreenRPC := func(c context.Context, action string, params map[string]any, budgetMs int64) (json.RawMessage, error) {
 		rpcCalls++
+		defer timings.record(action, time.Now())
+		if action == "click" && params["node_id"] != nil {
+			params["_require_original_node"] = true
+		}
 		if onMainScreen {
 			cloned := make(map[string]any, len(params)+1)
 			for k, v := range params {
@@ -1531,6 +1541,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	finish := func(status, summary, errCode, errMsg string, items []any, extra map[string]any) map[string]any {
+		if anyUnknown && resumeID != "" && a.localAgent.sessions != nil {
+			a.localAgent.sessions.delete(resumeID)
+		}
 		resumable := status == "max_steps" || status == "timeout" || status == "stalled" || status == "unverified" || status == "partial"
 		// 仅在真正 done（或明确报错/中止）时自动关应用；可续跑或需机主确认状态保留现场以便 resume_id 无缝续跑
 		shouldClose := closeOnDone && openedPkg != "" && status == "done"
@@ -1557,6 +1570,8 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			"steps_taken": stepsTaken,
 			"calls":       stepsTaken,
 			"llm_calls":   llmCalls,
+			"llm_wait_ms":      llmWaitMs,
+			"execution_timing": timings,
 			"duration_ms": a.now().Sub(started).Milliseconds(),
 			"model":       cfg.Model,
 			"trace":       trace,
@@ -1653,7 +1668,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if len(blockedEvents) > 0 {
 			res["blocked_events"] = blockedEvents
 		}
-		if resumable || status == "need_user" || status == "blocked_high_risk" {
+		if !anyUnknown && (resumable || status == "need_user" || status == "blocked_high_risk") {
 			if a.localAgent.sessions != nil {
 				sid := resumeID
 				nextStalledCount := 0
@@ -1763,7 +1778,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 	// 结构化 navigate_and_capture 走最短路径：不先盲开应用、不进入通用视觉循环或 read_list。
 	if skillReq != nil && skillReq.Explicit && skillReq.Intent == skillIntentNavCapture {
-		return a.runNavigateAndCapture(runCtx, id, caller, ttl, skillReq, cfg, started, closeOnDone, callScreenRPC, refetchFullTreeIfNeeded)
+		return a.runNavigateAndCapture(runCtx, id, caller, ttl, skillReq, cfg, started, closeOnDone, &timings, callScreenRPC, refetchFullTreeIfNeeded)
 	}
 
 	// 初始化屏幕：断点续跑时跳过重新打开应用直接读屏；首次运行且指定了 app 则先打开目标应用。
@@ -1877,7 +1892,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			if match.Selected != nil {
 				replayOut := a.runReadonlySkillReplay(
 					runCtx, id, caller, ttl, skillReq, lookup, *match.Selected,
-					lastScreen, openedPkg, cfg, started, closeOnDone, callScreenRPC, refetchFullTreeIfNeeded,
+					lastScreen, openedPkg, cfg, started, closeOnDone, &timings, callScreenRPC, refetchFullTreeIfNeeded,
 				)
 				if replayOut.Handled {
 					return replayOut.Response
@@ -1936,6 +1951,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	}
 
 	macroState := &agentRunState{
+		timings:       &timings,
 		app:           a,
 		ctx:           runCtx,
 		caller:        caller,
@@ -2836,6 +2852,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 
 		raw, err := callScreenRPC(runCtx, rpcAction, params, phoneBudgetFor(rpcAction))
+		var m map[string]any
+		if rpcAction == "click" || rpcAction == "type" {
+			m, err = agentReceipt(raw, err)
+		} else if err == nil && (json.Unmarshal(raw, &m) != nil || m == nil) {
+			err = &phoneError{outcomeUnknown, "bridge_bad_response", "phone bridge sent an unreadable answer"}
+		}
 		if err != nil {
 			var pe *phoneError
 			if errors.As(err, &pe) && pe.Outcome == outcomeUnknown {
@@ -2847,14 +2869,6 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			auxUsed++
 			appendHistory(fmt.Sprintf("%s 失败: %s", act.Action, clipText(err.Error(), 60)))
 			continue
-		}
-
-		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil || m == nil {
-			anyUnknown = true
-			stepsTaken++
-			trace = append(trace, map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeUnknown})
-			return finish("error", buildPartialSummary("手机桥接返回异常"), "bridge_bad_response", "phone bridge sent an unreadable answer", nil, nil)
 		}
 
 		stepOut, _ := m["outcome"].(string)
@@ -2872,38 +2886,29 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if rb, ok := m["stale_node_rebound"].(bool); ok && rb {
 			staleRebound = true
 		}
-		// 节点 stale_node 且未送达（not_sent）时：若返回了最新树且原节点具备唯一非空标签，自动重定位并重发 1 次（0 LLM）
+		// Never silently move a write to a different card, SKU or conversation.
 		if act.Action == "click" && act.HasNodeID && stepOut == outcomeNotSent && errCode == "stale_node" && hasBeforeClickNode {
-			if freshSc := extractScreenFromRPC(m); freshSc != nil {
-				freshSc = refetchFullTreeIfNeeded(freshSc)
-				if reboundNode, ok := findUniqueReboundNode(parseTreeNodes(screenTreeText(freshSc)), beforeClickNode); ok {
-					retryParams := map[string]any{
-						"node_id":     reboundNode.ID,
-						"return_tree": true,
-						"max_nodes":   agentActionMaxNodes,
-						"_agent_step": islandStep,
+			if fresh := extractScreenFromRPC(m); fresh != nil {
+				fresh = refetchFullTreeIfNeeded(fresh)
+				m["screen"] = fresh
+				if next, ok := navigationRebound(lastScreen, fresh, beforeClickNode); ok && len(tasks) == 0 && plainSendText == "" && !skuPickerPending && !a.isPaused() && !a.callerRevoked(caller) && runCtx.Err() == nil {
+					timings.Rebinds++
+					params["node_id"] = next.ID
+					retry, retryErr := agentReceipt(callScreenRPC(runCtx, "click", params, phoneBudgetFor("click")))
+					if retryErr != nil {
+						pe := retryErr.(*phoneError)
+						anyUnknown = pe.Outcome == outcomeUnknown
+						stepsTaken++
+						trace = append(trace, map[string]any{"step": stepsTaken, "action": "click", "outcome": pe.Outcome, "error_code": pe.Code, "stale_node_rebound": true})
+						return finish("error", buildPartialSummary("重新定位后的点击未获可靠确认，已停止"), pe.Code, pe.Msg, nil, nil)
 					}
-					if useGesture {
-						retryParams["prefer_gesture"] = true
-					}
-					if rRaw, rErr := callScreenRPC(runCtx, "click", retryParams, phoneBudgetFor("click")); rErr == nil {
-						var rm map[string]any
-						if json.Unmarshal(rRaw, &rm) == nil && rm != nil {
-							m = rm
-							stepOut, _ = m["outcome"].(string)
-							if stepOut == outcomeSent {
-								anySent = true
-							}
-							if stepOut == outcomeUnknown {
-								anyUnknown = true
-								stepsTaken++
-								trace = append(trace, map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeUnknown, "error_code": fmtString(m["error_code"]), "stale_node_rebound": true})
-								return finish("error", buildPartialSummary("动作送达状态未知，已停止以防重复操作"), fmtString(m["error_code"]), fmtString(m["error"]), nil, nil)
-							}
-							errCode, _ = m["error_code"].(string)
+					m = retry
+					stepOut = optString(m, "outcome")
+					errCode = optString(m, "error_code")
+					anySent = anySent || stepOut == outcomeSent
 							staleRebound = true
-						}
-					}
+				} else {
+					guardFeedback = "原控件已失效，未重试。请在新页面重新核对目标和约束。"
 				}
 			}
 		}

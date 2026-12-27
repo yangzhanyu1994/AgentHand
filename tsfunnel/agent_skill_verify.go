@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -414,20 +415,19 @@ func isPasswordLikeNode(n treeNode) bool {
 	return false
 }
 
-// isScreenStillLoading 判断页面是否仍处于明确的加载中状态（仅允许一次有界等待）。
-func isScreenStillLoading(screen map[string]any) bool {
-	if screen == nil {
-		return false
-	}
-	lower := strings.ToLower(screenTreeText(screen))
-	markers := []string{"加载中", "正在加载", "loading...", "please wait", "努力加载"}
-	for _, m := range markers {
-		if strings.Contains(lower, m) {
-			return true
+func isScreenStillLoading(screen map[string]any) bool { return loadingMarker(screen) != "" }
+func loadingMarker(screen map[string]any) string {
+	tree := screenTreeText(screen)
+	for _, m := range []string{"正在加载", "努力加载", "加载中", "loading...", "please wait"} {
+		if strings.Contains(tree, m) {
+			return m
 		}
 	}
-	return false
+	// Preserve the original case when asking Android to wait for text disappearance.
+	return englishLoadingMarker.FindString(tree)
 }
+
+var englishLoadingMarker = regexp.MustCompile(`(?i)loading\.\.\.|please wait`)
 
 // verifyTargetPageReached 核实当前屏幕是否确为目标只读/截图页。
 // 硬底线：空树、仅任意滚动容器、仅包名相同均绝不能单独证明到达目标！

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // agentRunState 封装单次 phone_agent 执行期的共享状态，供主循环与通用宏共用。
 type agentRunState struct {
+	timings        *agentTimings
 	app            *App
 	ctx            context.Context
 	caller         rpcCaller
@@ -37,7 +39,28 @@ func (st *agentRunState) rpcCall(action string, params map[string]any) (map[stri
 		}
 		callParams["on_main_screen"] = true
 	}
+	if st.timings != nil {
+		defer st.timings.record(action, time.Now())
+	}
+	if action == "click" {
+		callParams["_require_original_node"] = true
+	}
 	raw, err := st.app.callPhoneRPCBudget(st.ctx, action, callParams, st.caller, st.ttl, phoneBudgetFor(action))
+	if action == "click" || action == "type" {
+		m, e := agentReceipt(raw, err)
+		if e != nil {
+			st.anyUnknown = e.(*phoneError).Outcome == outcomeUnknown
+			return nil, e
+		}
+		if m["outcome"] == outcomeNotSent {
+			if fresh := extractScreenFromRPC(m); fresh != nil {
+				st.lastScreen = fresh
+			}
+			return nil, &phoneError{outcomeNotSent, optString(m, "error_code"), "Action refused. Recheck the current screen."}
+		}
+		st.anySent = true
+		return m, nil
+	}
 	if err != nil {
 		return nil, err
 	}

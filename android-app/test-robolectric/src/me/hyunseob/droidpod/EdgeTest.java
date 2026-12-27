@@ -355,6 +355,15 @@ public class EdgeTest {
         root2.into(win);
         shadowOf(a.service).setRootInActiveWindow(root2.info);
 
+        try {
+            a.service.click(new JSONObject().put("node_id", btnId)
+                    .put("_require_original_node", true).put("return_tree", false));
+            fail("Agent clicks must not silently switch to a different node");
+        } catch (BridgeException expected) {
+            assertEquals("stale_node", expected.code);
+            assertEquals(BridgeException.NOT_SENT, expected.outcome);
+        }
+
         JSONObject clickRes = a.service.click(new JSONObject().put("node_id", btnId).put("return_tree", false));
         assertEquals(BridgeException.SENT, clickRes.optString("outcome"));
         assertTrue("expected stale_node_rebound=true, got: " + clickRes, clickRes.optBoolean("stale_node_rebound", false));
