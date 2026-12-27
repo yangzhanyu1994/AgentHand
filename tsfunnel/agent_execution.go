@@ -11,7 +11,7 @@ import (
 
 // Only explicit delivery receipts authorize a transition. A missing receipt
 // (including an error without a delivery status) is never proof of non-delivery.
-func agentReceipt(raw json.RawMessage, err error) (map[string]any, error) {
+func agentReceipt(raw json.RawMessage, err error) (map[string]any, *phoneError) {
 	if err != nil {
 		var pe *phoneError
 		if errors.As(err, &pe) && (pe.Outcome == outcomeNotSent || pe.Outcome == outcomeUnknown) {
@@ -22,6 +22,10 @@ func agentReceipt(raw json.RawMessage, err error) (map[string]any, error) {
 		if json.Unmarshal(raw, &m) == nil && m != nil {
 			switch optString(m, "outcome") {
 			case outcomeSent:
+				if optString(m, "error_code") != "" {
+					// A delivered action with a failing postcondition is unsafe to repeat.
+					return nil, &phoneError{outcomeUnknown, optString(m, "error_code"), "Dispatched action returned an error. Verify before retrying."}
+				}
 				return m, nil
 			case outcomeNotSent:
 				if optString(m, "error_code") == "" {
@@ -45,8 +49,9 @@ func navigationRebound(before, after map[string]any, old treeNode) (treeNode, bo
 		return treeNode{}, false
 	}
 	truncated, _ := screenNeedsFullRefetch(after)
+	previousTruncated, _ := screenNeedsFullRefetch(before)
 	pkg := screenPackage(before)
-	if pkg == "" || screenPackage(after) != pkg || screenFingerprint(before) != screenFingerprint(after) || truncated {
+	if pkg == "" || screenPackage(after) != pkg || screenFingerprint(before) != screenFingerprint(after) || truncated || previousTruncated {
 		return treeNode{}, false
 	}
 	if state, _ := detectCaptureObstruction(after, pkg); state != "" {
@@ -90,10 +95,14 @@ func waitSkillLoading(ctx context.Context, rpc skillRPCCallFn, screen map[string
 }
 
 type agentTimings struct {
-	ReadMS   int64 `json:"read_ms"`
-	WaitMS   int64 `json:"wait_ms"`
-	ActionMS int64 `json:"action_ms"`
-	Rebinds  int   `json:"rebind_attempts"`
+	VisualChecks    int   `json:"visual_checks,omitempty"`
+	VisualChanges   int   `json:"visual_changes,omitempty"`
+	Cycles          int   `json:"alternating_pages,omitempty"`
+	OrderCandidates int   `json:"order_candidates,omitempty"`
+	ReadMS          int64 `json:"read_ms"`
+	WaitMS          int64 `json:"wait_ms"`
+	ActionMS        int64 `json:"action_ms"`
+	Rebinds         int   `json:"rebind_attempts"`
 }
 
 func (m *agentTimings) record(action string, start time.Time) {
@@ -106,4 +115,14 @@ func (m *agentTimings) record(action string, start time.Time) {
 	default:
 		m.ActionMS += ms
 	}
+}
+
+// This check also applies to nested macro calls. In particular a takeover
+// must never turn into a model retry, automatic screenshot or app close.
+func stopAgentOnRefusal(code string) bool {
+	switch code {
+	case "manual_takeover", "paused", "revoked", "permission", "insufficient_scope", "protected_ui", "protected_app", "blocked_app", "ime_password", "skill_revoked", "epoch_mismatch":
+		return true
+	}
+	return false
 }

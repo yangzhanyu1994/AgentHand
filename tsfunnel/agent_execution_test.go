@@ -11,13 +11,13 @@ import (
 )
 
 func TestAgentMissingReceiptStops(t *testing.T) {
-	for _, raw := range []string{"", "null", "{", "{}", "[]", `{"error_code":"busy"}`, `{"outcome":"unknown","error_code":"stale_node"}`, `{"outcome":"ok"}`} {
-		if _, err := agentReceipt([]byte(raw), nil); err == nil || err.(*phoneError).Outcome != outcomeUnknown {
+	for _, raw := range []string{"", "null", "{", "{}", "[]", `{"error_code":"busy"}`, `{"outcome":"unknown","error_code":"stale_node"}`, `{"outcome":"ok"}`, `{"outcome":"sent","error_code":"timeout"}`} {
+		if _, err := agentReceipt([]byte(raw), nil); err == nil || err.Outcome != outcomeUnknown {
 			t.Errorf("unsafe receipt %q", raw)
 		}
 	}
 	for _, err := range []error{context.DeadlineExceeded, errors.New("transport"), &phoneError{outcomeUnknown, "action_timeout", "timeout"}} {
-		if _, e := agentReceipt(nil, err); e == nil || e.(*phoneError).Outcome != outcomeUnknown {
+		if _, e := agentReceipt(nil, err); e == nil || e.Outcome != outcomeUnknown {
 			t.Errorf("unsafe error %v", err)
 		}
 	}

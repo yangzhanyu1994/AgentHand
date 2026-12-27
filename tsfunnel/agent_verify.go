@@ -166,6 +166,14 @@ func parseVisionShot(raw json.RawMessage, screenFP string) *visionShot {
 	if mime == "" {
 		mime = "image/jpeg"
 	}
+	if agentVisionPolicy == "enforce" {
+		var freshness struct {
+			Stale bool `json:"stale_frame"`
+		}
+		if json.Unmarshal(raw, &freshness) == nil && freshness.Stale {
+			meta["stale_frame"] = true
+		}
+	}
 	id, _ := meta["screenshot_id"].(string)
 	w, _ := asInt64(meta["image_width"])
 	h, _ := asInt64(meta["image_height"])

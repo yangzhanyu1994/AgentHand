@@ -49,7 +49,7 @@ func (st *agentRunState) rpcCall(action string, params map[string]any) (map[stri
 	if action == "click" || action == "type" {
 		m, e := agentReceipt(raw, err)
 		if e != nil {
-			st.anyUnknown = e.(*phoneError).Outcome == outcomeUnknown
+			st.anyUnknown = e.Outcome == outcomeUnknown
 			return nil, e
 		}
 		if m["outcome"] == outcomeNotSent {

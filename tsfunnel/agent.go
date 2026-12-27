@@ -1097,7 +1097,7 @@ func formatAgentUserPrompt(
 	}
 	if len(history) > 0 {
 		b.WriteString("最近步骤：\n")
-		for _, h := range history {
+		for _, h := range agentHistoryView(history) {
 			fmt.Fprintf(&b, "- %s\n", h)
 		}
 	}
@@ -1973,6 +1973,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	lastAuxFP := ""
 	sameFPAuxCount := 0
 	lastAuxAction := ""
+	var pendingOrder agentAction
+	var cycle navCycle
+	orderEligible := (agentOrderPolicy == "shadow" || agentOrderPolicy == "enforce") && skillReq != nil && skillReq.Intent == skillIntentOpenPage && skillReq.PageKey == "orders_list" && !isHighRiskSkillGoal(goal) && resumeID == "" && !onMainScreen && !skillReq.HasExtraConstraints && !goalHasExtraFilterOrSortConstraints(goal)
 
 	for stepsTaken < maxSteps && auxUsed < agentMaxAuxBudget {
 		if a.isPaused() {
@@ -1997,7 +2000,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			displayStep = maxSteps
 		}
 		// 在调用快模型思考前先更新灵动岛状态
+		if !pendingOrder.HasNodeID {
 		a.pushAgentProgress(runCtx, caller, fmt.Sprintf("%d/%d 思考中…", displayStep, maxSteps), false)
+		}
 
 		curFP := screenFingerprint(lastScreen)
 		var curReached []string
@@ -2053,7 +2058,12 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			{Role: "system", Content: agentSystemPrompt},
 			userMessage,
 		}
-		for attempt := 0; attempt < 2; attempt++ {
+		localFollowup := pendingOrder.HasNodeID && !usedVisionInThisCall && !unreadableNow
+		if localFollowup {
+			act = pendingOrder
+		}
+		pendingOrder = agentAction{}
+		for attempt := 0; !localFollowup && attempt < 2; attempt++ {
 			stepTO := agentStepLLMTimeout
 			if dl, hasDL := runCtx.Deadline(); hasDL {
 				if rem := time.Until(dl) - 2*time.Second; rem > 2*time.Second && rem < stepTO {
@@ -2403,6 +2413,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					trace = append(trace, map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeUnknown, "error_code": pe.Code})
 					return finish("error", buildPartialSummary("动作送达状态未知，已停止以防重复操作"), pe.Code, pe.Msg, nil, nil)
 				}
+				if pe != nil && stopAgentOnRefusal(pe.Code) {
+					return finish("need_user", "操作被拒绝或已接管，已停止自动执行。", pe.Code, "", nil, nil)
+				}
 				auxUsed++
 				appendHistory(fmt.Sprintf("%s 失败: %s", act.Action, clipText(mo.err.Error(), 60)))
 				continue
@@ -2732,6 +2745,21 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if blockReason == "" && curFP != "" && !isAuxAction && screenActionCounts[saKey] >= 2 {
 			blockReason = fmt.Sprintf("同一页面已重复执行相同动作（%s）2 次未产生推进，已拦截；请换用其他按钮、返回上一页，或基于已记录发现直接 done", act.Action)
 		}
+		if blockReason == "" && act.Action == "click" && act.HasCoords && !act.HasNodeID && usedVisionInThisCall && agentVisionPolicy == "enforce" {
+			previous := activeVisionShot
+			live := captureVisionShot(true)
+			timings.VisualChecks++
+			switch compareAgentTarget(previous, live, act.X, act.Y) {
+			case "stable":
+				prevShotHash = live.Hash
+			case "changed":
+				timings.VisualChanges++
+				blockReason = "点击区域已经变化，未执行旧坐标。请根据最新画面重新定位目标。"
+			default:
+				activeVisionShot = nil
+				return finish("need_user", "无法确认最新画面，已停止坐标点击。", "stale_screenshot", "", nil, nil)
+			}
+		}
 		if blockReason != "" {
 			auxUsed++
 			consecutiveBlocked++
@@ -2844,9 +2872,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				waitDur = 5000
 			}
 			a.pushAgentProgress(runCtx, caller, islandStep, false)
+			waitStarted := time.Now()
 			if err := sleepBatchDelay(runCtx, waitDur); err != nil {
 				return finish("timeout", buildPartialSummary(fmt.Sprintf("等待时超时（已完成 %d 步）", stepsTaken)), "", "", nil, nil)
 			}
+			timings.record("wait", waitStarted)
 			rpcAction = "get_tree"
 			params = map[string]any{"only_interactive": false, "max_nodes": agentFullTreeMaxNodes}
 		}
@@ -2854,7 +2884,11 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		raw, err := callScreenRPC(runCtx, rpcAction, params, phoneBudgetFor(rpcAction))
 		var m map[string]any
 		if rpcAction == "click" || rpcAction == "type" {
-			m, err = agentReceipt(raw, err)
+			var receiptErr *phoneError
+			m, receiptErr = agentReceipt(raw, err)
+			if receiptErr != nil {
+				err = receiptErr
+			}
 		} else if err == nil && (json.Unmarshal(raw, &m) != nil || m == nil) {
 			err = &phoneError{outcomeUnknown, "bridge_bad_response", "phone bridge sent an unreadable answer"}
 		}
@@ -2865,6 +2899,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				stepsTaken++
 				trace = append(trace, map[string]any{"step": stepsTaken, "action": act.Action, "outcome": outcomeUnknown, "error_code": pe.Code})
 				return finish("error", buildPartialSummary("动作送达状态未知，已停止以防重复操作"), pe.Code, pe.Msg, nil, nil)
+			}
+			if pe != nil && stopAgentOnRefusal(pe.Code) {
+				return finish("need_user", "操作被拒绝或已接管，已停止自动执行。", pe.Code, "", nil, nil)
 			}
 			auxUsed++
 			appendHistory(fmt.Sprintf("%s 失败: %s", act.Action, clipText(err.Error(), 60)))
@@ -2896,7 +2933,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					params["node_id"] = next.ID
 					retry, retryErr := agentReceipt(callScreenRPC(runCtx, "click", params, phoneBudgetFor("click")))
 					if retryErr != nil {
-						pe := retryErr.(*phoneError)
+						pe := retryErr
 						anyUnknown = pe.Outcome == outcomeUnknown
 						stepsTaken++
 						trace = append(trace, map[string]any{"step": stepsTaken, "action": "click", "outcome": pe.Outcome, "error_code": pe.Code, "stale_node_rebound": true})
@@ -2911,6 +2948,9 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					guardFeedback = "原控件已失效，未重试。请在新页面重新核对目标和约束。"
 				}
 			}
+		}
+		if stopAgentOnRefusal(errCode) {
+			return finish("need_user", "操作被拒绝或已接管，已停止自动执行。", errCode, "", nil, nil)
 		}
 		winChanged, _ := m["window_changed"].(bool)
 
@@ -3364,6 +3404,28 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 				desc = fmt.Sprintf("click「%s」", clipRunes(clickedNodeFP, 28))
 			}
 			appendHistory(fmt.Sprintf("%s ok(win_changed=%v)", desc, winChanged))
+		}
+		if stepOut == outcomeSent && errCode == "" && act.Action == "click" && hasBeforeClickNode && !usedVisionInThisCall && extractScreenFromRPC(m) != nil && len(tasks) == 0 && len(ledger) == 0 && pendingSendDraft == "" && !skuPickerPending && !isHighRiskSkillGoal(goal) {
+			after := screenFingerprint(lastScreen)
+			if cycle.observe(after, len(collectedItems)+len(findings)+len(visitedTargets)) {
+				stepTrace["incident"] = "alternating_pages"
+				timings.Cycles++
+				if guardFeedback == "" {
+					guardFeedback = "已在两个页面间反复切换，未获得新内容。请换入口、读取当前列表或请求人工处理。"
+				}
+			} else if orderEligible && !localFollowup && curFP != after && guardFeedback == "" && stepsTaken < maxSteps && !visionMode && !staleRebound && act.HasNodeID {
+				if next, ok := nextOrderEntry(lastScreen, curPkg, beforeClickNode); ok {
+					timings.OrderCandidates++
+					if agentOrderPolicy == "enforce" {
+						pendingOrder = next
+					}
+				}
+			}
+		} else {
+			cycle = navCycle{}
+		}
+		if localFollowup {
+			stepTrace["local_navigation"] = true
 		}
 		if stepOut != "" {
 			stepTrace["outcome"] = stepOut

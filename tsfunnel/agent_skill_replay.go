@@ -1082,7 +1082,7 @@ func (a *App) execSkillActionWithRetry(
 		raw, err := callScreenRPC(ctx, action, params, phoneBudgetFor(action))
 		m, receiptErr := agentReceipt(raw, err)
 		if receiptErr != nil {
-			pe := receiptErr.(*phoneError)
+			pe := receiptErr
 			if pe.Outcome == outcomeUnknown {
 				return outcomeUnknown, nil, nil
 			}
@@ -1100,9 +1100,11 @@ func (a *App) execSkillActionWithRetry(
 			if code == "busy" {
 				continue
 			}
-			if code == "stale_node" && action == "click" && target != nil && screenFingerprint(extractScreenFromRPC(m)) == screenFingerprint(before) && screenPackage(before) != "" {
-				if state, _ := detectCaptureObstruction(extractScreenFromRPC(m), screenPackage(before)); state == "" {
-					if node, ok, amb := locateSkillTarget(parseTreeNodes(screenTreeText(extractScreenFromRPC(m))), *target); ok && !amb && !isPasswordLikeNode(node) {
+			fresh := extractScreenFromRPC(m)
+			truncated, _ := screenNeedsFullRefetch(fresh)
+			if code == "stale_node" && action == "click" && target != nil && !truncated && screenFingerprint(fresh) == screenFingerprint(before) && screenPackage(before) != "" {
+				if state, _ := detectCaptureObstruction(fresh, screenPackage(before)); state == "" {
+					if node, ok, amb := locateSkillTarget(parseTreeNodes(screenTreeText(fresh)), *target); ok && !amb && !isPasswordLikeNode(node) {
 						params["node_id"] = node.ID
 						continue
 		}
