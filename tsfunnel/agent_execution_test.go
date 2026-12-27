@@ -87,16 +87,33 @@ func TestSkillWaitIsGuardedAndReadsOnce(t *testing.T) {
 		}
 		return json.RawMessage(`{"screen":{"package":"com.example.shop","tree":"ready"}}`), nil
 	}
-	sc, err := waitSkillLoading(t.Context(), rpc, navFixture(1, "Loading..."), 700, meta)
+	var timings agentTimings
+	sc, err := waitSkillLoading(t.Context(), rpc, navFixture(1, "Loading..."), 700, meta, &timings)
 	if err != nil || screenTreeText(sc) != "ready" {
 		t.Fatal(err, sc)
 	}
 	if isScreenStillLoading(sc) || calls != 1 {
 		t.Fatal("redundant wait")
 	}
+	// When no loading marker is present, waitSkillLoading sleeps locally and must record WaitMS.
+	plainCalls := 0
+	plainRPC := func(ctx context.Context, action string, p map[string]any, ms int64) (json.RawMessage, error) {
+		plainCalls++
+		if action != "get_tree" {
+			t.Fatalf("expected get_tree without loading marker, got %s", action)
+		}
+		return json.RawMessage(`{"screen":{"package":"com.example.shop","tree":"ready"}}`), nil
+	}
+	var plainTimings agentTimings
+	if _, err := waitSkillLoading(t.Context(), plainRPC, navFixture(1, "首页"), 20, meta, &plainTimings); err != nil {
+		t.Fatal(err)
+	}
+	if plainCalls != 1 || plainTimings.WaitMS <= 0 {
+		t.Fatalf("expected local wait to be recorded, calls=%d wait_ms=%d", plainCalls, plainTimings.WaitMS)
+	}
 	for _, raw := range []string{`{}`, `{"error_code":"revoked","screen":{"package":"com.example.shop"}}`, `{"screen":{"package":"other"}}`} {
 		bad := func(context.Context, string, map[string]any, int64) (json.RawMessage, error) { return []byte(raw), nil }
-		if _, err := waitSkillLoading(t.Context(), bad, navFixture(1, "正在加载"), 700, meta); err == nil {
+		if _, err := waitSkillLoading(t.Context(), bad, navFixture(1, "正在加载"), 700, meta, &timings); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}

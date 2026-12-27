@@ -329,7 +329,7 @@ func (a *App) runNavigateAndCapture(
 			if st.Op == "wait_ready" {
 				meta := attachSkillMeta(nil, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey)
 				rpcCalls++
-				fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 600, meta)
+				fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 600, meta, timings)
 				if err != nil {
 					return fail("need_user", mapRPCErrorToCaptureState(err), "无法确认页面状态，导航已暂停", "")
 				}
@@ -341,11 +341,12 @@ func (a *App) runNavigateAndCapture(
 			}
 			nodes := parseTreeNodes(screenTreeText(curScreen))
 			node, ok, amb := locateSkillTarget(nodes, *st.Target)
-			// 刚打开应用或刚切页可能仍在动画/骨架渲染期：首次未找到且非歧义时，做 1 次有界短等待重抓树
-			if !ok && !amb {
+			// 刚打开应用或刚切页可能仍在动画/骨架渲染期（未必出现“加载中”文案）：
+			// 首次未找到且非歧义时，最多做 3 次有界短等待重抓树（合计 <=1800ms），命中或遮挡即停。
+			for waitTry := 0; waitTry < 3 && !ok && !amb; waitTry++ {
 				meta := attachSkillMeta(nil, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey)
 				rpcCalls++
-				fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 600, meta)
+				fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 600, meta, timings)
 				if err != nil {
 					return fail("need_user", mapRPCErrorToCaptureState(err), "无法确认导航目标，已暂停", "")
 				}
@@ -359,6 +360,9 @@ func (a *App) runNavigateAndCapture(
 				}
 				nodes = parseTreeNodes(screenTreeText(fresh))
 				node, ok, amb = locateSkillTarget(nodes, *st.Target)
+			}
+			if alreadyReached {
+				break
 			}
 			if amb || !ok {
 				reason := "target_unverified"
@@ -425,7 +429,7 @@ func (a *App) runNavigateAndCapture(
 	// 5. 终点核验：若仍在加载，仅允许一次有界等待和复查
 	if isScreenStillLoading(curScreen) {
 		rpcCalls++
-		fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 800, attachSkillMeta(nil, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey))
+		fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 800, attachSkillMeta(nil, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey), timings)
 		if err != nil {
 			return fail("need_user", mapRPCErrorToCaptureState(err), "无法确认加载后的页面，已停止取图", "")
 		}
@@ -778,7 +782,7 @@ func (a *App) runReadonlySkillReplay(
 			if !found && !amb {
 				meta := attachSkillMeta(nil, &rec, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey)
 				res.RPCCalls++
-				fresh, err := waitSkillLoading(runCtx, callScreenRPC, res.LastScreen, 600, meta)
+				fresh, err := waitSkillLoading(runCtx, callScreenRPC, res.LastScreen, 600, meta, timings)
 				if err != nil {
 					return a.handleSkillStepError(runCtx, caller, ttl, rec, req, lookup, i, nowMs(), err, buildStop, buildFallback)
 				}
@@ -952,7 +956,7 @@ func (a *App) runReadonlySkillReplay(
 			}
 			if isScreenStillLoading(res.LastScreen) {
 				res.RPCCalls++
-				fresh, err := waitSkillLoading(runCtx, callScreenRPC, res.LastScreen, 700, attachSkillMeta(nil, &rec, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey))
+				fresh, err := waitSkillLoading(runCtx, callScreenRPC, res.LastScreen, 700, attachSkillMeta(nil, &rec, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey), timings)
 				if err != nil {
 					return buildStop("unverified", "无法确认加载后的搜索结果，已停止", "", nil, nil)
 				}

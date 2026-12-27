@@ -64,13 +64,18 @@ func navigationRebound(before, after map[string]any, old treeNode) (treeNode, bo
 
 // Let Android observe the loading marker locally. Never treat its disappearance
 // as success: callers still verify the returned page and the query or anchors.
-func waitSkillLoading(ctx context.Context, rpc skillRPCCallFn, screen map[string]any, ms int64, meta map[string]any) (map[string]any, error) {
+func waitSkillLoading(ctx context.Context, rpc skillRPCCallFn, screen map[string]any, ms int64, meta map[string]any, timings *agentTimings) (map[string]any, error) {
 	marker := loadingMarker(screen)
 
 	params := map[string]any{"text_gone": marker, "timeout_ms": ms, "only_interactive": false, "return_tree": true, "max_nodes": agentFullTreeMaxNodes, "_skill_meta": meta["_skill_meta"]}
 	action := "wait"
 	if marker == "" || os.Getenv("AGENTHAND_FIXED_WAIT") == "1" {
-		if err := sleepBatchDelay(ctx, ms); err != nil {
+		waitStart := time.Now()
+		err := sleepBatchDelay(ctx, ms)
+		if timings != nil {
+			timings.record("wait", waitStart)
+		}
+		if err != nil {
 			return nil, err
 		}
 		action = "get_tree"
