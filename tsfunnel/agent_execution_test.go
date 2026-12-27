@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -96,6 +98,76 @@ func TestSkillWaitIsGuardedAndReadsOnce(t *testing.T) {
 		bad := func(context.Context, string, map[string]any, int64) (json.RawMessage, error) { return []byte(raw), nil }
 		if _, err := waitSkillLoading(t.Context(), bad, navFixture(1, "正在加载"), 700, meta); err == nil {
 			t.Fatalf("accepted %s", raw)
+		}
+	}
+}
+
+func TestWriteTargetContext(t *testing.T) {
+	for _, label := range []string{"发送", "加入购物车", "确定"} {
+		sc := navFixture(1, label)
+		n := parseTreeNodes(screenTreeText(sc))[0]
+		if !unchangedWriteTarget(sc, sc, n) {
+			t.Fatal(label)
+		}
+		for _, change := range []string{"不同的收件人", "另一种规格", "草稿变化"} {
+			fresh := navFixture(1, label)
+			fresh["tree"] = screenTreeText(sc) + "\n[3] TextView " + change
+			if unchangedWriteTarget(sc, fresh, n) {
+				t.Fatal(change)
+			}
+		}
+	}
+}
+func TestPastDoesNotKeepUserText(t *testing.T) {
+	var p agentPast
+	p.evict("守卫拦截: private")
+	p.evict("private")
+	view := p.view([]string{"latest"})
+	if len(view) != 2 || view[1] != "latest" || view[0] != "更早记录 2 条，其中守卫拦截 1 条。任务结果以账本为准。" {
+		t.Fatal(view)
+	}
+}
+
+// Replay the compact capture from Android ScreenTreeTest.nodeIds. The
+// conversation and draft are synthetic, the serialization is Android's.
+func replayChat(t testing.TB) (map[string]any, treeNode) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/chat-capture.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, body, _ := strings.Cut(string(data), "\n")
+	var sc map[string]any
+	if err := json.Unmarshal([]byte(header), &sc); err != nil {
+		t.Fatal(err)
+	}
+	sc["tree"] = body
+	nodes := parseTreeNodes(body)
+	if len(nodes) != 4 || nodes[0].ID != 1001 {
+		t.Fatal(nodes)
+	}
+	return sc, nodes[0]
+}
+func TestAndroidChatReplay(t *testing.T) {
+	sc, target := replayChat(t)
+	if !unchangedWriteTarget(sc, sc, target) {
+		t.Fatal("rejected same screen")
+	}
+	for _, field := range []string{"Alice", "hello", "Send"} {
+		fresh, _ := replayChat(t)
+		fresh["tree"] = strings.ReplaceAll(screenTreeText(sc), field, "changed")
+		if unchangedWriteTarget(sc, fresh, target) {
+			t.Fatal(field)
+		}
+	}
+}
+func BenchmarkAndroidChatGuard(b *testing.B) {
+	sc, target := replayChat(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !unchangedWriteTarget(sc, sc, target) {
+			b.Fatal("unexpected veto")
 		}
 	}
 }

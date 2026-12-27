@@ -57,13 +57,13 @@ func captureFailResult(
 			"coverage":         skillCaptureCoverageVP,
 			"content_verified": false,
 		},
-		"summary":     summary,
-		"steps_taken": stepsTaken,
-		"calls":       stepsTaken,
-		"llm_calls":   llmCalls,
-		"duration_ms": durationMs,
-		"model":       modelName,
-		"trace":       trace,
+		"summary":          summary,
+		"steps_taken":      stepsTaken,
+		"calls":            stepsTaken,
+		"llm_calls":        llmCalls,
+		"duration_ms":      durationMs,
+		"model":            modelName,
+		"trace":            trace,
 		"execution_timing": timings,
 		"skill_metrics": skillRunMetrics{
 			SkillHit:       state,
@@ -343,25 +343,22 @@ func (a *App) runNavigateAndCapture(
 			node, ok, amb := locateSkillTarget(nodes, *st.Target)
 			// 刚打开应用或刚切页可能仍在动画/骨架渲染期：首次未找到且非歧义时，做 1 次有界短等待重抓树
 			if !ok && !amb {
-				if sleepBatchDelay(runCtx, 600) == nil {
-					rpcCalls++
-					if traw, terr := callScreenRPC(runCtx, "get_tree", attachSkillMeta(map[string]any{
-						"only_interactive": false,
-						"max_nodes":        agentFullTreeMaxNodes,
-					}, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey), phoneBudgetFor("get_tree")); terr == nil {
-						var tm map[string]any
-						if json.Unmarshal(traw, &tm) == nil && tm != nil {
-							curScreen = extractScreenFromRPC(tm)
-							// 刷新后若已自然到达目标页则直接跳过剩余导航
-							if okReached, _ := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, navigated); okReached {
-								alreadyReached = true
-								break
-							}
-							nodes = parseTreeNodes(screenTreeText(curScreen))
-							node, ok, amb = locateSkillTarget(nodes, *st.Target)
-						}
-					}
+				meta := attachSkillMeta(nil, activeSkill, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey)
+				rpcCalls++
+				fresh, err := waitSkillLoading(runCtx, callScreenRPC, curScreen, 600, meta)
+				if err != nil {
+					return fail("need_user", mapRPCErrorToCaptureState(err), "无法确认导航目标，已暂停", "")
 				}
+				curScreen = fresh
+				if state, _ := detectCaptureObstruction(fresh, expectedPkg); state != "" {
+					return fail("need_user", state, "刷新后页面被遮挡，已暂停", "")
+				}
+				if reached, _ := verifyTargetPageReached(curScreen, expectedPkg, req.PageKey, activeAnchors, navigated); reached {
+					alreadyReached = true
+					break
+				}
+				nodes = parseTreeNodes(screenTreeText(fresh))
+				node, ok, amb = locateSkillTarget(nodes, *st.Target)
 			}
 			if amb || !ok {
 				reason := "target_unverified"
@@ -531,15 +528,15 @@ func (a *App) runNavigateAndCapture(
 			"coverage":         skillCaptureCoverageVP,
 			"content_verified": false,
 		},
-		"screenshot":  imgMeta,
-		"summary":     fmt.Sprintf("已返回 %s 当前屏幕截图，页面内容待调用端核对。", req.PageKey),
-		"steps_taken": stepsTaken,
-		"calls":       stepsTaken,
-		"llm_calls":   0,
-		"duration_ms": nowMs(),
-		"model":       cfg.Model,
-		"package":     expectedPkg,
-		"trace":       trace,
+		"screenshot":       imgMeta,
+		"summary":          fmt.Sprintf("已返回 %s 当前屏幕截图，页面内容待调用端核对。", req.PageKey),
+		"steps_taken":      stepsTaken,
+		"calls":            stepsTaken,
+		"llm_calls":        0,
+		"duration_ms":      nowMs(),
+		"model":            cfg.Model,
+		"package":          expectedPkg,
+		"trace":            trace,
 		"execution_timing": timings,
 		"skill_metrics": skillRunMetrics{
 			SkillHit:   hitLabel,
@@ -694,15 +691,15 @@ func (a *App) runReadonlySkillReplay(
 			out = outcomeSent
 		}
 		body := map[string]any{
-			"outcome":     out,
-			"status":      status,
-			"summary":     summary,
-			"steps_taken": res.StepsTaken,
-			"calls":       res.StepsTaken,
-			"llm_calls":   0,
-			"duration_ms": nowMs(),
-			"model":       cfg.Model,
-			"trace":       trace,
+			"outcome":          out,
+			"status":           status,
+			"summary":          summary,
+			"steps_taken":      res.StepsTaken,
+			"calls":            res.StepsTaken,
+			"llm_calls":        0,
+			"duration_ms":      nowMs(),
+			"model":            cfg.Model,
+			"trace":            trace,
 			"execution_timing": timings,
 			"skill_metrics": skillRunMetrics{
 				SkillHit:   "skill_replay",
@@ -779,20 +776,18 @@ func (a *App) runReadonlySkillReplay(
 			nodes := parseTreeNodes(screenTreeText(res.LastScreen))
 			node, found, amb := locateSkillTarget(nodes, *st.Target)
 			if !found && !amb {
-				if sleepBatchDelay(runCtx, 600) == nil {
-					res.RPCCalls++
-					if traw, terr := callScreenRPC(runCtx, "get_tree", attachSkillMeta(map[string]any{
-						"only_interactive": false,
-						"max_nodes":        agentFullTreeMaxNodes,
-					}, &rec, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey), phoneBudgetFor("get_tree")); terr == nil {
-						var tm map[string]any
-						if json.Unmarshal(traw, &tm) == nil && tm != nil {
-							res.LastScreen = extractScreenFromRPC(tm)
-							nodes = parseTreeNodes(screenTreeText(res.LastScreen))
-							node, found, amb = locateSkillTarget(nodes, *st.Target)
-						}
-					}
+				meta := attachSkillMeta(nil, &rec, lookup.GrantEpoch, lookup.GlobalEpoch, req.DisplayMode, req.PageKey)
+				res.RPCCalls++
+				fresh, err := waitSkillLoading(runCtx, callScreenRPC, res.LastScreen, 600, meta)
+				if err != nil {
+					return a.handleSkillStepError(runCtx, caller, ttl, rec, req, lookup, i, nowMs(), err, buildStop, buildFallback)
 				}
+				res.LastScreen = fresh
+				if state, _ := detectCaptureObstruction(fresh, rec.AppPackage); state != "" {
+					return buildStop("need_user", "刷新后页面被遮挡，已暂停", state, nil, nil)
+				}
+				nodes = parseTreeNodes(screenTreeText(fresh))
+				node, found, amb = locateSkillTarget(nodes, *st.Target)
 			}
 			if amb || !found {
 				code := "fallback"
@@ -1107,8 +1102,8 @@ func (a *App) execSkillActionWithRetry(
 					if node, ok, amb := locateSkillTarget(parseTreeNodes(screenTreeText(fresh)), *target); ok && !amb && !isPasswordLikeNode(node) {
 						params["node_id"] = node.ID
 						continue
-		}
-		}
+					}
+				}
 			}
 		}
 		return out, m, &phoneError{out, code, firstNonEmpty(optString(m, "error"), code)}

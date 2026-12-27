@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -125,4 +126,52 @@ func stopAgentOnRefusal(code string) bool {
 		return true
 	}
 	return false
+}
+
+// Keep fresh reads opt-in until receipt latency has been measured on hardware.
+var agentWriteCheckPolicy = "off" // off, enforce
+
+// A send or SKU confirmation may never follow a target across a change of
+// context. Compare the full visible context, including draft and selected flags.
+func unchangedWriteTarget(before, fresh map[string]any, target treeNode) bool {
+	pkg := screenPackage(before)
+	if pkg == "" || screenPackage(fresh) != pkg || target.ID <= 0 || screenTreeText(before) == "" ||
+		screenTreeText(before) != screenTreeText(fresh) {
+		return false
+	}
+	for _, sc := range []map[string]any{before, fresh} {
+		if tr, _ := screenNeedsFullRefetch(sc); tr {
+			return false
+		}
+		if ob, _ := detectCaptureObstruction(sc, pkg); ob != "" || isScreenStillLoading(sc) {
+			return false
+		}
+	}
+	matches := 0
+	for _, n := range parseTreeNodes(screenTreeText(fresh)) {
+		if n.ID == target.ID {
+			if n != target {
+				return false
+			}
+			matches++
+		}
+	}
+	return matches == 1
+}
+
+// Fold evicted steps incrementally. Never retain UI content or infer completion
+// from a step. The separate ledger, task list and recent messages stay intact.
+type agentPast struct{ steps, blocked int }
+
+func (p *agentPast) evict(entry string) {
+	p.steps++
+	if strings.HasPrefix(entry, "守卫拦截:") {
+		p.blocked++
+	}
+}
+func (p agentPast) view(recent []string) []string {
+	if p.steps == 0 || agentHistoryPolicy != "compact" {
+		return recent
+	}
+	return append([]string{fmt.Sprintf("更早记录 %d 条，其中守卫拦截 %d 条。任务结果以账本为准。", p.steps, p.blocked)}, recent...)
 }

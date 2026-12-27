@@ -32,18 +32,18 @@ const (
 	maxAgentGoalRunes        = 2000
 	agentStepLLMTimeout      = 18 * time.Second
 	agentMinRemainingForStep = 6 * time.Second
-	agentTestTimeout      = 15 * time.Second
-	agentMaxTreeChars     = 16000
-	agentMaxItemsChars    = 4000
-	agentMaxHistory       = 8
-	agentMaxRespBytes     = 256 << 10
-	agentMaxCollected     = 40
-	agentMaxErrorLen      = 240
-	agentActionMaxNodes   = 260
-	agentFullTreeMaxNodes = 300
-	agentMaxAuxBudget     = 6
-	agentMaxFindings      = 30
-	agentMaxVisited       = 20
+	agentTestTimeout         = 15 * time.Second
+	agentMaxTreeChars        = 16000
+	agentMaxItemsChars       = 4000
+	agentMaxHistory          = 8
+	agentMaxRespBytes        = 256 << 10
+	agentMaxCollected        = 40
+	agentMaxErrorLen         = 240
+	agentActionMaxNodes      = 260
+	agentFullTreeMaxNodes    = 300
+	agentMaxAuxBudget        = 6
+	agentMaxFindings         = 30
+	agentMaxVisited          = 20
 )
 
 var (
@@ -154,10 +154,10 @@ func buildChatCompletionsURL(baseURL string) string {
 
 // localAgentStore 管理本地极速代理配置与安全的出站 HTTP 客户端。
 type localAgentStore struct {
-	mu            sync.Mutex
-	cfg           localAgentConfig
-	tailnetDial   func(ctx context.Context, network, addr string) (net.Conn, error)
-	tailnetLookup func(ctx context.Context, host string) []netip.Addr
+	mu                   sync.Mutex
+	cfg                  localAgentConfig
+	tailnetDial          func(ctx context.Context, network, addr string) (net.Conn, error)
+	tailnetLookup        func(ctx context.Context, host string) []netip.Addr
 	resolve              func(ctx context.Context, host string) ([]netip.Addr, error)
 	directDial           func(ctx context.Context, network, addr string) (net.Conn, error)
 	httpClient           *http.Client
@@ -503,25 +503,25 @@ func (s *localAgentStore) chatCompletion(ctx context.Context, cfg localAgentConf
 }
 
 type agentAction struct {
-	Action     string `json:"action"`
-	NodeID     int    `json:"-"`
-	HasNodeID  bool   `json:"-"`
-	Text       string `json:"text,omitempty"`
-	Desc       string `json:"desc,omitempty"`
-	Hint       string `json:"hint,omitempty"`
-	ResID      string `json:"res_id,omitempty"`
-	Direction  string `json:"direction,omitempty"`
-	App        string `json:"app,omitempty"`
-	X          int    `json:"x,omitempty"`
-	Y          int    `json:"y,omitempty"`
-	HasCoords  bool   `json:"-"`
-	Submit     bool   `json:"submit,omitempty"`
-	Replace    bool   `json:"replace,omitempty"`
-	MaxScrolls int    `json:"max_scrolls,omitempty"`
-	MS         int64  `json:"ms,omitempty"`
-	Summary    string   `json:"summary,omitempty"`
-	Items      []any    `json:"items,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
+	Action     string           `json:"action"`
+	NodeID     int              `json:"-"`
+	HasNodeID  bool             `json:"-"`
+	Text       string           `json:"text,omitempty"`
+	Desc       string           `json:"desc,omitempty"`
+	Hint       string           `json:"hint,omitempty"`
+	ResID      string           `json:"res_id,omitempty"`
+	Direction  string           `json:"direction,omitempty"`
+	App        string           `json:"app,omitempty"`
+	X          int              `json:"x,omitempty"`
+	Y          int              `json:"y,omitempty"`
+	HasCoords  bool             `json:"-"`
+	Submit     bool             `json:"submit,omitempty"`
+	Replace    bool             `json:"replace,omitempty"`
+	MaxScrolls int              `json:"max_scrolls,omitempty"`
+	MS         int64            `json:"ms,omitempty"`
+	Summary    string           `json:"summary,omitempty"`
+	Items      []any            `json:"items,omitempty"`
+	Reason     string           `json:"reason,omitempty"`
 	Note       string           `json:"note,omitempty"`
 	Checklist  []string         `json:"checklist,omitempty"`
 	Query      string           `json:"query,omitempty"`
@@ -1297,64 +1297,64 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 
 	started := a.now()
 	var (
-		lastScreen         map[string]any
-		openedPkg          string
-		collectedJSON      string
-		collectedItems     []any
-		anySent            bool
-		anyUnknown         bool
-		stepsTaken         int
-		llmCalls           int
-		llmWaitMs          int64
-		rpcCalls           int
-		skillSteps         int
-		skillHit           = "miss"
-		navSkillID         string
-		skillFallback      string
-		skillObs           *skillObserver
-		auxUsed            int
-		consecutiveBlocked int
-		doneGateBlocks     int
-		guardFeedback      string
-		history            []string
-		findings           []string
-		findingSet         = map[string]bool{}
-		checklist          []string
-		tasks              = initialTasks
-		ledger             = map[string]*ledgerEntry{}
-		visitedTargets     []string
-		visitedSet         = map[string]bool{}
-		reachedEndDirs       = map[string]map[string]bool{}
-		screenActionCounts   = map[string]int{}
-		noEffectGestureClick = map[string]bool{}
-		deadClickNodes       = map[string]bool{}
-		trace               []map[string]any
-		blockedEvents      []map[string]any
-		lastBlockReason    string
-		lastBlockAction    string
-		resumedStalled     bool
-		priorStalledCount  int
-		priorBlockAction    string
-		priorBlockReason    string
-		priorScreenFP       string
-		sawUnreadableDetail  string
-		skuPickerPending     bool
-		addSubmitted         bool
-		addToastSeen         bool
-		lastTypedText        string
-		pendingSendDraft     string
-		pendingSendCtx       string
-		pendingSendReason    string
-		sendDoneBlocks       int
-		visionMode           bool
-		visionUnsupported    bool
-		visionFallbackStatus string
-		visionSteps          int
-		activeVisionShot     *visionShot
-		sameVisionHashCount  int
-		recentVisionBuckets  []string
-		deadVisionClicks     = map[string]bool{}
-		visionHashVisits     = map[string]int{}
+		lastScreen                  map[string]any
+		openedPkg                   string
+		collectedJSON               string
+		collectedItems              []any
+		anySent                     bool
+		anyUnknown                  bool
+		stepsTaken                  int
+		llmCalls                    int
+		llmWaitMs                   int64
+		rpcCalls                    int
+		skillSteps                  int
+		skillHit                    = "miss"
+		navSkillID                  string
+		skillFallback               string
+		skillObs                    *skillObserver
+		auxUsed                     int
+		consecutiveBlocked          int
+		doneGateBlocks              int
+		guardFeedback               string
+		history                     []string
+		findings                    []string
+		findingSet                  = map[string]bool{}
+		checklist                   []string
+		tasks                       = initialTasks
+		ledger                      = map[string]*ledgerEntry{}
+		visitedTargets              []string
+		visitedSet                  = map[string]bool{}
+		reachedEndDirs              = map[string]map[string]bool{}
+		screenActionCounts          = map[string]int{}
+		noEffectGestureClick        = map[string]bool{}
+		deadClickNodes              = map[string]bool{}
+		trace                       []map[string]any
+		blockedEvents               []map[string]any
+		lastBlockReason             string
+		lastBlockAction             string
+		resumedStalled              bool
+		priorStalledCount           int
+		priorBlockAction            string
+		priorBlockReason            string
+		priorScreenFP               string
+		sawUnreadableDetail         string
+		skuPickerPending            bool
+		addSubmitted                bool
+		addToastSeen                bool
+		lastTypedText               string
+		pendingSendDraft            string
+		pendingSendCtx              string
+		pendingSendReason           string
+		sendDoneBlocks              int
+		visionMode                  bool
+		visionUnsupported           bool
+		visionFallbackStatus        string
+		visionSteps                 int
+		activeVisionShot            *visionShot
+		sameVisionHashCount         int
+		recentVisionBuckets         []string
+		deadVisionClicks            = map[string]bool{}
+		visionHashVisits            = map[string]int{}
 		consecutiveScrollsNoCollect int
 		readListEmptyHere           bool
 	)
@@ -1414,9 +1414,13 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		history = append(history, appendMsg)
 	}
 
+	var past agentPast
 	appendHistory := func(entry string) {
 		history = append(history, entry)
 		if len(history) > agentMaxHistory {
+			for _, old := range history[:len(history)-agentMaxHistory] {
+				past.evict(old)
+			}
 			history = history[len(history)-agentMaxHistory:]
 		}
 	}
@@ -1564,17 +1568,17 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			out = outcomeSent
 		}
 		res := map[string]any{
-			"outcome":     out,
-			"status":      status,
-			"summary":     summary,
-			"steps_taken": stepsTaken,
-			"calls":       stepsTaken,
-			"llm_calls":   llmCalls,
+			"outcome":          out,
+			"status":           status,
+			"summary":          summary,
+			"steps_taken":      stepsTaken,
+			"calls":            stepsTaken,
+			"llm_calls":        llmCalls,
 			"llm_wait_ms":      llmWaitMs,
 			"execution_timing": timings,
-			"duration_ms": a.now().Sub(started).Milliseconds(),
-			"model":       cfg.Model,
-			"trace":       trace,
+			"duration_ms":      a.now().Sub(started).Milliseconds(),
+			"model":            cfg.Model,
+			"trace":            trace,
 		}
 		var learnSum skillLearnSummary
 		if skillObs != nil {
@@ -1975,6 +1979,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 	lastAuxAction := ""
 	var pendingOrder agentAction
 	var cycle navCycle
+	var cycleWarned bool
 	orderEligible := (agentOrderPolicy == "shadow" || agentOrderPolicy == "enforce") && skillReq != nil && skillReq.Intent == skillIntentOpenPage && skillReq.PageKey == "orders_list" && !isHighRiskSkillGoal(goal) && resumeID == "" && !onMainScreen && !skillReq.HasExtraConstraints && !goalHasExtraFilterOrSortConstraints(goal)
 
 	for stepsTaken < maxSteps && auxUsed < agentMaxAuxBudget {
@@ -2001,7 +2006,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		}
 		// 在调用快模型思考前先更新灵动岛状态
 		if !pendingOrder.HasNodeID {
-		a.pushAgentProgress(runCtx, caller, fmt.Sprintf("%d/%d 思考中…", displayStep, maxSteps), false)
+			a.pushAgentProgress(runCtx, caller, fmt.Sprintf("%d/%d 思考中…", displayStep, maxSteps), false)
 		}
 
 		curFP := screenFingerprint(lastScreen)
@@ -2019,7 +2024,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		userPrompt := formatAgentUserPrompt(
 			goal, stepsTaken, maxSteps,
 			tasks, ledger,
-			findings, checklist, visitedTargets, history,
+			findings, checklist, visitedTargets, past.view(history),
 			curReached, guardFeedback, screenRendered, collectedJSON,
 		)
 		guardFeedback = ""
@@ -2745,6 +2750,14 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 		if blockReason == "" && curFP != "" && !isAuxAction && screenActionCounts[saKey] >= 2 {
 			blockReason = fmt.Sprintf("同一页面已重复执行相同动作（%s）2 次未产生推进，已拦截；请换用其他按钮、返回上一页，或基于已记录发现直接 done", act.Action)
 		}
+		if blockReason == "" && agentWriteCheckPolicy == "enforce" && act.Action == "click" && hasBeforeClickNode &&
+			(isSendMessageButton(beforeClickNode) || isDetailAddOrSkuConfirmButton(beforeClickNode, curTree, skuPickerPending)) {
+			raw, err := callScreenRPC(runCtx, "get_tree", map[string]any{"only_interactive": false, "max_nodes": agentFullTreeMaxNodes}, phoneBudgetFor("get_tree"))
+			var reply map[string]any
+			if err != nil || json.Unmarshal(raw, &reply) != nil || optString(reply, "error_code") != "" || !unchangedWriteTarget(lastScreen, extractScreenFromRPC(reply), beforeClickNode) || a.isPaused() || a.callerRevoked(caller) || runCtx.Err() != nil {
+				return finish("need_user", "无法复核会话、草稿或商品规格，未执行点击。", "target_unverified", "", nil, nil)
+			}
+		}
 		if blockReason == "" && act.Action == "click" && act.HasCoords && !act.HasNodeID && usedVisionInThisCall && agentVisionPolicy == "enforce" {
 			previous := activeVisionShot
 			live := captureVisionShot(true)
@@ -2943,7 +2956,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 					stepOut = optString(m, "outcome")
 					errCode = optString(m, "error_code")
 					anySent = anySent || stepOut == outcomeSent
-							staleRebound = true
+					staleRebound = true
 				} else {
 					guardFeedback = "原控件已失效，未重试。请在新页面重新核对目标和约束。"
 				}
@@ -3409,19 +3422,30 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			after := screenFingerprint(lastScreen)
 			if cycle.observe(after, len(collectedItems)+len(findings)+len(visitedTargets)) {
 				stepTrace["incident"] = "alternating_pages"
+				stepTrace["recovery"] = "replan"
+				if cycleWarned {
+					stepTrace["recovery"] = "stop"
+					trace = append(trace, stepTrace)
+					return finish("stalled", buildPartialSummary("切换路线后仍在页面间循环，已停止重复点击。"), "", "", nil, nil)
+				}
 				timings.Cycles++
+				cycleWarned = true
 				if guardFeedback == "" {
 					guardFeedback = "已在两个页面间反复切换，未获得新内容。请换入口、读取当前列表或请求人工处理。"
 				}
-			} else if orderEligible && !localFollowup && curFP != after && guardFeedback == "" && stepsTaken < maxSteps && !visionMode && !staleRebound && act.HasNodeID {
-				if next, ok := nextOrderEntry(lastScreen, curPkg, beforeClickNode); ok {
-					timings.OrderCandidates++
-					if agentOrderPolicy == "enforce" {
-						pendingOrder = next
+			} else {
+				cycleWarned = false
+				if orderEligible && !localFollowup && curFP != after && guardFeedback == "" && stepsTaken < maxSteps && !visionMode && !staleRebound && act.HasNodeID {
+					if next, ok := nextOrderEntry(lastScreen, curPkg, beforeClickNode); ok {
+						timings.OrderCandidates++
+						if agentOrderPolicy == "enforce" {
+							pendingOrder = next
+						}
 					}
 				}
 			}
 		} else {
+			cycleWarned = false
 			cycle = navCycle{}
 		}
 		if localFollowup {
@@ -3453,7 +3477,7 @@ func (a *App) handleAgentTool(ctx context.Context, id any, args map[string]any, 
 			finalPrompt := formatAgentUserPrompt(
 				goal, stepsTaken, maxSteps,
 				tasks, ledger,
-				findings, checklist, visitedTargets, history,
+				findings, checklist, visitedTargets, past.view(history),
 				nil,
 				"交互步数已用尽，禁止再操作手机。只有确实已读到全部目标关键信息时才输出 action=\"done\"（含 summary 和 items）；若仍未读到目标信息，请输出 action=\"need_user\" 如实说明缺什么，严禁硬报 done。",
 				screenRendered, collectedJSON,
